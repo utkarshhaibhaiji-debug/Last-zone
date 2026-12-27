@@ -1,0 +1,725 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.game.GameConfig
+import com.example.game.GameHudSnapshot
+import com.example.ui.components.CompassBar
+import com.example.ui.components.CrosshairOverlay
+import com.example.ui.components.DamageNumbersLayer
+import com.example.ui.components.HitMarkerOverlay
+import com.example.ui.components.HurtArcOverlay
+import com.example.ui.components.MinimapCard
+import com.example.ui.components.ScopeOverlay
+import com.example.ui.components.TacticalChip
+import com.example.ui.components.VirtualJoystickOverlay
+import com.example.ui.theme.Amber
+import com.example.ui.theme.Cyan
+import com.example.ui.theme.Emerald
+import com.example.ui.theme.EmeraldLight
+import com.example.ui.theme.Foreground
+import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.Muted
+import com.example.ui.theme.OnAmber
+import com.example.ui.theme.RajdhaniFontFamily
+import com.example.ui.theme.TacticalBlue
+import com.example.ui.theme.TacticalBorder
+import com.example.ui.theme.TacticalGlass
+import com.example.ui.theme.TacticalGlassStrong
+import com.example.ui.theme.TacticalRed
+import com.example.ui.theme.TacticalRedDark
+import com.example.ui.theme.TacticalRedLight
+
+@Composable
+fun HudOverlay(
+    hud: GameHudSnapshot,
+    config: GameConfig,
+    onOpenSettings: () -> Unit,
+    onPause: () -> Unit,
+    onOpenBag: () -> Unit,
+    onUseMed: () -> Unit,
+    onThrowFrag: () -> Unit,
+    onToggleVehicle: () -> Unit,
+    onSelectSlot: (Int) -> Unit,
+    onJump: () -> Unit,
+    onReload: () -> Unit,
+    onToggleScope: () -> Unit,
+    onToggleCrouch: () -> Unit,
+    onSetFiring: (Boolean) -> Unit,
+    onDismissTutorial: () -> Unit,
+) {
+    // Fullscreen un-padded combat feedback layers
+    ScopeOverlay(visible = hud.scoped, label = hud.scopeLabel)
+    CrosshairOverlay(spread = hud.spread, visible = !hud.scoped)
+    HitMarkerOverlay(kind = hud.hitMarker, alpha = hud.hitMarkerAlpha)
+    HurtArcOverlay(alpha = hud.hurtAlpha, angleDeg = hud.hurtAngleDeg)
+    DamageNumbersLayer(hud = hud)
+    VirtualJoystickOverlay(hud = hud)
+
+    // Safe-area HUD chrome
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        // Top-Left: ALIVE / KILLS / ZONE / Kill feed
+        Column(
+            modifier = Modifier.align(Alignment.TopStart),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TacticalChip(text = stringResource(R.string.hud_alive_fmt, hud.alive))
+                TacticalChip(
+                    text = stringResource(R.string.hud_kills_fmt, hud.kills),
+                    textColor = Amber,
+                    borderColor = TacticalRed.copy(alpha = 0.65f),
+                )
+            }
+            TacticalChip(
+                text = if (hud.zoneShrinking) {
+                    stringResource(R.string.hud_storm_fmt, hud.zoneSecondsLeft)
+                } else {
+                    stringResource(R.string.hud_zone_fmt, hud.zonePhase, hud.zoneSecondsLeft)
+                },
+                textColor = if (hud.zoneShrinking) Color.White else Cyan,
+                borderColor = if (hud.zoneShrinking) Color.White.copy(alpha = 0.6f) else Cyan.copy(alpha = 0.55f),
+                backgroundColor = if (hud.zoneShrinking) TacticalRed.copy(alpha = 0.85f) else TacticalGlass,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                hud.feed.forEach { entry ->
+                    Surface(
+                        color = if (entry.involvesPlayer) Amber.copy(alpha = 0.25f) else Color(0xB808100D),
+                        shape = RoundedCornerShape(6.dp),
+                        border = if (entry.involvesPlayer) BorderStroke(1.dp, Amber) else null,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = entry.killer,
+                                color = Color.White,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                            )
+                            Text(
+                                text = "[${if (entry.headshot) "HS " else ""}${entry.weapon}]",
+                                color = Amber,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                            )
+                            Text(
+                                text = entry.victim,
+                                color = Muted,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top-Center: Compass, Banner, Toast
+        Column(
+            modifier = Modifier.align(Alignment.TopCenter),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            CompassBar(headingDeg = hud.headingDeg, safeZoneBearingDeg = hud.safeZoneBearingDeg)
+            hud.banner?.let { msg ->
+                Surface(
+                    color = Amber.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = msg,
+                        color = OnAmber,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            hud.toast?.let { msg ->
+                Surface(
+                    color = TacticalGlassStrong,
+                    shape = RoundedCornerShape(99.dp),
+                    border = BorderStroke(1.dp, TacticalBorder),
+                ) {
+                    Text(
+                        text = msg,
+                        color = Color.White,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+
+        // Top-Right: Minimap + Settings / Pause
+        Column(
+            modifier = Modifier.align(Alignment.TopEnd),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MinimapCard(hud = hud)
+            val cdSettings = stringResource(R.string.cd_settings)
+            val cdPause = stringResource(R.string.cd_pause)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    color = TacticalGlass,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, TacticalBorder),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenSettings)
+                        .semantics { contentDescription = cdSettings }
+                        .testTag("hud_settings_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Surface(
+                    color = TacticalGlass,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, TacticalBorder),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onPause)
+                        .semantics { contentDescription = cdPause }
+                        .testTag("hud_pause_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Pause,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom-Left: Utility circle buttons
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircleHudButton(
+                label = stringResource(R.string.hud_bag),
+                size = 50.dp,
+                bgColor = TacticalGlass,
+                contentDesc = stringResource(R.string.cd_bag),
+                testTag = "btn_bag",
+                onClick = onOpenBag,
+            )
+            CircleHudButton(
+                label = "${stringResource(R.string.hud_med)}\n${hud.medkits}",
+                size = 50.dp,
+                bgColor = Emerald.copy(alpha = 0.80f),
+                contentDesc = stringResource(R.string.cd_med),
+                testTag = "btn_med",
+                onClick = onUseMed,
+            )
+            CircleHudButton(
+                label = "${stringResource(R.string.hud_frag)}\n${hud.frags}",
+                size = 50.dp,
+                bgColor = Amber.copy(alpha = 0.84f),
+                textColor = OnAmber,
+                contentDesc = stringResource(R.string.cd_frag),
+                testTag = "btn_frag",
+                onClick = onThrowFrag,
+            )
+            if (hud.inVehicle || hud.canEnterVehicle) {
+                CircleHudButton(
+                    label = stringResource(if (hud.inVehicle) R.string.hud_exit else R.string.hud_ride),
+                    size = 54.dp,
+                    bgColor = TacticalBlue.copy(alpha = 0.90f),
+                    contentDesc = stringResource(R.string.cd_vehicle),
+                    testTag = "btn_vehicle",
+                    onClick = onToggleVehicle,
+                )
+            }
+        }
+
+        // Bottom-Center: Speedo OR Weapons + Reload bar + Armor/HP bars
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 260.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (hud.inVehicle) {
+                Surface(
+                    color = TacticalGlass,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.5.dp, Amber),
+                ) {
+                    Text(
+                        text = "${hud.vehicleLabel} · ${hud.vehicleSpeedKmh} KM/H",
+                        color = Amber,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                    )
+                }
+            } else {
+                if (hud.reloadProgress >= 0f) {
+                    Box(
+                        modifier = Modifier
+                            .width(150.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color(0x99000000)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(hud.reloadProgress.coerceIn(0f, 1f))
+                                .background(Amber),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    WeaponSlotChip(
+                        name = hud.slot0Name,
+                        ammo = hud.slot0Ammo,
+                        reserve = hud.reserveAmmo,
+                        active = hud.activeSlot == 0,
+                        testTag = "slot_0",
+                        onClick = { onSelectSlot(0) },
+                    )
+                    if (hud.slot1Name != null) {
+                        WeaponSlotChip(
+                            name = hud.slot1Name,
+                            ammo = hud.slot1Ammo,
+                            reserve = hud.reserveAmmo,
+                            active = hud.activeSlot == 1,
+                            testTag = "slot_1",
+                            onClick = { onSelectSlot(1) },
+                        )
+                    }
+                }
+            }
+
+            // Armor + HP bars
+            val hpFrac = (hud.hp.toFloat() / maxOf(1, hud.maxHp)).coerceIn(0f, 1f)
+            val hpColor = when {
+                hpFrac > 0.55f -> EmeraldLight
+                hpFrac > 0.25f -> Amber
+                else -> TacticalRed
+            }
+            Surface(
+                color = TacticalGlass,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, TacticalBorder),
+                modifier = Modifier.width(216.dp),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "V${hud.vestTier} H${hud.helmetTier}",
+                            color = Muted,
+                            fontFamily = RajdhaniFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                        )
+                        Text(
+                            text = "${hud.hp} / ${hud.maxHp}",
+                            color = Foreground,
+                            fontFamily = RajdhaniFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color(0x99000000)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth((hud.armor / 100f).coerceIn(0f, 1f))
+                                .background(TacticalBlue),
+                        )
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color(0x99000000)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(hpFrac)
+                                .background(hpColor),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom-Right: Combat action cluster (hidden when driving)
+        if (!hud.inVehicle) {
+            val clampedScale = config.hudScale.coerceIn(0.85f, 1.2f)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .graphicsLayer {
+                        scaleX = clampedScale
+                        scaleY = clampedScale
+                        transformOrigin = TransformOrigin(1f, 1f)
+                    }
+                    .size(width = 214.dp, height = 200.dp),
+            ) {
+                CircleHudButton(
+                    label = stringResource(R.string.hud_jump),
+                    size = 48.dp,
+                    bgColor = TacticalGlass,
+                    contentDesc = stringResource(R.string.cd_jump),
+                    testTag = "btn_jump",
+                    onClick = onJump,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 8.dp, top = 4.dp),
+                )
+                CircleHudButton(
+                    label = stringResource(R.string.hud_rld),
+                    size = 48.dp,
+                    bgColor = TacticalGlass,
+                    contentDesc = stringResource(R.string.cd_reload),
+                    testTag = "btn_reload",
+                    onClick = onReload,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 76.dp, top = 14.dp),
+                )
+                CircleHudButton(
+                    label = stringResource(R.string.hud_scope),
+                    size = 52.dp,
+                    bgColor = if (hud.scoped) Amber else TacticalGlass,
+                    textColor = if (hud.scoped) OnAmber else Color.White,
+                    contentDesc = stringResource(R.string.cd_scope),
+                    testTag = "btn_scope",
+                    onClick = onToggleScope,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 6.dp, top = 72.dp),
+                )
+                CircleHudButton(
+                    label = stringResource(R.string.hud_crouch),
+                    size = 48.dp,
+                    bgColor = if (hud.crouch) Amber else TacticalGlass,
+                    textColor = if (hud.crouch) OnAmber else Color.White,
+                    contentDesc = stringResource(R.string.cd_crouch),
+                    testTag = "btn_crouch",
+                    onClick = onToggleCrouch,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 24.dp, bottom = 6.dp),
+                )
+                FireHoldButton(
+                    onSetFiring = onSetFiring,
+                    contentDesc = stringResource(R.string.cd_fire),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 4.dp, bottom = 4.dp),
+                )
+            }
+        }
+
+        // First-match quick control hints
+        if (hud.showTutorial && !hud.inVehicle) {
+            FirstMatchTutorialCard(
+                onDismiss = onDismissTutorial,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FirstMatchTutorialCard(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = TacticalGlassStrong,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.5.dp, Amber.copy(alpha = 0.85f)),
+        shadowElevation = 8.dp,
+        modifier = modifier.widthIn(min = 260.dp, max = 330.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.tutorial_title),
+                color = Amber,
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                letterSpacing = 1.2.sp,
+            )
+            TutorialHintLine(stringResource(R.string.tutorial_move))
+            TutorialHintLine(stringResource(R.string.tutorial_aim))
+            TutorialHintLine(stringResource(R.string.tutorial_fire))
+            TutorialHintLine(stringResource(R.string.tutorial_zone))
+            Spacer(Modifier.height(4.dp))
+            Surface(
+                color = Amber,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onDismiss)
+                    .testTag("tutorial_dismiss"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = stringResource(R.string.btn_got_it),
+                        color = OnAmber,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        letterSpacing = 1.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TutorialHintLine(text: String) {
+    Text(
+        text = text,
+        color = Foreground,
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        textAlign = TextAlign.Center,
+    )
+}
+
+@Composable
+private fun WeaponSlotChip(
+    name: String,
+    ammo: Int,
+    reserve: Int,
+    active: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = if (active) Amber.copy(alpha = 0.25f) else TacticalGlass,
+        shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(if (active) 2.dp else 1.dp, if (active) Amber else TacticalBorder),
+        modifier = Modifier
+            .widthIn(min = 84.dp)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = name,
+                color = if (active) Amber else Foreground,
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                lineHeight = 14.sp,
+                letterSpacing = 0.8.sp,
+            )
+            Text(
+                text = "$ammo / $reserve",
+                color = Muted,
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CircleHudButton(
+    label: String,
+    size: Dp,
+    bgColor: Color,
+    contentDesc: String,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    textColor: Color = Color.White,
+) {
+    Surface(
+        color = bgColor,
+        shape = CircleShape,
+        border = BorderStroke(2.dp, Color.White.copy(alpha = 0.78f)),
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = contentDesc }
+            .testTag(testTag),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                color = textColor,
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.5.sp,
+                lineHeight = 11.sp,
+                textAlign = TextAlign.Center,
+                letterSpacing = 0.4.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FireHoldButton(
+    onSetFiring: (Boolean) -> Unit,
+    contentDesc: String,
+    modifier: Modifier = Modifier,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val bg = if (pressed) {
+        Brush.radialGradient(listOf(TacticalRed, TacticalRed))
+    } else {
+        Brush.radialGradient(listOf(TacticalRedLight.copy(alpha = 0.88f), TacticalRedDark.copy(alpha = 0.90f)))
+    }
+    Box(
+        modifier = modifier
+            .size(78.dp)
+            .scale(if (pressed) 0.93f else 1f)
+            .clip(CircleShape)
+            .background(bg)
+            .border(3.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+            .semantics { contentDescription = contentDesc }
+            .testTag("btn_fire")
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    onSetFiring(true)
+                    waitForUpOrCancellation()
+                    pressed = false
+                    onSetFiring(false)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.hud_fire),
+            color = Color.White,
+            fontFamily = RajdhaniFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            letterSpacing = 1.sp,
+        )
+    }
+}

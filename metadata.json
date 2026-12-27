@@ -1,0 +1,6 @@
+{
+  "name": "BattleGround",
+  "description": "3D island battle royale shooter with 20 combatants, multi-story compounds, vehicles, supply drops, and a closing electric storm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

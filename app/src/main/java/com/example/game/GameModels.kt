@@ -1,0 +1,404 @@
+package com.example.game
+
+import androidx.annotation.StringRes
+import com.example.R
+
+data class TownDef(
+    val name: String,
+    val centerX: Float,
+    val centerY: Float,
+    val halfW: Float,
+    val halfH: Float,
+    val major: Boolean,
+)
+
+object GameConst {
+    const val MAP = 12800f
+    const val HALF_MAP = MAP * 0.5f
+    const val ROAD_EW_Y = HALF_MAP
+    const val ROAD_GORARI_X = 3500f
+    const val ROAD_BIKRAMGANJ_X = 8200f
+    const val FLOOR_HEIGHT = 68f
+    const val ROOF_HEIGHT = 136f
+    const val NUM_PLAYERS = 20
+    const val ZONE_HOLD = 28f
+    const val ZONE_SHRINK = 24f
+    val ZONE_RADII = floatArrayOf(6800f, 4400f, 2600f, 1450f, 700f, 220f)
+    val TOWN_GORARI = TownDef("GORARI", ROAD_GORARI_X, ROAD_EW_Y, 1320f, 1320f, major = false)
+    val TOWN_BIKRAMGANJ = TownDef("BIKRAMGANJ", ROAD_BIKRAMGANJ_X, ROAD_EW_Y, 2580f, 2480f, major = true)
+    val TOWNS = listOf(TOWN_GORARI, TOWN_BIKRAMGANJ)
+    val BOT_NAMES = arrayOf(
+        "Viper", "Arjun", "Riya", "Kabir", "Sable", "Meera", "Vikram", "Isha",
+        "Kestrel", "Rohan", "Anaya", "Dev", "Nova", "Tara", "Nikhil", "Raven",
+        "Aryan", "Diya", "Sidd",
+    )
+}
+
+enum class GamePhase { LOBBY, PLAY, PAUSE, WIN, LOSE }
+
+enum class Difficulty(
+    val key: String,
+    @StringRes val labelRes: Int,
+    val aimErr: Float,
+    val rateMult: Float,
+    val hpMult: Float,
+) {
+    EASY("easy", R.string.diff_easy, 0.30f, 1.55f, 0.85f),
+    NORMAL("normal", R.string.diff_normal, 0.17f, 1.15f, 1.00f),
+    HARD("hard", R.string.diff_hard, 0.085f, 0.88f, 1.18f);
+
+    companion object {
+        fun fromKey(key: String?): Difficulty = entries.firstOrNull { it.key == key } ?: NORMAL
+    }
+}
+
+enum class VehicleKind(
+    val label: String,
+    val width: Float,
+    val length: Float,
+    val radius: Float,
+    val maxSpeed: Float,
+    val color: FloatArray,
+) {
+    MARUTI("MARUTI SUZUKI", 36f, 74f, 28f, 415f, floatArrayOf(0.92f, 0.93f, 0.94f)),
+    BUGGY("BUGGY", 42f, 72f, 30f, 470f, floatArrayOf(0.95f, 0.62f, 0.14f)),
+    XL100("TVS XL100", 18f, 56f, 18f, 385f, floatArrayOf(0.16f, 0.44f, 0.24f)),
+}
+
+data class WeaponDef(
+    val id: Int,
+    val shortName: String,
+    val fullName: String,
+    val damage: Float,
+    val headMult: Float,
+    val rateMs: Float,
+    val bulletSpeed: Float,
+    val range: Float,
+    val pellets: Int,
+    val spread: Float,
+    val magSize: Int,
+    val reloadMs: Float,
+    val kick: Float,
+    val scopeFov: Float,
+    val scopeLabel: String,
+    val color: FloatArray,
+)
+
+val WEAPONS: List<WeaponDef> = listOf(
+    WeaponDef(0, "P18C", "P18C Pistol", 16f, 1.8f, 310f, 720f, 490f, 1, 0.028f, 15, 1150f, 0.012f, 42f, "2X", floatArrayOf(0.82f, 0.86f, 0.90f)),
+    WeaponDef(1, "MP5", "MP5 SMG", 13f, 1.7f, 88f, 760f, 430f, 1, 0.075f, 30, 1400f, 0.008f, 36f, "2X", floatArrayOf(0.28f, 0.78f, 1.00f)),
+    WeaponDef(2, "M870", "M870 Shotgun", 14f, 1.5f, 660f, 640f, 290f, 6, 0.220f, 6, 1800f, 0.036f, 46f, "2X", floatArrayOf(1.00f, 0.62f, 0.24f)),
+    WeaponDef(3, "AK-M", "AK-M Rifle", 24f, 2.0f, 135f, 960f, 920f, 1, 0.025f, 30, 1650f, 0.015f, 28f, "4X", floatArrayOf(0.98f, 0.42f, 0.48f)),
+    WeaponDef(4, "AWM", "AWM Sniper", 78f, 2.2f, 1150f, 1480f, 1650f, 1, 0.004f, 5, 2100f, 0.048f, 17f, "8X", floatArrayOf(1.00f, 0.85f, 0.20f)),
+)
+
+data class GameConfig(
+    val name: String = "GHOST_01",
+    val diff: Difficulty = Difficulty.NORMAL,
+    val fpp: Boolean = false,
+    val sens: Float = 1.0f,
+    val hudScale: Float = 1.0f,
+    val snd: Boolean = true,
+    val aimAssist: Boolean = true,
+)
+
+data class LifetimeStats(
+    val matches: Int = 0,
+    val wins: Int = 0,
+    val kills: Int = 0,
+    val bestRank: Int = 0,
+)
+
+class Pillar(val x: Float, val y: Float, val w: Float, val h: Float)
+
+class House(
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    val wallT: Float,
+    val doorW: Float,
+    val stairX: Float,
+    val stairY1: Float,
+    val stairY2: Float,
+    val landingLen: Float,
+    val pillars: List<Pillar>,
+    val wallColor: FloatArray,
+    val roofColor: FloatArray,
+)
+
+class Tower(
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    val height: Float,
+    val color: FloatArray,
+)
+
+class ShippingContainer(
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    val height: Float,
+    val color: FloatArray,
+)
+
+class Tree(val x: Float, val y: Float, val r: Float, val pine: Boolean)
+class Rock(val x: Float, val y: Float, val r: Float, val h: Float)
+class Bush(val x: Float, val y: Float, val r: Float)
+class Fence(val x: Float, val y: Float, val w: Float, val h: Float, val tall: Float)
+class Mountain(val x: Float, val y: Float, val rad: Float, val h: Float, val color: FloatArray)
+
+class Vehicle(
+    val kind: VehicleKind,
+    var x: Float,
+    var y: Float,
+    var ang: Float,
+    val color: FloatArray = kind.color,
+) {
+    var speed: Float = 0f
+    var vx: Float = 0f
+    var vy: Float = 0f
+    var wheelSpin: Float = 0f
+    var steerAng: Float = 0f
+    var driver: Combatant? = null
+}
+
+class Pickup(val x: Float, val y: Float, val z: Float, val type: String, val rare: Boolean)
+
+class Combatant(
+    val id: Int,
+    val isPlayer: Boolean,
+    val name: String,
+    var x: Float,
+    var y: Float,
+    var ang: Float,
+    var maxHp: Float,
+    val bodyColor: FloatArray,
+    val helmetColor: FloatArray,
+) {
+    var py: Float = 0f
+    var vy: Float = 0f
+    val r: Float = 13f
+    var pitch: Float = 0f
+    var hp: Float = maxHp
+    var armor: Float = 0f
+    var vestTier: Int = 0
+    var helmetTier: Int = 0
+    var slot0: Int = if (isPlayer) 3 else 0
+    var slot1: Int = if (isPlayer) 0 else -1
+    var activeSlot: Int = 0
+    val mag: IntArray = intArrayOf(15, 30, 6, 30, 5)
+    var reserveAmmo: Int = if (isPlayer) 120 else 90
+    var medkits: Int = if (isPlayer) 2 else 1
+    var frags: Int = if (isPlayer) 2 else 1
+    var fireCdMs: Float = 0f
+    var reloadMsLeft: Float = 0f
+    var dead: Boolean = false
+    var kills: Int = 0
+    var damageDealt: Float = 0f
+    var hitFlash: Float = 0f
+    var muzzleFlash: Float = 0f
+    var minimapBlip: Float = 0f
+    var stepPhase: Float = 0f
+    var lastStepCycle: Int = 0
+    var moveBlend: Float = 0f
+    var recoilAnim: Float = 0f
+    var airBlend: Float = 0f
+    var crouch: Boolean = false
+    var vehicle: Vehicle? = null
+    var wanderX: Float = GameConst.HALF_MAP
+    var wanderY: Float = GameConst.HALF_MAP
+    var wanderTimer: Float = 0f
+    var strafeDir: Float = 1f
+
+    fun currentWeapon(): WeaponDef =
+        WEAPONS[if (activeSlot == 1 && slot1 >= 0) slot1 else slot0]
+}
+
+class Bullet(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    val vx: Float,
+    val vy: Float,
+    val vz: Float,
+    val damage: Float,
+    val headMult: Float,
+    var life: Float,
+    val owner: Combatant,
+    val sniper: Boolean,
+)
+
+class Grenade(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var vx: Float,
+    var vy: Float,
+    var vz: Float,
+    var fuse: Float,
+    val owner: Combatant,
+)
+
+class Particle(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    val vx: Float,
+    val vy: Float,
+    var vz: Float,
+    val size: Float,
+    var life: Float,
+    val maxLife: Float,
+    val r: Float,
+    val g: Float,
+    val b: Float,
+    val gravity: Float,
+)
+
+class SupplyDrop(
+    val x: Float,
+    val y: Float,
+    var z: Float,
+) {
+    var landed: Boolean = false
+    var opened: Boolean = false
+    var smokeTimer: Float = 0f
+}
+
+class CargoPlane {
+    var active: Boolean = false
+    var x: Float = 0f
+    var y: Float = 0f
+    var z: Float = 440f
+    var ang: Float = 0f
+    var dropX: Float = 0f
+    var dropY: Float = 0f
+    var dropped: Boolean = false
+}
+
+class ZoneState {
+    var x: Float = GameConst.HALF_MAP
+    var y: Float = GameConst.HALF_MAP
+    var r: Float = GameConst.ZONE_RADII[0]
+    var fromR: Float = GameConst.ZONE_RADII[0]
+    var fromX: Float = GameConst.HALF_MAP
+    var fromY: Float = GameConst.HALF_MAP
+    var nextX: Float = GameConst.HALF_MAP
+    var nextY: Float = GameConst.HALF_MAP
+    var nextR: Float = GameConst.ZONE_RADII[1]
+    var phaseIndex: Int = 0
+    var timer: Float = 0f
+    var shrinking: Boolean = false
+}
+
+data class FeedEntry(
+    val killer: String,
+    val victim: String,
+    val weapon: String,
+    val headshot: Boolean,
+    val involvesPlayer: Boolean,
+    var ttl: Float = 4.5f,
+)
+
+class DamageNumber(
+    val x: Float,
+    val y: Float,
+    var z: Float,
+    val text: String,
+    val isHeadshot: Boolean,
+    val isArmor: Boolean,
+    var life: Float,
+    val maxLife: Float,
+)
+
+data class ScreenDamageNumber(
+    val xFrac: Float,
+    val yFrac: Float,
+    val text: String,
+    val isHeadshot: Boolean,
+    val isArmor: Boolean,
+    val alpha: Float,
+)
+
+data class MinimapHouse(val x: Float, val y: Float, val w: Float, val h: Float)
+data class MinimapDot(val x: Float, val y: Float, val firing: Boolean = false)
+
+data class MatchResult(
+    val won: Boolean,
+    val rank: Int,
+    val totalPlayers: Int,
+    val isNewBest: Boolean,
+    val kills: Int,
+    val damage: Int,
+    val timeSec: Int,
+    val distanceMeters: Int,
+)
+
+enum class HitMarkerKind { NONE, NORMAL, HEADSHOT, KILL }
+
+data class GameHudSnapshot(
+    val phase: GamePhase = GamePhase.LOBBY,
+    val alive: Int = GameConst.NUM_PLAYERS,
+    val kills: Int = 0,
+    val hp: Int = 100,
+    val maxHp: Int = 100,
+    val armor: Float = 0f,
+    val vestTier: Int = 0,
+    val helmetTier: Int = 0,
+    val medkits: Int = 2,
+    val frags: Int = 2,
+    val reserveAmmo: Int = 120,
+    val slot0Name: String = "AK-M",
+    val slot0Ammo: Int = 30,
+    val slot1Name: String? = "P18C",
+    val slot1Ammo: Int = 15,
+    val activeSlot: Int = 0,
+    val reloadProgress: Float = -1f,
+    val zonePhase: Int = 1,
+    val zoneSecondsLeft: Int = 20,
+    val zoneShrinking: Boolean = false,
+    val outOfZone: Boolean = false,
+    val headingDeg: Float = 0f,
+    val safeZoneBearingDeg: Float = 0f,
+    val inVehicle: Boolean = false,
+    val canEnterVehicle: Boolean = false,
+    val vehicleLabel: String = "",
+    val vehicleSpeedKmh: Int = 0,
+    val scoped: Boolean = false,
+    val scopeLabel: String = "4X",
+    val crouch: Boolean = false,
+    val spread: Float = 0f,
+    val hitMarker: HitMarkerKind = HitMarkerKind.NONE,
+    val hitMarkerAlpha: Float = 0f,
+    val hurtAlpha: Float = 0f,
+    val hurtAngleDeg: Float = 0f,
+    val dangerAlpha: Float = 0f,
+    val banner: String? = null,
+    val toast: String? = null,
+    val feed: List<FeedEntry> = emptyList(),
+    val damageNumbers: List<ScreenDamageNumber> = emptyList(),
+    val playerX: Float = GameConst.HALF_MAP,
+    val playerY: Float = GameConst.HALF_MAP,
+    val playerAng: Float = 0f,
+    val zoneX: Float = GameConst.HALF_MAP,
+    val zoneY: Float = GameConst.HALF_MAP,
+    val zoneR: Float = GameConst.ZONE_RADII[0],
+    val nextZoneX: Float = GameConst.HALF_MAP,
+    val nextZoneY: Float = GameConst.HALF_MAP,
+    val nextZoneR: Float = GameConst.ZONE_RADII[1],
+    val minimapHouses: List<MinimapHouse> = emptyList(),
+    val minimapVehicles: List<MinimapDot> = emptyList(),
+    val minimapDrops: List<MinimapDot> = emptyList(),
+    val minimapEnemies: List<MinimapDot> = emptyList(),
+    val joystickActive: Boolean = false,
+    val joystickOriginX: Float = 0f,
+    val joystickOriginY: Float = 0f,
+    val joystickKnobX: Float = 0f,
+    val joystickKnobY: Float = 0f,
+    val result: MatchResult? = null,
+    val showTutorial: Boolean = false,
+)

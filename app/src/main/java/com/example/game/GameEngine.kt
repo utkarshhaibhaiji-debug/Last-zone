@@ -1,0 +1,1639 @@
+package com.example.game
+
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class GameEngine(
+    private val preferences: GamePreferences,
+    private val soundEngine: SoundEngine,
+) {
+    val lock = Any()
+
+    var config: GameConfig = preferences.loadConfig().also { soundEngine.enabled = it.snd }
+        private set
+    var stats: LifetimeStats = preferences.loadStats()
+        private set
+
+    var phase: GamePhase = GamePhase.LOBBY
+        private set
+    var worldT: Float = 0f
+    var matchT: Float = 0f
+    var distTraveled: Float = 0f
+    var alive: Int = GameConst.NUM_PLAYERS
+    var airdropCd: Float = 24f
+    var zoneTick: Float = 0f
+
+    val houses = ArrayList<House>()
+    val towers = ArrayList<Tower>()
+    val containers = ArrayList<ShippingContainer>()
+    val trees = ArrayList<Tree>()
+    val bushes = ArrayList<Bush>()
+    val rocks = ArrayList<Rock>()
+    val fences = ArrayList<Fence>()
+    val mountains = ArrayList<Mountain>()
+    val vehicles = ArrayList<Vehicle>()
+    val pickups = ArrayList<Pickup>()
+    val players = ArrayList<Combatant>()
+    val bullets = ArrayList<Bullet>()
+    val grenades = ArrayList<Grenade>()
+    val particles = ArrayList<Particle>()
+    val drops = ArrayList<SupplyDrop>()
+    val feed = ArrayList<FeedEntry>()
+    val damageNumbers = ArrayList<DamageNumber>()
+    val plane = CargoPlane()
+    val zone = ZoneState()
+    var player: Combatant? = null
+
+    var shake: Float = 0f
+    var fovPunch: Float = 0f
+    var spread: Float = 0f
+    var hitT: Float = 0f
+    var hitMax: Float = 0.18f
+    var hitKind: HitMarkerKind = HitMarkerKind.NONE
+    var hurtT: Float = 0f
+    var hurtAng: Float = 0f
+    var toastText: String? = null
+    var toastT: Float = 0f
+    var bannerText: String? = null
+    var bannerT: Float = 0f
+    var scoped: Boolean = false
+    var crouch: Boolean = false
+    var sprinting: Boolean = false
+    var firing: Boolean = false
+    var bagOpen: Boolean = false
+        private set
+    var settingsOpen: Boolean = false
+        private set
+    var showTutorial: Boolean = !preferences.isTutorialSeen()
+        private set
+    var lastResult: MatchResult? = null
+    private var recoilPending: Float = 0f
+    private var vehicleBumpCd: Float = 0f
+    private var botStepCd: Float = 0f
+
+    // Smoothed camera state updated by renderer
+    val lastVp = FloatArray(16)
+
+    // Input state
+    var moveX: Float = 0f
+    var moveY: Float = 0f
+    var joyActive: Boolean = false
+    var joyOriginX: Float = 0f
+    var joyOriginY: Float = 0f
+    var joyKnobX: Float = 0f
+    var joyKnobY: Float = 0f
+    var keyW = false
+    var keyS = false
+    var keyA = false
+    var keyD = false
+    var keySpace = false
+    var keyLeft = false
+    var keyRight = false
+    var keyUp = false
+    var keyDown = false
+
+    // Callbacks to notify ViewModel on immediate config/stats updates
+    var onConfigChanged: ((GameConfig) -> Unit)? = null
+    var onStatsChanged: ((LifetimeStats) -> Unit)? = null
+
+    private var cachedMinimapHouses: List<MinimapHouse> = emptyList()
+
+    init {
+        buildWorld()
+        spawnPlayers()
+    }
+
+    private fun rnd(a: Float, b: Float): Float = a + Random.nextFloat() * (b - a)
+    private fun hypot3(a: Float, b: Float, c: Float): Float = sqrt(a * a + b * b + c * c)
+
+    private fun isRoad(x: Float, y: Float, pad: Float = 0f): Boolean {
+        val hMain = 76f + pad
+        val hSub = 62f + pad
+        return abs(y - GameConst.ROAD_EW_Y) < hMain ||
+            abs(x - GameConst.ROAD_BIKRAMGANJ_X) < hMain ||
+            abs(x - GameConst.ROAD_GORARI_X) < hSub
+    }
+
+    private fun blocked(x: Float, y: Float, pad: Float): Boolean {
+        for (o in houses) {
+            if (x > o.x - pad && x < o.x + o.w + pad && y > o.y - pad && y < o.y + o.h + pad) return true
+        }
+        for (o in towers) {
+            if (x > o.x - pad && x < o.x + o.w + pad && y > o.y - pad && y < o.y + o.h + pad) return true
+        }
+        for (o in containers) {
+            if (x > o.x - o.w * 0.6f - pad && x < o.x + o.w * 0.6f + pad &&
+                y > o.y - o.h * 0.6f - pad && y < o.y + o.h * 0.6f + pad
+            ) return true
+        }
+        return false
+    }
+
+    private fun rollLoot(highTier: Boolean): String {
+        val r = Random.nextFloat()
+        return if (highTier) {
+            when {
+                r < 0.22f -> "w3"
+                r < 0.34f -> "w4"
+                r < 0.48f -> "v3"
+                r < 0.62f -> "h3"
+                r < 0.76f -> "med"
+                r < 0.88f -> "fr"
+                else -> "am"
+            }
+        } else {
+            when {
+                r < 0.16f -> "am"
+                r < 0.32f -> "med"
+                r < 0.44f -> "w1"
+                r < 0.54f -> "w2"
+                r < 0.64f -> "w3"
+                r < 0.74f -> "v1"
+                r < 0.82f -> "v2"
+                r < 0.90f -> "h2"
+                else -> "fr"
+            }
+        }
+    }
+
+    private fun buildWorld() {
+        houses.clear(); towers.clear(); containers.clear(); trees.clear()
+        bushes.clear(); rocks.clear(); fences.clear(); mountains.clear()
+        vehicles.clear(); pickups.clear()
+        val c = GameConst.HALF_MAP
+        val map = GameConst.MAP
+
+        for (i in 0 until 84) {
+            val a = i / 84f * 6.2832f
+            val r = map * 0.56f + rnd(-220f, 520f)
+            val sh = rnd(0.25f, 0.37f)
+            mountains.add(
+                Mountain(
+                    x = c + cos(a) * r,
+                    y = c + sin(a) * r,
+                    rad = rnd(520f, 920f),
+                    h = rnd(480f, 960f),
+                    color = floatArrayOf(sh * 0.96f, sh * 1.02f, sh * 1.15f),
+                )
+            )
+        }
+
+        val wallPal = arrayOf(
+            floatArrayOf(0.76f, 0.70f, 0.60f),
+            floatArrayOf(0.68f, 0.66f, 0.62f),
+            floatArrayOf(0.72f, 0.58f, 0.48f),
+            floatArrayOf(0.62f, 0.68f, 0.64f),
+        )
+        val roofPal = arrayOf(
+            floatArrayOf(0.46f, 0.30f, 0.24f),
+            floatArrayOf(0.32f, 0.36f, 0.40f),
+            floatArrayOf(0.42f, 0.40f, 0.35f),
+            floatArrayOf(0.28f, 0.34f, 0.36f),
+        )
+        // Two distinct towns separated by ~129m (840 units) of open highway along y = 6400:
+        // - GORARI (west, smaller town: 10 compounds)
+        // - BIKRAMGANJ (east, larger city: 24 compounds)
+        val hSp = arrayOf(
+            // === GORARI (10 houses, x: 2340..4780) ===
+            intArrayOf(2340, 5780, 0), intArrayOf(2920, 5780, 2), intArrayOf(2620, 5180, 1),
+            intArrayOf(3740, 5780, 3), intArrayOf(4340, 5780, 0),
+            intArrayOf(2340, 6660, 2), intArrayOf(2920, 6660, 1), intArrayOf(2620, 7240, 3),
+            intArrayOf(3740, 6660, 0), intArrayOf(4340, 6660, 2),
+            // === BIKRAMGANJ (24 houses, x: 5620..10360 — visibly bigger city) ===
+            // NW quadrant
+            intArrayOf(5620, 5760, 1), intArrayOf(6280, 5760, 0), intArrayOf(7020, 5760, 3),
+            intArrayOf(6280, 4980, 2), intArrayOf(7020, 4980, 1), intArrayOf(7520, 4260, 0),
+            // NE quadrant
+            intArrayOf(8440, 5760, 2), intArrayOf(9180, 5760, 1), intArrayOf(9920, 5760, 0),
+            intArrayOf(8440, 4980, 3), intArrayOf(9180, 4980, 2), intArrayOf(9880, 4260, 1),
+            // SW quadrant
+            intArrayOf(5620, 6660, 3), intArrayOf(6280, 6660, 2), intArrayOf(7020, 6660, 1),
+            intArrayOf(6280, 7420, 0), intArrayOf(7020, 7420, 3), intArrayOf(7460, 8160, 2),
+            // SE quadrant
+            intArrayOf(8440, 6660, 0), intArrayOf(9180, 6660, 3), intArrayOf(9920, 6660, 2),
+            intArrayOf(8440, 7420, 1), intArrayOf(9180, 7420, 0), intArrayOf(9880, 8160, 3),
+        )
+        for ((i, s) in hSp.withIndex()) {
+            val hw = rnd(340f, 440f)
+            val hh = rnd(310f, 400f)
+            val hx = s[0].toFloat()
+            val hy = s[1].toFloat()
+            val pal = s[2]
+            houses.add(
+                House(
+                    x = hx, y = hy, w = hw, h = hh, wallT = 16f, doorW = 104f,
+                    stairX = hx + hw - 58f, stairY1 = hy + 56f, stairY2 = hy + hh - 56f, landingLen = 46f,
+                    pillars = listOf(
+                        Pillar(hx + hw * 0.24f, hy + hh * 0.34f, 28f, 28f),
+                        Pillar(hx + hw * 0.50f, hy + hh * 0.64f, 30f, 26f),
+                    ),
+                    wallColor = wallPal[pal], roofColor = roofPal[pal],
+                )
+            )
+            pickups.add(Pickup(hx + hw * 0.34f, hy + hh * 0.42f, 4f, rollLoot(false), false))
+            pickups.add(Pickup(hx + hw * 0.38f, hy + hh * 0.50f, GameConst.FLOOR_HEIGHT + 4f, rollLoot(true), true))
+            pickups.add(
+                Pickup(
+                    hx + hw * 0.46f, hy + hh * 0.46f, GameConst.ROOF_HEIGHT + 4f,
+                    if (i % 3 == 0) "w4" else rollLoot(true), true,
+                )
+            )
+        }
+        cachedMinimapHouses = houses.map { MinimapHouse(it.x, it.y, it.w, it.h) }
+
+        val tSp = arrayOf(
+            // Gorari lookout towers
+            intArrayOf(3160, 4960), intArrayOf(4060, 7280),
+            // Bikramganj city watchtowers
+            intArrayOf(7960, 5600), intArrayOf(8460, 6980), intArrayOf(5820, 4740),
+            intArrayOf(10220, 4780), intArrayOf(6920, 8220), intArrayOf(9780, 7640),
+            // Outer countryside towers
+            intArrayOf(1650, 6220), intArrayOf(11340, 6220),
+        )
+        for (s in tSp) {
+            val sh = rnd(0.34f, 0.46f)
+            towers.add(
+                Tower(
+                    x = s[0].toFloat(), y = s[1].toFloat(),
+                    w = rnd(110f, 145f), h = rnd(110f, 145f), height = rnd(185f, 300f),
+                    color = floatArrayOf(sh * 0.94f, sh, sh * 1.08f),
+                )
+            )
+        }
+
+        val cCols = arrayOf(
+            floatArrayOf(0.76f, 0.22f, 0.20f),
+            floatArrayOf(0.18f, 0.42f, 0.68f),
+            floatArrayOf(0.28f, 0.44f, 0.28f),
+            floatArrayOf(0.86f, 0.58f, 0.14f),
+        )
+        for (i in 0 until 64) {
+            val cx = rnd(700f, map - 700f)
+            val cy = rnd(700f, map - 700f)
+            if (isRoad(cx, cy, 95f) || blocked(cx, cy, 70f)) continue
+            val horiz = Random.nextFloat() < 0.5f
+            containers.add(
+                ShippingContainer(
+                    cx, cy,
+                    if (horiz) 128f else 52f,
+                    if (horiz) 52f else 128f,
+                    if (i % 5 == 0) 84f else 46f,
+                    cCols[i % 4],
+                )
+            )
+        }
+
+        for (i in 0 until 92) {
+            val fx = rnd(600f, map - 600f)
+            val fy = rnd(600f, map - 600f)
+            if (isRoad(fx, fy, 70f) || blocked(fx, fy, 50f)) continue
+            fences.add(Fence(fx, fy, if (i % 2 == 1) 16f else 150f, if (i % 2 == 1) 150f else 16f, 30f))
+        }
+
+        val marutiColors = arrayOf(
+            floatArrayOf(0.92f, 0.93f, 0.94f), // Superior White
+            floatArrayOf(0.70f, 0.74f, 0.78f), // Silky Silver
+            floatArrayOf(0.84f, 0.16f, 0.18f), // Solid Fire Red
+            floatArrayOf(0.14f, 0.42f, 0.72f), // Cerulean Blue
+            floatArrayOf(0.92f, 0.76f, 0.14f), // Classic Yellow
+        )
+        val xl100Colors = arrayOf(
+            floatArrayOf(0.16f, 0.44f, 0.24f), // Heavy Duty Green
+            floatArrayOf(0.46f, 0.12f, 0.18f), // Mineral Maroon
+            floatArrayOf(0.86f, 0.18f, 0.16f), // Bright Red
+            floatArrayOf(0.16f, 0.34f, 0.56f), // Coral Blue
+            floatArrayOf(0.16f, 0.17f, 0.19f), // Steel Black
+        )
+        val buggyColors = arrayOf(
+            floatArrayOf(0.95f, 0.62f, 0.14f), // Desert Amber
+            floatArrayOf(0.90f, 0.78f, 0.18f), // Rally Yellow
+            floatArrayOf(0.38f, 0.44f, 0.28f), // Tactical Olive
+            floatArrayOf(0.76f, 0.66f, 0.46f), // Sand Tan
+        )
+        fun addV(x: Float, y: Float, kind: VehicleKind) {
+            val palette = when (kind) {
+                VehicleKind.MARUTI -> marutiColors
+                VehicleKind.XL100 -> xl100Colors
+                VehicleKind.BUGGY -> buggyColors
+            }
+            val col = palette[vehicles.size % palette.size]
+            vehicles.add(Vehicle(kind, x, y, rnd(0f, 6.2832f), col))
+        }
+        // Showcase vehicles right along the highway between Gorari & Bikramganj
+        addV(5320f, 6340f, VehicleKind.MARUTI)
+        addV(5080f, 6460f, VehicleKind.XL100)
+        addV(5440f, 6470f, VehicleKind.BUGGY)
+        // Gorari vehicles
+        addV(3480f, 6280f, VehicleKind.XL100)
+        addV(3620f, 6500f, VehicleKind.MARUTI)
+        addV(2960f, 6360f, VehicleKind.BUGGY)
+        // Bikramganj vehicles
+        addV(7940f, 6350f, VehicleKind.MARUTI)
+        addV(8420f, 6450f, VehicleKind.XL100)
+        addV(8200f, 5920f, VehicleKind.BUGGY)
+        addV(8200f, 6940f, VehicleKind.MARUTI)
+        addV(9420f, 6350f, VehicleKind.XL100)
+        addV(6720f, 6460f, VehicleKind.BUGGY)
+        val kinds = VehicleKind.entries
+        for (i in 0 until 44) {
+            val vx = rnd(800f, map - 800f)
+            val vy = rnd(800f, map - 800f)
+            if (!blocked(vx, vy, 75f)) addV(vx, vy, kinds[i % kinds.size])
+        }
+
+        for (i in 0 until 520) {
+            val tx = rnd(320f, map - 320f)
+            val ty = rnd(320f, map - 320f)
+            if (!isRoad(tx, ty, 38f) && !blocked(tx, ty, 52f)) {
+                trees.add(Tree(tx, ty, rnd(18f, 34f), Random.nextFloat() < 0.62f))
+            }
+        }
+        for (i in 0 until 125) {
+            val rx = rnd(400f, map - 400f)
+            val ry = rnd(400f, map - 400f)
+            if (!isRoad(rx, ry, 55f) && !blocked(rx, ry, 50f)) {
+                rocks.add(Rock(rx, ry, rnd(20f, 44f), rnd(18f, 46f)))
+            }
+        }
+        for (i in 0 until 420) {
+            val bx = rnd(260f, map - 260f)
+            val by = rnd(260f, map - 260f)
+            if (!isRoad(bx, by, 24f) && !blocked(bx, by, 26f)) {
+                bushes.add(Bush(bx, by, rnd(10f, 22f)))
+            }
+        }
+        for (i in 0 until 280) {
+            val lx = rnd(520f, map - 520f)
+            val ly = rnd(520f, map - 520f)
+            if (!blocked(lx, ly, 16f)) {
+                val lt = rollLoot(false)
+                pickups.add(Pickup(lx, ly, 4f, lt, lt == "w3" || lt == "w4" || lt == "v2" || lt == "v3"))
+            }
+        }
+        pickups.add(Pickup(5240f, 6290f, 4f, "w3", true))
+        pickups.add(Pickup(5180f, 6460f, 4f, "v2", true))
+        pickups.add(Pickup(5290f, 6440f, 4f, "med", false))
+    }
+
+    private fun spawnPlayers() {
+        players.clear()
+        val diff = config.diff
+        val botCols = arrayOf(
+            floatArrayOf(0.58f, 0.24f, 0.20f),
+            floatArrayOf(0.26f, 0.34f, 0.44f),
+            floatArrayOf(0.38f, 0.40f, 0.28f),
+            floatArrayOf(0.52f, 0.36f, 0.24f),
+            floatArrayOf(0.36f, 0.26f, 0.44f),
+            floatArrayOf(0.22f, 0.42f, 0.38f),
+        )
+        for (i in 0 until GameConst.NUM_PLAYERS) {
+            val isP = i == 0
+            val town = when {
+                isP -> null
+                i % 3 == 0 -> GameConst.TOWN_GORARI
+                else -> GameConst.TOWN_BIKRAMGANJ
+            }
+            val px = if (isP) 5200f else (town!!.centerX + rnd(-town.halfW * 0.85f, town.halfW * 0.85f))
+            val py = if (isP) 6380f else (town!!.centerY + rnd(-town.halfH * 0.85f, town.halfH * 0.85f))
+            val hp = if (isP) 100f else (100f * diff.hpMult).roundToInt().toFloat()
+            val pl = Combatant(
+                id = i,
+                isPlayer = isP,
+                name = if (isP) config.name.ifBlank { "GHOST_01" } else GameConst.BOT_NAMES[(i - 1) % GameConst.BOT_NAMES.size],
+                x = px,
+                y = py,
+                ang = if (isP) 0f else rnd(0f, 6.2832f),
+                maxHp = hp,
+                bodyColor = if (isP) floatArrayOf(0.18f, 0.42f, 0.56f) else botCols[i % botCols.size],
+                helmetColor = if (isP) floatArrayOf(0.95f, 0.72f, 0.18f) else floatArrayOf(0.18f, 0.20f, 0.22f),
+            )
+            if (isP) {
+                pl.armor = 25f
+                pl.vestTier = 1
+            }
+            resolve(pl)
+            players.add(pl)
+        }
+        player = players.firstOrNull()
+        alive = GameConst.NUM_PLAYERS
+    }
+
+    fun startMatch() = synchronized(lock) {
+        buildWorld()
+        spawnPlayers()
+        bullets.clear(); grenades.clear(); particles.clear(); drops.clear()
+        feed.clear(); damageNumbers.clear()
+        plane.active = false
+        scoped = false; crouch = false; sprinting = false; firing = false
+        bagOpen = false; settingsOpen = false; moveX = 0f; moveY = 0f; joyActive = false
+        lastResult = null
+        zone.x = GameConst.HALF_MAP
+        zone.y = GameConst.HALF_MAP
+        zone.r = GameConst.ZONE_RADII[0]
+        zone.fromR = GameConst.ZONE_RADII[0]
+        zone.fromX = zone.x
+        zone.fromY = zone.y
+        // Bias first safe circle toward either Bikramganj or Gorari
+        val targetTown = if (Random.nextFloat() < 0.65f) GameConst.TOWN_BIKRAMGANJ else GameConst.TOWN_GORARI
+        zone.nextX = targetTown.centerX + rnd(-750f, 750f)
+        zone.nextY = targetTown.centerY + rnd(-750f, 750f)
+        zone.nextR = GameConst.ZONE_RADII[1]
+        zone.phaseIndex = 0
+        zone.timer = 0f
+        zone.shrinking = false
+        zoneTick = 0f; airdropCd = 24f; matchT = 0f; distTraveled = 0f
+        shake = 0f; fovPunch = 0f; recoilPending = 0f; vehicleBumpCd = 0f; botStepCd = 0f
+        spread = 0f; hitT = 0f; hurtT = 0f
+        hitKind = HitMarkerKind.NONE
+        phase = GamePhase.PLAY
+        showBanner("DROP IN · ${config.diff.name}")
+    }
+
+    fun goLobby() = synchronized(lock) {
+        phase = GamePhase.LOBBY
+        firing = false; scoped = false; bagOpen = false; settingsOpen = false
+        moveX = 0f; moveY = 0f; joyActive = false
+        damageNumbers.clear()
+        bannerText = null; toastText = null
+    }
+
+    fun pauseMatch() = synchronized(lock) {
+        if (phase == GamePhase.PLAY) {
+            phase = GamePhase.PAUSE
+            firing = false
+            moveX = 0f; moveY = 0f; joyActive = false
+        }
+    }
+
+    fun resumeMatch() = synchronized(lock) {
+        if (phase == GamePhase.PAUSE) {
+            phase = GamePhase.PLAY
+        }
+    }
+
+    fun setDifficulty(diff: Difficulty) {
+        val next = synchronized(lock) {
+            config = config.copy(diff = diff)
+            preferences.saveConfig(config)
+            config
+        }
+        onConfigChanged?.invoke(next)
+    }
+
+    fun toggleFpp() {
+        val next = synchronized(lock) {
+            config = config.copy(fpp = !config.fpp)
+            preferences.saveConfig(config)
+            if (phase == GamePhase.PLAY) showToast(if (config.fpp) "FPP" else "TPP")
+            config
+        }
+        onConfigChanged?.invoke(next)
+    }
+
+    fun applyConfig(newCfg: GameConfig) {
+        val clean = newCfg.copy(
+            name = newCfg.name.trim().take(14).ifEmpty { "GHOST_01" },
+            sens = newCfg.sens.coerceIn(0.5f, 1.8f),
+            hudScale = newCfg.hudScale.coerceIn(0.85f, 1.2f),
+        )
+        synchronized(lock) {
+            config = clean
+            soundEngine.enabled = clean.snd
+            preferences.saveConfig(clean)
+            settingsOpen = false
+        }
+        onConfigChanged?.invoke(clean)
+    }
+
+    fun setSettingsOpen(open: Boolean) = synchronized(lock) {
+        settingsOpen = open
+        if (open) firing = false
+    }
+
+    fun setBagOpen(open: Boolean) = synchronized(lock) {
+        bagOpen = open
+        if (open) firing = false
+    }
+
+    fun dismissTutorial() = synchronized(lock) {
+        showTutorial = false
+        preferences.setTutorialSeen(true)
+    }
+
+    fun useMedkit() = synchronized(lock) {
+        val p = player ?: return@synchronized
+        if (p.dead) return@synchronized
+        if (p.medkits > 0 && p.hp < p.maxHp) {
+            p.medkits--
+            p.hp = min(p.maxHp, p.hp + 45f)
+            soundEngine.playTone(523f, 900f, 0.22f, 0.12f)
+            showToast("MEDKIT +45 HP")
+        } else if (p.medkits <= 0) {
+            showToast("NO MEDKITS")
+        } else {
+            showToast("HP FULL")
+        }
+    }
+
+    fun throwFrag() = synchronized(lock) {
+        val p = player ?: return@synchronized
+        if (p.dead || p.vehicle != null || p.frags <= 0) return@synchronized
+        p.frags--
+        val pitch = (p.pitch + 0.34f).coerceIn(0.18f, 0.85f)
+        grenades.add(
+            Grenade(
+                x = p.x + cos(p.ang) * 18f,
+                y = p.y + sin(p.ang) * 18f,
+                z = p.py + 28f,
+                vx = cos(p.ang) * cos(pitch) * 410f,
+                vy = sin(p.ang) * cos(pitch) * 410f,
+                vz = sin(pitch) * 410f,
+                fuse = 2.1f,
+                owner = p,
+            )
+        )
+        showToast("FRAG OUT!")
+    }
+
+    fun toggleVehicle() = synchronized(lock) {
+        val p = player ?: return@synchronized
+        if (p.dead) return@synchronized
+        val currentV = p.vehicle
+        if (currentV != null) {
+            currentV.driver = null
+            currentV.speed = 0f; currentV.vx = 0f; currentV.vy = 0f
+            p.vehicle = null
+            p.x = currentV.x + cos(currentV.ang + 1.57f) * 40f
+            p.y = currentV.y + sin(currentV.ang + 1.57f) * 40f
+            p.py = 0f
+            resolve(p)
+            showToast("EXITED ${currentV.kind.label}")
+            return@synchronized
+        }
+        val nv = nearestVehicle(p, 118f)
+        if (nv != null && nv.driver == null) {
+            nv.driver = p
+            p.vehicle = nv
+            scoped = false
+            showToast("DRIVING ${nv.kind.label}")
+        }
+    }
+
+    fun doJump() = synchronized(lock) {
+        val p = player ?: return@synchronized
+        if (!p.dead && p.vehicle == null && p.py <= floorAt(p.x, p.y, p.py) + 2f) {
+            crouch = false
+            p.crouch = false
+            p.vy = 250f
+            soundEngine.playTone(180f, 340f, 0.06f, 0.08f)
+        }
+    }
+
+    fun triggerReload() = synchronized(lock) {
+        player?.let { startReload(it) }
+    }
+
+    fun toggleScope() = synchronized(lock) {
+        val p = player ?: return@synchronized
+        if (!p.dead && p.vehicle == null) scoped = !scoped
+    }
+
+    fun toggleCrouch() = synchronized(lock) {
+        crouch = !crouch
+    }
+
+    fun selectSlot(slot: Int) = synchronized(lock) {
+        val p = player ?: return@synchronized
+        if (slot == 1 && p.slot1 < 0) return@synchronized
+        if (p.activeSlot == slot) {
+            startReload(p)
+        } else {
+            p.activeSlot = slot
+            p.reloadMsLeft = 0f
+            scoped = false
+        }
+    }
+
+    fun setFiringState(active: Boolean) = synchronized(lock) {
+        firing = active
+    }
+
+    fun addLookDelta(dx: Float, dy: Float) = synchronized(lock) {
+        if (phase != GamePhase.PLAY || settingsOpen || bagOpen) return@synchronized
+        val p = player ?: return@synchronized
+        val scopeScale = if (scoped) {
+            if (p.currentWeapon().id == 4) 0.28f else 0.48f
+        } else 1.0f
+        val mult = scopeScale * config.sens
+        val pitchDelta = -dy * 0.0044f * mult
+        p.ang += dx * 0.0058f * mult
+        p.pitch = (p.pitch + pitchDelta).coerceIn(-0.78f, 0.68f)
+        if (pitchDelta < 0f && recoilPending > 0f) {
+            recoilPending = max(0f, recoilPending + pitchDelta)
+        }
+    }
+
+    fun updateJoystick(active: Boolean, ox: Float, oy: Float, kx: Float, ky: Float, mx: Float, my: Float) =
+        synchronized(lock) {
+            joyActive = active
+            joyOriginX = ox; joyOriginY = oy
+            joyKnobX = kx; joyKnobY = ky
+            moveX = mx; moveY = my
+        }
+
+    private fun showToast(msg: String) {
+        toastText = msg
+        toastT = 1.4f
+    }
+
+    private fun showBanner(msg: String) {
+        bannerText = msg
+        bannerT = 2.4f
+    }
+
+    private fun startReload(p: Combatant) {
+        val w = p.currentWeapon()
+        if (p.reloadMsLeft > 0f || p.mag[w.id] >= w.magSize || p.reserveAmmo <= 0) return
+        p.reloadMsLeft = w.reloadMs
+        if (p.isPlayer) {
+            soundEngine.playTone(320f, 620f, 0.08f, 0.08f)
+            showToast("RELOADING...")
+        }
+    }
+
+    private fun pushRect(p: Combatant, rx: Float, ry: Float, rw: Float, rh: Float) {
+        if (rw <= 0f || rh <= 0f) return
+        val nx = p.x.coerceIn(rx, rx + rw)
+        val ny = p.y.coerceIn(ry, ry + rh)
+        val ex = p.x - nx
+        val ey = p.y - ny
+        val e = hypot(ex, ey)
+        if (e < p.r) {
+            if (e > 0.001f) {
+                p.x = nx + ex / e * p.r
+                p.y = ny + ey / e * p.r
+            } else {
+                p.y = ry - p.r
+            }
+        }
+    }
+
+    fun floorAt(x: Float, y: Float, py: Float): Float {
+        for (h in houses) {
+            if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
+                if (abs(x - h.stairX) <= 36f && y >= h.stairY1 && y <= h.stairY2 + h.landingLen) {
+                    val sh = if (y > h.stairY2) GameConst.FLOOR_HEIGHT
+                    else ((y - h.stairY1) / max(1f, h.stairY2 - h.stairY1)) * GameConst.FLOOR_HEIGHT
+                    val target = if (py >= GameConst.FLOOR_HEIGHT - 16f) GameConst.FLOOR_HEIGHT + sh else sh
+                    if (sh > 2f && py >= target - 24f) return target
+                }
+                if (py >= GameConst.ROOF_HEIGHT - 18f) return GameConst.ROOF_HEIGHT
+                if (py >= GameConst.FLOOR_HEIGHT - 18f) return GameConst.FLOOR_HEIGHT
+                return 0f
+            }
+        }
+        return 0f
+    }
+
+    private fun hitsSolid(x: Float, y: Float, z: Float): Boolean {
+        for (t in towers) {
+            if (x > t.x && x < t.x + t.w && y > t.y && y < t.y + t.h && z < t.height) return true
+        }
+        for (c in containers) {
+            if (x > c.x - c.w * 0.5f && x < c.x + c.w * 0.5f &&
+                y > c.y - c.h * 0.5f && y < c.y + c.h * 0.5f && z < c.height
+            ) return true
+        }
+        for (r in rocks) {
+            if (z < r.h && hypot(x - r.x, y - r.y) < r.r * 0.85f) return true
+        }
+        for (h in houses) {
+            if (x < h.x || x > h.x + h.w || y < h.y || y > h.y + h.h) continue
+            if (abs(z - GameConst.FLOOR_HEIGHT) < 4f || abs(z - GameConst.ROOF_HEIGHT) < 4f) return true
+            if (z < GameConst.ROOF_HEIGHT) {
+                val mx = h.x + h.w * 0.5f
+                val my = h.y + h.h * 0.5f
+                if (y < h.y + h.wallT && !(z < GameConst.FLOOR_HEIGHT * 0.88f && abs(x - mx) < h.doorW * 0.5f)) return true
+                if (y > h.y + h.h - h.wallT || x < h.x + h.wallT) return true
+                if (x > h.x + h.w - h.wallT && !(z < GameConst.FLOOR_HEIGHT * 0.88f && abs(y - my) < h.doorW * 0.45f)) return true
+            }
+        }
+        return false
+    }
+
+    private fun hasLineOfSight(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float): Boolean {
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val dz = z1 - z0
+        val dist = hypot3(dx, dy, dz)
+        if (dist < 24f) return true
+        val steps = (dist / 22f).toInt().coerceIn(2, 48)
+        for (s in 1 until steps) {
+            val t = s.toFloat() / steps
+            if (hitsSolid(x0 + dx * t, y0 + dy * t, z0 + dz * t)) return false
+        }
+        return true
+    }
+
+    private fun pushVehicleRect(v: Vehicle, rx: Float, ry: Float, rw: Float, rh: Float): Boolean {
+        if (rw <= 0f || rh <= 0f) return false
+        val r = v.kind.radius
+        val nx = v.x.coerceIn(rx, rx + rw)
+        val ny = v.y.coerceIn(ry, ry + rh)
+        val ex = v.x - nx
+        val ey = v.y - ny
+        val e = hypot(ex, ey)
+        if (e < r) {
+            val ox: Float
+            val oy: Float
+            if (e > 0.001f) {
+                ox = ex / e
+                oy = ey / e
+                v.x = nx + ox * r
+                v.y = ny + oy * r
+            } else {
+                ox = 0f
+                oy = -1f
+                v.y = ry - r
+            }
+            val vn = v.vx * ox + v.vy * oy
+            if (vn < 0f) {
+                v.vx -= ox * vn * 1.1f
+                v.vy -= oy * vn * 1.1f
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun pushVehicleCircle(v: Vehicle, cx: Float, cy: Float, cr: Float): Boolean {
+        val dx = v.x - cx
+        val dy = v.y - cy
+        val d = hypot(dx, dy)
+        val minD = v.kind.radius + cr
+        if (d < minD && d > 0.001f) {
+            val ox = dx / d
+            val oy = dy / d
+            v.x = cx + ox * minD
+            v.y = cy + oy * minD
+            val vn = v.vx * ox + v.vy * oy
+            if (vn < 0f) {
+                v.vx -= ox * vn * 1.1f
+                v.vy -= oy * vn * 1.1f
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun resolveVehicle(v: Vehicle) {
+        val preSpeed = abs(v.speed)
+        var hit = false
+        for (t in trees) {
+            if (pushVehicleCircle(v, t.x, t.y, t.r * 0.48f)) hit = true
+        }
+        for (r in rocks) {
+            if (pushVehicleCircle(v, r.x, r.y, r.r * 0.85f)) hit = true
+        }
+        for (t in towers) {
+            if (pushVehicleRect(v, t.x, t.y, t.w, t.h)) hit = true
+        }
+        for (ct in containers) {
+            if (pushVehicleRect(v, ct.x - ct.w * 0.5f, ct.y - ct.h * 0.5f, ct.w, ct.h)) hit = true
+        }
+        for (h in houses) {
+            val mx = h.x + h.w * 0.5f
+            val my = h.y + h.h * 0.5f
+            if (pushVehicleRect(v, h.x, h.y, mx - h.doorW * 0.5f - h.x, h.wallT)) hit = true
+            if (pushVehicleRect(v, mx + h.doorW * 0.5f, h.y, h.x + h.w - (mx + h.doorW * 0.5f), h.wallT)) hit = true
+            if (pushVehicleRect(v, h.x, h.y + h.h - h.wallT, h.w, h.wallT)) hit = true
+            if (pushVehicleRect(v, h.x, h.y, h.wallT, h.h)) hit = true
+            if (pushVehicleRect(v, h.x + h.w - h.wallT, h.y, h.wallT, my - h.doorW * 0.45f - h.y)) hit = true
+            if (pushVehicleRect(v, h.x + h.w - h.wallT, my + h.doorW * 0.45f, h.wallT, h.y + h.h - (my + h.doorW * 0.45f))) hit = true
+            for (pil in h.pillars) {
+                if (pushVehicleRect(v, pil.x, pil.y, pil.w, pil.h)) hit = true
+            }
+        }
+        for (f in fences) {
+            if (pushVehicleRect(v, f.x, f.y, f.w, f.h)) hit = true
+        }
+        if (hit) {
+            v.speed *= 0.42f
+            v.vx *= 0.7f
+            v.vy *= 0.7f
+            if (preSpeed > 90f && vehicleBumpCd <= 0f) {
+                val intensity = (preSpeed / v.kind.maxSpeed).coerceIn(0.25f, 1f)
+                shake = min(7.5f, shake + 2.5f + intensity * 3.5f)
+                soundEngine.playVehicleBump(intensity)
+                vehicleBumpCd = 0.25f
+            }
+        }
+        v.x = v.x.coerceIn(60f, GameConst.MAP - 60f)
+        v.y = v.y.coerceIn(60f, GameConst.MAP - 60f)
+    }
+
+    private fun resolve(p: Combatant) {
+        val fl = floorAt(p.x, p.y, p.py)
+        if (p.py < fl) { p.py = fl; p.vy = 0f }
+        for (t in trees) {
+            val dx = p.x - t.x; val dy = p.y - t.y
+            val d = hypot(dx, dy); val m = p.r + t.r * 0.48f
+            if (d < m && d > 0f) { p.x = t.x + dx / d * m; p.y = t.y + dy / d * m }
+        }
+        for (r in rocks) {
+            val rx = p.x - r.x; val ry = p.y - r.y
+            val rd = hypot(rx, ry); val rm = p.r + r.r * 0.85f
+            if (rd < rm && rd > 0f) { p.x = r.x + rx / rd * rm; p.y = r.y + ry / rd * rm }
+        }
+        for (t in towers) pushRect(p, t.x, t.y, t.w, t.h)
+        for (ct in containers) {
+            if (p.py < ct.height - 6f) pushRect(p, ct.x - ct.w * 0.5f, ct.y - ct.h * 0.5f, ct.w, ct.h)
+        }
+        for (h in houses) {
+            if (p.py < GameConst.FLOOR_HEIGHT - 8f) {
+                val mx = h.x + h.w * 0.5f
+                val my = h.y + h.h * 0.5f
+                pushRect(p, h.x, h.y, mx - h.doorW * 0.5f - h.x, h.wallT)
+                pushRect(p, mx + h.doorW * 0.5f, h.y, h.x + h.w - (mx + h.doorW * 0.5f), h.wallT)
+                pushRect(p, h.x, h.y + h.h - h.wallT, h.w, h.wallT)
+                pushRect(p, h.x, h.y, h.wallT, h.h)
+                pushRect(p, h.x + h.w - h.wallT, h.y, h.wallT, my - h.doorW * 0.45f - h.y)
+                pushRect(p, h.x + h.w - h.wallT, my + h.doorW * 0.45f, h.wallT, h.y + h.h - (my + h.doorW * 0.45f))
+                for (pil in h.pillars) pushRect(p, pil.x, pil.y, pil.w, pil.h)
+            }
+        }
+        for (f in fences) {
+            if (p.py < f.tall - 6f) pushRect(p, f.x, f.y, f.w, f.h)
+        }
+        p.x = p.x.coerceIn(36f, GameConst.MAP - 36f)
+        p.y = p.y.coerceIn(36f, GameConst.MAP - 36f)
+    }
+
+    private fun nearestVehicle(p: Combatant, maxDist: Float): Vehicle? {
+        var best: Vehicle? = null
+        var bestD = maxDist
+        for (v in vehicles) {
+            val d = hypot(v.x - p.x, v.y - p.y)
+            if (d < bestD) { bestD = d; best = v }
+        }
+        return best
+    }
+
+    private fun fireWeapon(p: Combatant, rawAng: Float, rawPitch: Float) {
+        val w = p.currentWeapon()
+        if (p.mag[w.id] <= 0) { startReload(p); return }
+        p.mag[w.id]--
+        p.muzzleFlash = 0.065f
+        p.recoilAnim = 1.0f
+        p.minimapBlip = 1.6f
+
+        var a = rawAng
+        var pitch = rawPitch
+        if (p.isPlayer && config.aimAssist) {
+            var bestTarget: Combatant? = null
+            var bestDiff = if (scoped) 0.08f else 0.11f
+            for (i in 1 until players.size) {
+                val o = players[i]
+                if (o.dead) continue
+                val dd = hypot(o.x - p.x, o.y - p.y)
+                if (dd > 680f) continue
+                val angTo = atan2(o.y - p.y, o.x - p.x)
+                val diff = atan2(sin(angTo - a), cos(angTo - a))
+                if (abs(diff) < bestDiff) { bestDiff = abs(diff); bestTarget = o }
+            }
+            if (bestTarget != null) {
+                val ta = atan2(bestTarget.y - p.y, bestTarget.x - p.x)
+                val td = hypot(bestTarget.x - p.x, bestTarget.y - p.y)
+                a += atan2(sin(ta - a), cos(ta - a)) * 0.42f
+                pitch += (atan2(bestTarget.py + 23f - (p.py + 26f), max(18f, td)) - pitch) * 0.38f
+            }
+        }
+
+        val spreadMult = if (p.isPlayer && scoped) 0.25f else if (p.crouch) 0.62f else 1f
+        val bz = p.py + if (p.crouch) 20f else 26f
+        for (j in 0 until w.pellets) {
+            val aa = a + (Random.nextFloat() - 0.5f) * w.spread * spreadMult
+            val pp = pitch + (Random.nextFloat() - 0.5f) * w.spread * spreadMult * 0.5f
+            bullets.add(
+                Bullet(
+                    x = p.x + cos(aa) * 20f,
+                    y = p.y + sin(aa) * 20f,
+                    z = bz,
+                    vx = cos(aa) * cos(pp) * w.bulletSpeed,
+                    vy = sin(aa) * cos(pp) * w.bulletSpeed,
+                    vz = sin(pp) * w.bulletSpeed,
+                    damage = w.damage,
+                    headMult = w.headMult,
+                    life = w.range,
+                    owner = p,
+                    sniper = w.id == 4,
+                )
+            )
+        }
+        if (p.isPlayer) {
+            soundEngine.playShot(w.id)
+            val isHeavy = w.id == 4 || w.id == 2
+            spread = min(1.3f, spread + if (w.id == 2) 0.9f else 0.4f)
+            shake = min(7.5f, shake + w.kick * if (isHeavy) 58f else 38f)
+            fovPunch = min(6.5f, fovPunch + when (w.id) { 4 -> 5.2f; 2 -> 3.6f; else -> 1.1f })
+            val kickAmt = w.kick * if (scoped) 0.42f else 0.65f
+            val newPitch = min(0.7f, p.pitch + kickAmt)
+            recoilPending = (recoilPending + (newPitch - p.pitch)).coerceAtMost(0.16f)
+            p.pitch = newPitch
+            if (p.mag[w.id] == 0 && p.reserveAmmo > 0) startReload(p)
+        }
+    }
+
+    private fun burst(x: Float, y: Float, z: Float, n: Int, r: Float, g: Float, b: Float, speed: Float) {
+        repeat(n) {
+            val a = rnd(0f, 6.2832f)
+            val s = speed * rnd(0.35f, 1.15f)
+            particles.add(
+                Particle(
+                    x = x, y = y, z = z,
+                    vx = cos(a) * s, vy = sin(a) * s, vz = speed * rnd(0.15f, 0.8f),
+                    size = rnd(4f, 9f), life = rnd(0.35f, 0.65f), maxLife = 0.65f,
+                    r = r, g = g, b = b, gravity = 240f,
+                )
+            )
+        }
+    }
+
+    private fun hurt(target: Combatant, raw: Float, by: Combatant?, head: Boolean, weaponName: String?) {
+        if (target.dead) return
+        var d = raw
+        var armorHit = false
+        if (by != null) {
+            if (head && target.helmetTier > 0) {
+                d *= (1f - target.helmetTier * 0.14f)
+                armorHit = true
+            } else if (!head && target.armor > 0f) {
+                val absorbed = min(target.armor, d * (0.35f + target.vestTier * 0.1f))
+                target.armor -= absorbed
+                d -= absorbed
+                armorHit = absorbed > 1f
+            }
+        }
+        target.hp -= d
+        target.hitFlash = 0.14f
+        if (by != null) by.damageDealt += d
+        val kill = target.hp <= 0f
+
+        if (by != null && by.isPlayer && !target.isPlayer) {
+            hitMax = if (kill) 0.32f else 0.18f
+            hitT = hitMax
+            hitKind = when {
+                kill -> HitMarkerKind.KILL
+                head -> HitMarkerKind.HEADSHOT
+                else -> HitMarkerKind.NORMAL
+            }
+            soundEngine.playHit(kill, head)
+            damageNumbers.add(
+                DamageNumber(
+                    x = target.x + rnd(-8f, 8f),
+                    y = target.y + rnd(-8f, 8f),
+                    z = target.py + if (head) 46f else 32f,
+                    text = (if (head) "HEAD " else "") + max(1, d.roundToInt()),
+                    isHeadshot = head,
+                    isArmor = armorHit,
+                    life = 0.85f,
+                    maxLife = 0.85f,
+                )
+            )
+        }
+        if (target.isPlayer && by != null) {
+            hurtT = 0.45f
+            shake = min(9f, shake + 4.5f)
+            hurtAng = atan2(by.y - target.y, by.x - target.x) - target.ang
+            soundEngine.playHurt()
+        }
+        if (kill) {
+            target.dead = true
+            target.hp = 0f
+            target.vehicle?.let { v ->
+                v.driver = null
+                target.vehicle = null
+            }
+            alive = max(0, alive - 1)
+            if (by != null && by !== target) by.kills++
+            feed.add(
+                0,
+                FeedEntry(
+                    killer = by?.name ?: "STORM",
+                    victim = target.name,
+                    weapon = weaponName ?: by?.currentWeapon()?.shortName ?: "ZONE",
+                    headshot = head,
+                    involvesPlayer = target.isPlayer || (by?.isPlayer == true),
+                )
+            )
+            while (feed.size > 4) feed.removeAt(feed.lastIndex)
+            pickups.add(Pickup(target.x, target.y, target.py + 4f, "med", false))
+            pickups.add(Pickup(target.x + 16f, target.y, target.py + 4f, "am", false))
+
+            val p = player
+            if (target.isPlayer) {
+                endMatch(false)
+            } else if (alive == 1 && p != null && !p.dead) {
+                endMatch(true)
+            } else if (by != null && by.isPlayer) {
+                showBanner(if (head) "HEADSHOT ELIMINATION!" else "ELIMINATED ${target.name.uppercase()}")
+            }
+        }
+    }
+
+    private fun endMatch(won: Boolean) {
+        val p = player ?: return
+        phase = if (won) GamePhase.WIN else GamePhase.LOSE
+        firing = false; scoped = false; joyActive = false; moveX = 0f; moveY = 0f
+        val rank = if (won) 1 else (alive + 1).coerceIn(1, GameConst.NUM_PLAYERS)
+        val isNewBest = stats.bestRank == 0 || rank < stats.bestRank
+        stats = LifetimeStats(
+            matches = stats.matches + 1,
+            wins = stats.wins + if (won) 1 else 0,
+            kills = stats.kills + p.kills,
+            bestRank = if (isNewBest) rank else stats.bestRank,
+        )
+        preferences.saveStats(stats)
+        onStatsChanged?.invoke(stats)
+        lastResult = MatchResult(
+            won = won,
+            rank = rank,
+            totalPlayers = GameConst.NUM_PLAYERS,
+            isNewBest = isNewBest,
+            kills = p.kills,
+            damage = p.damageDealt.roundToInt(),
+            timeSec = matchT.roundToInt(),
+            distanceMeters = (distTraveled / 6.5f).roundToInt(),
+        )
+        if (won) soundEngine.playTone(523f, 1046f, 0.42f, 0.16f)
+    }
+
+    fun step(rawDt: Float) = synchronized(lock) {
+        val dt = rawDt.coerceIn(0.001f, 0.05f)
+        worldT += dt
+
+        if (plane.active) {
+            plane.x += cos(plane.ang) * 290f * dt
+            plane.y += sin(plane.ang) * 290f * dt
+            if (!plane.dropped && hypot(plane.x - plane.dropX, plane.y - plane.dropY) < 90f) {
+                plane.dropped = true
+                drops.add(SupplyDrop(plane.dropX, plane.dropY, plane.z - 25f))
+            }
+            if (hypot(plane.x - GameConst.HALF_MAP, plane.y - GameConst.HALF_MAP) > GameConst.HALF_MAP * 1.72f) {
+                plane.active = false
+            }
+        }
+
+        for (i in particles.lastIndex downTo 0) {
+            val pt = particles[i]
+            pt.life -= dt
+            if (pt.life <= 0f) {
+                particles.removeAt(i)
+                continue
+            }
+            pt.vz -= pt.gravity * dt
+            pt.x += pt.vx * dt
+            pt.y += pt.vy * dt
+            pt.z = max(1f, pt.z + pt.vz * dt)
+        }
+
+        if (phase != GamePhase.PLAY || settingsOpen) return@synchronized
+        val p = player ?: return@synchronized
+
+        matchT += dt
+        shake = max(0f, shake - dt * 16f)
+        fovPunch = max(0f, fovPunch - dt * 18f)
+        vehicleBumpCd = max(0f, vehicleBumpCd - dt)
+        botStepCd = max(0f, botStepCd - dt)
+        hitT = max(0f, hitT - dt)
+        hurtT = max(0f, hurtT - dt)
+        spread = max(0f, spread - dt * 2.8f)
+        if (recoilPending > 0f && !p.dead) {
+            val recover = min(recoilPending, dt * (0.14f + recoilPending * 4.5f))
+            p.pitch = (p.pitch - recover).coerceIn(-0.78f, 0.68f)
+            recoilPending -= recover
+        }
+        if (toastT > 0f) {
+            toastT -= dt
+            if (toastT <= 0f) toastText = null
+        }
+        if (bannerT > 0f) {
+            bannerT -= dt
+            if (bannerT <= 0f) bannerText = null
+        }
+
+        // Storm zone progression
+        zone.timer += dt
+        if (!zone.shrinking && zone.timer >= GameConst.ZONE_HOLD) {
+            zone.shrinking = true
+            zone.timer = 0f
+            zone.fromR = zone.r
+            zone.fromX = zone.x
+            zone.fromY = zone.y
+            showBanner("STORM CLOSING IN!")
+        } else if (zone.shrinking) {
+            val zt = (zone.timer / GameConst.ZONE_SHRINK).coerceIn(0f, 1f)
+            zone.r = zone.fromR + (zone.nextR - zone.fromR) * zt
+            zone.x = zone.fromX + (zone.nextX - zone.fromX) * zt
+            zone.y = zone.fromY + (zone.nextY - zone.fromY) * zt
+            if (zone.timer >= GameConst.ZONE_SHRINK) {
+                zone.shrinking = false
+                zone.timer = 0f
+                zone.phaseIndex = min(zone.phaseIndex + 1, GameConst.ZONE_RADII.lastIndex)
+                val nr = GameConst.ZONE_RADII[min(zone.phaseIndex + 1, GameConst.ZONE_RADII.lastIndex)]
+                val om = max(0f, zone.r - nr) * 0.55f
+                val a = rnd(0f, 6.2832f)
+                zone.nextX = (zone.x + cos(a) * om * Random.nextFloat()).coerceIn(250f, GameConst.MAP - 250f)
+                zone.nextY = (zone.y + sin(a) * om * Random.nextFloat()).coerceIn(250f, GameConst.MAP - 250f)
+                zone.nextR = nr
+            }
+        }
+        zoneTick += dt
+        if (zoneTick >= 1f) {
+            zoneTick -= 1f
+            for (q in players) {
+                if (!q.dead && hypot(q.x - zone.x, q.y - zone.y) > zone.r) {
+                    hurt(q, 2.5f + zone.phaseIndex * 2.8f, null, false, "ZONE")
+                }
+            }
+        }
+
+        // Supply drop plane
+        if (!plane.active) {
+            airdropCd -= dt
+            if (airdropCd <= 0f) {
+                airdropCd = 58f
+                val ang = rnd(0f, 6.2832f)
+                val dx = (zone.x + rnd(-0.35f, 0.35f) * zone.r).coerceIn(450f, GameConst.MAP - 450f)
+                val dy = (zone.y + rnd(-0.35f, 0.35f) * zone.r).coerceIn(450f, GameConst.MAP - 450f)
+                plane.active = true; plane.ang = ang
+                plane.dropX = dx; plane.dropY = dy
+                plane.x = dx - cos(ang) * 3400f
+                plane.y = dy - sin(ang) * 3400f
+                plane.z = 440f; plane.dropped = false
+                showBanner("SUPPLY DROP INBOUND")
+            }
+        }
+        for (sd in drops) {
+            if (!sd.landed) {
+                sd.z -= 48f * dt
+                if (sd.z <= 0f) {
+                    sd.z = 0f; sd.landed = true
+                    burst(sd.x, sd.y, 12f, 14, 0.9f, 0.25f, 0.2f, 80f)
+                }
+            } else if (!sd.opened) {
+                sd.smokeTimer -= dt
+                if (sd.smokeTimer <= 0f) {
+                    sd.smokeTimer = 0.14f
+                    particles.add(
+                        Particle(
+                            x = sd.x + rnd(-4f, 4f), y = sd.y + rnd(-4f, 4f), z = 26f,
+                            vx = rnd(-7f, 7f), vy = rnd(-7f, 7f), vz = rnd(68f, 92f),
+                            size = 11f, life = 2.2f, maxLife = 2.2f,
+                            r = 0.98f, g = 0.22f, b = 0.18f, gravity = 0f,
+                        )
+                    )
+                }
+                for (q0 in players) {
+                    if (!q0.dead && !sd.opened && hypot(q0.x - sd.x, q0.y - sd.y) < 42f && q0.py < 24f) {
+                        sd.opened = true
+                        pickups.add(Pickup(sd.x + 28f, sd.y, 4f, "w4", true))
+                        pickups.add(Pickup(sd.x - 28f, sd.y, 4f, "v3", true))
+                        pickups.add(Pickup(sd.x, sd.y + 28f, 4f, "h3", true))
+                        if (q0.isPlayer) {
+                            soundEngine.playTone(620f, 980f, 0.1f, 0.12f)
+                            showToast("SUPPLY DROP OPENED!")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Player movement & vehicle driving
+        if (!p.dead && !bagOpen) {
+            val ox = p.x; val oy = p.y
+            var sx = moveX; var sy = moveY
+            if (keyA) sx -= 1f
+            if (keyD) sx += 1f
+            if (keyW) sy -= 1f
+            if (keyS) sy += 1f
+            if (keyLeft) p.ang -= 2.2f * dt
+            if (keyRight) p.ang += 2.2f * dt
+            if (keyUp) p.pitch = min(0.68f, p.pitch + 1.4f * dt)
+            if (keyDown) p.pitch = max(-0.78f, p.pitch - 1.4f * dt)
+
+            val v = p.vehicle
+            if (v != null) {
+                val th = -sy
+                val ts = when {
+                    th > 0.08f -> th * v.kind.maxSpeed
+                    th < -0.08f -> th * v.kind.maxSpeed * 0.45f
+                    else -> 0f
+                }
+                v.speed += (ts - v.speed) * min(1f, 3.2f * dt)
+                if (abs(v.speed) > 6f) {
+                    val steer = when (v.kind) {
+                        VehicleKind.XL100 -> 2.75f
+                        VehicleKind.BUGGY -> 2.15f
+                        VehicleKind.MARUTI -> 1.95f
+                    }
+                    v.ang += sx * steer * dt * if (v.speed >= 0f) 1f else -1f
+                }
+                v.steerAng += ((-sx * 0.42f) - v.steerAng) * min(1f, 8f * dt)
+                val fx = cos(v.ang); val fy = sin(v.ang)
+                v.vx += (fx * v.speed - v.vx) * min(1f, 7.2f * dt)
+                v.vy += (fy * v.speed - v.vy) * min(1f, 7.2f * dt)
+                v.x = (v.x + v.vx * dt).coerceIn(60f, GameConst.MAP - 60f)
+                v.y = (v.y + v.vy * dt).coerceIn(60f, GameConst.MAP - 60f)
+                val wheelRad = when (v.kind) {
+                    VehicleKind.BUGGY -> 10.5f
+                    VehicleKind.XL100 -> 8.5f
+                    VehicleKind.MARUTI -> 8.2f
+                }
+                v.wheelSpin += (v.speed * dt) / wheelRad
+                resolveVehicle(v)
+                if (abs(v.speed) > 130f && Random.nextFloat() < 0.45f) {
+                    particles.add(
+                        Particle(
+                            x = v.x - fx * 34f, y = v.y - fy * 34f, z = 6f,
+                            vx = rnd(-14f, 14f), vy = rnd(-14f, 14f), vz = rnd(24f, 42f),
+                            size = 10f, life = 0.65f, maxLife = 0.65f,
+                            r = 0.72f, g = 0.62f, b = 0.48f, gravity = 0f,
+                        )
+                    )
+                }
+                if (abs(v.speed) > 140f) {
+                    for (j in 1 until players.size) {
+                        val e = players[j]
+                        if (!e.dead && hypot(e.x - v.x, e.y - v.y) < v.kind.radius + e.r + 8f) {
+                            hurt(e, 75f, p, false, v.kind.label)
+                            e.x += fx * 40f; e.y += fy * 40f
+                            shake = 5.5f
+                        }
+                    }
+                }
+                p.x = v.x; p.y = v.y; p.py = 10f; p.ang = v.ang
+            } else {
+                val ml = hypot(sx, sy)
+                if (ml > 1f) { sx /= ml; sy /= ml }
+                sprinting = sy < -0.82f && !crouch && !scoped
+                val speed = when {
+                    crouch -> 108f
+                    scoped -> 118f
+                    sprinting -> 252f
+                    else -> 178f
+                }
+                val fx2 = cos(p.ang); val fz2 = sin(p.ang)
+                val mx = fx2 * -sy - fz2 * sx
+                val my = fz2 * -sy + fx2 * sx
+                p.x += mx * speed * dt
+                p.y += my * speed * dt
+                resolve(p)
+                val fl = floorAt(p.x, p.y, p.py)
+                if (p.py > fl || p.vy != 0f) {
+                    p.vy -= 620f * dt
+                    p.py += p.vy * dt
+                    if (p.py <= fl) { p.py = fl; p.vy = 0f }
+                }
+                p.crouch = crouch
+                val moveLen = hypot(mx, my)
+                val targetMove = when {
+                    moveLen < 0.08f -> 0f
+                    sprinting -> 1.0f
+                    crouch -> 0.45f
+                    else -> min(1f, moveLen) * 0.72f
+                }
+                p.moveBlend += (targetMove - p.moveBlend) * min(1f, 10f * dt)
+                val targetAir = if (p.py > fl + 3f) 1f else 0f
+                p.airBlend += (targetAir - p.airBlend) * min(1f, 12f * dt)
+                p.stepPhase += moveLen * (speed / 145f) * dt * 8.5f
+                val stepCycle = (p.stepPhase / 3.14159f).toInt()
+                if (moveLen > 0.15f && p.py <= fl + 2f && stepCycle != p.lastStepCycle) {
+                    p.lastStepCycle = stepCycle
+                    val stepVol = when { crouch -> 0.03f; sprinting -> 0.085f; else -> 0.055f }
+                    soundEngine.playFootstep(0f, stepVol)
+                }
+                p.fireCdMs -= dt * 1000f
+                if ((firing || keySpace) && p.fireCdMs <= 0f && p.reloadMsLeft <= 0f) {
+                    fireWeapon(p, p.ang, p.pitch)
+                    p.fireCdMs = p.currentWeapon().rateMs
+                }
+            }
+            distTraveled += hypot(p.x - ox, p.y - oy)
+        }
+
+        // Bot AI
+        val diff = config.diff
+        for (i in 1 until players.size) {
+            val b = players[i]
+            if (b.dead) continue
+            b.fireCdMs -= dt * 1000f
+            var best: Combatant? = null
+            var bestD = 460f
+            for (o in players) {
+                if (o === b || o.dead) continue
+                val d = hypot(o.x - b.x, o.y - b.y)
+                if (d < bestD) { bestD = d; best = o }
+            }
+            val inZ = hypot(b.x - zone.x, b.y - zone.y) < zone.r - 90f
+            var bmx = 0f; var bmy = 0f
+            if (best != null) {
+                val ba = atan2(best.y - b.y, best.x - b.x)
+                b.ang = ba
+                b.pitch = atan2(best.py + 22f - (b.py + 24f), max(16f, bestD)).coerceIn(-0.6f, 0.6f)
+                when {
+                    bestD > 250f -> { bmx = cos(ba); bmy = sin(ba) }
+                    bestD < 115f -> { bmx = -cos(ba); bmy = -sin(ba) }
+                    else -> {
+                        if (Random.nextFloat() < 0.015f) b.strafeDir = -b.strafeDir
+                        bmx = -sin(ba) * b.strafeDir
+                        bmy = cos(ba) * b.strafeDir
+                    }
+                }
+                if (!inZ) {
+                    val za = atan2(zone.y - b.y, zone.x - b.x)
+                    bmx = bmx * 0.35f + cos(za) * 0.85f
+                    bmy = bmy * 0.35f + sin(za) * 0.85f
+                }
+                val bw = b.currentWeapon()
+                if (b.fireCdMs <= 0f && b.reloadMsLeft <= 0f && bestD < bw.range * 0.92f &&
+                    hasLineOfSight(b.x, b.y, b.py + 24f, best.x, best.y, best.py + 22f)
+                ) {
+                    fireWeapon(b, ba + rnd(-diff.aimErr, diff.aimErr), b.pitch + rnd(-0.08f, 0.08f))
+                    b.fireCdMs = bw.rateMs * diff.rateMult * rnd(1.2f, 1.7f)
+                }
+            } else {
+                b.wanderTimer -= dt
+                if (!inZ) {
+                    b.wanderX = zone.nextX; b.wanderY = zone.nextY
+                } else if (b.wanderTimer <= 0f) {
+                    b.wanderTimer = 4f
+                    val ra = rnd(0f, 6.2832f); val rr = rnd(0f, zone.r * 0.7f)
+                    b.wanderX = zone.x + cos(ra) * rr
+                    b.wanderY = zone.y + sin(ra) * rr
+                }
+                val dd = hypot(b.wanderX - b.x, b.wanderY - b.y)
+                if (dd > 16f) {
+                    bmx = (b.wanderX - b.x) / dd
+                    bmy = (b.wanderY - b.y) / dd
+                    b.ang = atan2(bmy, bmx)
+                }
+            }
+            b.x += bmx * 126f * dt
+            b.y += bmy * 126f * dt
+            val bMove = hypot(bmx, bmy)
+            b.moveBlend += (min(1f, bMove) * 0.72f - b.moveBlend) * min(1f, 8f * dt)
+            b.airBlend += (0f - b.airBlend) * min(1f, 10f * dt)
+            b.stepPhase += bMove * dt * 8.2f
+            resolve(b)
+            if (bMove > 0.2f && !p.dead && botStepCd <= 0f) {
+                val bStep = (b.stepPhase / 3.14159f).toInt()
+                val dp = hypot(b.x - p.x, b.y - p.y)
+                if (bStep != b.lastStepCycle && dp < 340f) {
+                    b.lastStepCycle = bStep
+                    val angTo = atan2(b.y - p.y, b.x - p.x)
+                    val pan = sin(angTo - p.ang).coerceIn(-1f, 1f)
+                    val vol = (1f - dp / 340f).coerceIn(0f, 1f) * 0.11f
+                    soundEngine.playFootstep(pan, vol)
+                    botStepCd = 0.28f
+                }
+            }
+        }
+
+        // Reloads & pickups
+        for (q in players) {
+            if (q.dead) continue
+            q.hitFlash = max(0f, q.hitFlash - dt)
+            q.muzzleFlash = max(0f, q.muzzleFlash - dt)
+            q.recoilAnim = max(0f, q.recoilAnim - dt * 6.8f)
+            q.minimapBlip = max(0f, q.minimapBlip - dt)
+            if (q.reloadMsLeft > 0f) {
+                q.reloadMsLeft -= dt * 1000f
+                if (q.reloadMsLeft <= 0f) {
+                    val w = q.currentWeapon()
+                    val take = min(w.magSize - q.mag[w.id], q.reserveAmmo)
+                    q.mag[w.id] += take
+                    q.reserveAmmo -= take
+                    q.reloadMsLeft = 0f
+                    if (q.isPlayer && take > 0) soundEngine.playReloadDone()
+                }
+            }
+            for (k in pickups.lastIndex downTo 0) {
+                val it = pickups[k]
+                if (abs(q.py - it.z) > 30f || hypot(q.x - it.x, q.y - it.y) > q.r + 20f) continue
+                var took = false
+                when {
+                    it.type == "med" && q.medkits < 6 -> { q.medkits++; took = true }
+                    it.type == "am" && q.reserveAmmo < 300 -> { q.reserveAmmo = min(300, q.reserveAmmo + 45); took = true }
+                    it.type == "fr" && q.frags < 5 -> { q.frags++; took = true }
+                    it.type == "v1" && q.armor < 35f -> { q.vestTier = 1; q.armor = 40f; took = true }
+                    it.type == "v2" && q.armor < 65f -> { q.vestTier = 2; q.armor = 70f; took = true }
+                    it.type == "v3" && q.armor < 95f -> { q.vestTier = 3; q.armor = 100f; took = true }
+                    it.type == "h2" && q.helmetTier < 2 -> { q.helmetTier = 2; took = true }
+                    it.type == "h3" && q.helmetTier < 3 -> { q.helmetTier = 3; took = true }
+                    it.type.startsWith("w") -> {
+                        val wi = it.type.substring(1).toInt()
+                        if (q.slot0 != wi && q.slot1 != wi) {
+                            if (q.slot1 < 0) {
+                                q.slot1 = wi; q.activeSlot = 1; took = true
+                            } else if (q.isPlayer && wi > q.currentWeapon().id) {
+                                if (q.activeSlot == 0) q.slot0 = wi else q.slot1 = wi
+                                took = true
+                            }
+                        } else {
+                            q.reserveAmmo = min(300, q.reserveAmmo + WEAPONS[wi].magSize)
+                            took = true
+                        }
+                    }
+                }
+                if (took) {
+                    pickups.removeAt(k)
+                    if (q.isPlayer) {
+                        soundEngine.playTone(620f, 980f, 0.06f, 0.09f)
+                        val label = if (it.type.startsWith("w")) WEAPONS[it.type.substring(1).toInt()].fullName
+                        else it.type.uppercase()
+                        showToast("+ $label")
+                    }
+                }
+            }
+        }
+
+        // Bullets
+        for (i in bullets.lastIndex downTo 0) {
+            val bu = bullets[i]
+            val dx = bu.vx * dt; val dy = bu.vy * dt; val dz = bu.vz * dt
+            bu.x += dx; bu.y += dy; bu.z += dz
+            bu.life -= hypot3(dx, dy, dz)
+            var gone = bu.life <= 0f || bu.z < 0f || bu.x < 0f || bu.y < 0f ||
+                bu.x > GameConst.MAP || bu.y > GameConst.MAP || hitsSolid(bu.x, bu.y, bu.z)
+            if (!gone) {
+                for (t in players) {
+                    if (t.dead || t === bu.owner) continue
+                    val bh = if (t.crouch) 30f else 43f
+                    if (hypot(bu.x - t.x, bu.y - t.y) < t.r + 7f && bu.z >= t.py - 6f && bu.z <= t.py + bh + 6f) {
+                        val hs = bu.z >= t.py + if (t.crouch) 22f else 31f
+                        hurt(t, if (hs) bu.damage * bu.headMult else bu.damage, bu.owner, hs, bu.owner.currentWeapon().shortName)
+                        burst(bu.x, bu.y, bu.z, if (hs) 9 else 5, if (hs) 1f else 0.92f, if (hs) 0.78f else 0.18f, 0.18f, 115f)
+                        gone = true
+                        break
+                    }
+                }
+            }
+            if (gone) bullets.removeAt(i)
+        }
+
+        // Grenades
+        for (i in grenades.lastIndex downTo 0) {
+            val gr = grenades[i]
+            gr.fuse -= dt
+            gr.vz -= 540f * dt
+            gr.x += gr.vx * dt
+            gr.y += gr.vy * dt
+            gr.z += gr.vz * dt
+            val gfl = floorAt(gr.x, gr.y, gr.z)
+            if (gr.z < gfl + 4f) {
+                gr.z = gfl + 4f
+                gr.vz = -gr.vz * 0.42f
+                gr.vx *= 0.65f
+                gr.vy *= 0.65f
+            }
+            if (gr.fuse <= 0f) {
+                soundEngine.playBoom()
+                burst(gr.x, gr.y, gr.z + 8f, 26, 1f, 0.56f, 0.14f, 220f)
+                burst(gr.x, gr.y, gr.z + 14f, 16, 0.35f, 0.32f, 0.30f, 120f)
+                for (gq in players) {
+                    val gd = hypot(gq.x - gr.x, gq.y - gr.y)
+                    if (!gq.dead && gd < 215f) {
+                        hurt(gq, 115f * (1f - gd / 215f), gr.owner, false, "FRAG")
+                    }
+                }
+                shake = 9f
+                grenades.removeAt(i)
+            }
+        }
+
+        // Feed & floating damage numbers
+        for (i in feed.lastIndex downTo 0) {
+            val f = feed[i]
+            f.ttl -= dt
+            if (f.ttl <= 0f) feed.removeAt(i)
+        }
+        for (i in damageNumbers.lastIndex downTo 0) {
+            val dn = damageNumbers[i]
+            dn.life -= dt
+            dn.z += 38f * dt
+            if (dn.life <= 0f) damageNumbers.removeAt(i)
+        }
+    }
+
+    fun snapshot(): GameHudSnapshot = synchronized(lock) {
+        val p = player ?: return@synchronized GameHudSnapshot(phase = phase)
+        val w0 = WEAPONS[p.slot0]
+        val w1 = if (p.slot1 >= 0) WEAPONS[p.slot1] else null
+        val curW = p.currentWeapon()
+        val reloadProg = if (p.reloadMsLeft > 0f) (1f - p.reloadMsLeft / curW.reloadMs).coerceIn(0f, 1f) else -1f
+        val left = max(0, kotlin.math.ceil((if (zone.shrinking) GameConst.ZONE_SHRINK else GameConst.ZONE_HOLD) - zone.timer).toInt())
+        val outZ = !p.dead && hypot(p.x - zone.x, p.y - zone.y) > zone.r
+        val nv = if (p.vehicle == null) nearestVehicle(p, 118f) else null
+        val heading = ((p.ang * 57.2958f) + 360f) % 360f
+        val safeBearing = ((atan2(zone.nextY - p.y, zone.nextX - p.x) * 57.2958f) + 360f) % 360f
+
+        val projectedDmg = if (phase == GamePhase.PLAY) {
+            val m = lastVp
+            damageNumbers.mapNotNull { dn ->
+                val cx = m[0] * dn.x + m[4] * dn.z + m[8] * dn.y + m[12]
+                val cy = m[1] * dn.x + m[5] * dn.z + m[9] * dn.y + m[13]
+                val cw = m[3] * dn.x + m[7] * dn.z + m[11] * dn.y + m[15]
+                if (cw <= 0.1f) null
+                else ScreenDamageNumber(
+                    xFrac = cx / cw * 0.5f + 0.5f,
+                    yFrac = -cy / cw * 0.5f + 0.5f,
+                    text = dn.text,
+                    isHeadshot = dn.isHeadshot,
+                    isArmor = dn.isArmor,
+                    alpha = (dn.life / dn.maxLife).coerceIn(0f, 1f),
+                )
+            }
+        } else emptyList()
+
+        val enemyDots = if (phase == GamePhase.PLAY) {
+            players.mapNotNull { q ->
+                if (q.dead || q.isPlayer) null
+                else if (q.minimapBlip > 0f || hypot(q.x - p.x, q.y - p.y) < 340f) {
+                    MinimapDot(q.x, q.y, q.minimapBlip > 0f)
+                } else null
+            }
+        } else emptyList()
+
+        GameHudSnapshot(
+            phase = phase,
+            alive = alive,
+            kills = p.kills,
+            hp = max(0, p.hp.roundToInt()),
+            maxHp = p.maxHp.roundToInt(),
+            armor = p.armor.coerceIn(0f, 100f),
+            vestTier = p.vestTier,
+            helmetTier = p.helmetTier,
+            medkits = p.medkits,
+            frags = p.frags,
+            reserveAmmo = p.reserveAmmo,
+            slot0Name = w0.shortName,
+            slot0Ammo = p.mag[w0.id],
+            slot1Name = w1?.shortName,
+            slot1Ammo = if (w1 != null) p.mag[w1.id] else 0,
+            activeSlot = p.activeSlot,
+            reloadProgress = reloadProg,
+            zonePhase = zone.phaseIndex + 1,
+            zoneSecondsLeft = left,
+            zoneShrinking = zone.shrinking,
+            outOfZone = outZ,
+            headingDeg = heading,
+            safeZoneBearingDeg = safeBearing,
+            inVehicle = p.vehicle != null,
+            canEnterVehicle = nv != null,
+            vehicleLabel = p.vehicle?.kind?.label ?: nv?.kind?.label ?: "",
+            vehicleSpeedKmh = p.vehicle?.let { (abs(it.speed) * 0.28f).roundToInt() } ?: 0,
+            scoped = scoped,
+            scopeLabel = curW.scopeLabel,
+            crouch = crouch,
+            spread = spread,
+            hitMarker = hitKind,
+            hitMarkerAlpha = if (hitT > 0f) (hitT / hitMax).coerceIn(0f, 1f) else 0f,
+            hurtAlpha = (hurtT * 2f).coerceIn(0f, 1f),
+            hurtAngleDeg = hurtAng * 57.2958f,
+            dangerAlpha = if (outZ) 0.85f else (hurtT * 1.1f).coerceIn(0f, 0.8f),
+            banner = bannerText,
+            toast = toastText,
+            feed = feed.toList(),
+            damageNumbers = projectedDmg,
+            playerX = p.x,
+            playerY = p.y,
+            playerAng = p.ang,
+            zoneX = zone.x,
+            zoneY = zone.y,
+            zoneR = zone.r,
+            nextZoneX = zone.nextX,
+            nextZoneY = zone.nextY,
+            nextZoneR = zone.nextR,
+            minimapHouses = cachedMinimapHouses,
+            minimapVehicles = vehicles.map { MinimapDot(it.x, it.y) },
+            minimapDrops = drops.filter { !it.opened }.map { MinimapDot(it.x, it.y) },
+            minimapEnemies = enemyDots,
+            joystickActive = joyActive,
+            joystickOriginX = joyOriginX,
+            joystickOriginY = joyOriginY,
+            joystickKnobX = joyKnobX,
+            joystickKnobY = joyKnobY,
+            result = lastResult,
+            showTutorial = showTutorial,
+        )
+    }
+}
