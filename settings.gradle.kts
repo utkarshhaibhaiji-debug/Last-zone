@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "BattleGround"
+rootProject.name = "Last Zone"
 
 include(":app")

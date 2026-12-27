@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">BattleGround</string>
+    <string name="app_name">Last Zone</string>
     <string name="badge_royale">20 SURVIVORS · ISLAND ROYALE</string>
-    <string name="title_battleground">BATTLEGROUND</string>
+    <string name="title_battleground">LAST ZONE</string>
     <string name="lobby_desc">Drop into multi-story compounds, claim supply drops, drive off-road vehicles, and survive the closing electric storm.</string>
     <string name="btn_deploy">DEPLOY</string>
     <string name="diff_easy">RECRUIT</string>
