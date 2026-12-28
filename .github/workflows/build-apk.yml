@@ -43,8 +43,12 @@ jobs:
           echo "GEMINI_API_KEY=${GEMINI_API_KEY}" > .env
 
       - name: Make gradlew executable and build Debug APK
-        run: |
-          chmod +x gradlew
+  env:
+    GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  run: |
+    chmod +x gradlew
+    ./gradlew assembleDebug --stacktrace
+    
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload installable APK
