@@ -12,6 +12,9 @@ internal data class PbrMat(
     val coat: Float = 0f,
     val texMix: Float = 0.08f,
     val alpha: Float = 1f,
+    val sss: Float = 0f,
+    val aniso: Float = 0f,
+    val rim: Float = 0f,
 )
 
 internal interface VehicleDrawOps {

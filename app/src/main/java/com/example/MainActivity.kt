@@ -138,6 +138,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                     onReload = viewModel::reload,
                     onToggleScope = viewModel::toggleScope,
                     onToggleCrouch = viewModel::toggleCrouch,
+                    onEmote = viewModel::emote,
                     onSetFiring = viewModel::setFiring,
                     onDismissTutorial = viewModel::dismissTutorial,
                 )
@@ -158,6 +159,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
         if (bagOpen && hud.phase == GamePhase.PLAY) {
             BagModal(
                 hud = hud,
+                onSelectSlot = viewModel::selectSlot,
                 onUseMedkit = viewModel::useMedkit,
                 onClose = viewModel::closeBag,
             )

@@ -648,6 +648,8 @@ class GameEngine(
                 owner = p,
             )
         )
+        p.emoteTimer = 0f
+        p.equipAnim = 0.78f
         showToast("FRAG OUT!")
     }
 
@@ -670,6 +672,7 @@ class GameEngine(
         if (nv != null && nv.driver == null) {
             nv.driver = p
             p.vehicle = nv
+            p.emoteTimer = 0f
             scoped = false
             showToast("DRIVING ${nv.kind.label}")
         }
@@ -680,6 +683,7 @@ class GameEngine(
         if (!p.dead && p.vehicle == null && p.py <= floorAt(p.x, p.y, p.py) + 2f) {
             crouch = false
             p.crouch = false
+            p.emoteTimer = 0f
             p.vy = 250f
             soundEngine.playTone(180f, 340f, 0.06f, 0.08f)
         }
@@ -691,22 +695,63 @@ class GameEngine(
 
     fun toggleScope() = synchronized(lock) {
         val p = player ?: return@synchronized
-        if (!p.dead && p.vehicle == null) scoped = !scoped
+        if (!p.dead && p.vehicle == null) {
+            scoped = !scoped
+            if (scoped) p.emoteTimer = 0f
+        }
     }
 
     fun toggleCrouch() = synchronized(lock) {
         crouch = !crouch
+        player?.emoteTimer = 0f
+    }
+
+    fun triggerEmote() = synchronized(lock) {
+        val p = player ?: return@synchronized
+        if (phase != GamePhase.PLAY || p.dead || p.vehicle != null) return@synchronized
+        if (p.emoteTimer > 0f) {
+            p.emoteKind = (p.emoteKind + 1) % 3
+        } else {
+            p.emoteKind = (p.emoteKind + 1) % 3
+        }
+        crouch = false
+        p.crouch = false
+        scoped = false
+        p.emoteTimer = 2.8f
+        val label = when (p.emoteKind) {
+            0 -> "EMOTE: SALUTE"
+            1 -> "EMOTE: VICTORY CHEER"
+            else -> "EMOTE: WARMUP FLEX"
+        }
+        showToast(label)
     }
 
     fun selectSlot(slot: Int) = synchronized(lock) {
         val p = player ?: return@synchronized
         if (slot == 1 && p.slot1 < 0) return@synchronized
-        if (p.activeSlot == slot) {
-            startReload(p)
-        } else {
+        val wasEmoting = p.emoteTimer > 0f
+        p.emoteTimer = 0f
+        if (p.activeSlot != slot) {
             p.activeSlot = slot
             p.reloadMsLeft = 0f
             scoped = false
+            p.equipAnim = 1.0f
+            soundEngine.playTone(390f, 740f, 0.045f, 0.07f)
+            showToast("EQUIPPED · ${p.currentWeapon().fullName}")
+        } else if (wasEmoting) {
+            p.equipAnim = 1.0f
+            soundEngine.playTone(390f, 740f, 0.045f, 0.07f)
+            showToast("IN HAND · ${p.currentWeapon().fullName}")
+        } else {
+            val w = p.currentWeapon()
+            if (p.reloadMsLeft <= 0f && p.mag[w.id] < w.magSize && p.reserveAmmo > 0) {
+                p.equipAnim = 0.55f
+                startReload(p)
+            } else {
+                p.equipAnim = 0.90f
+                soundEngine.playTone(480f, 680f, 0.03f, 0.05f)
+                showToast("IN HAND · ${w.fullName}")
+            }
         }
     }
 
@@ -1019,6 +1064,7 @@ class GameEngine(
         p.mag[w.id]--
         p.muzzleFlash = 0.065f
         p.recoilAnim = 1.0f
+        p.emoteTimer = 0f
         p.minimapBlip = 1.6f
 
         var a = rawAng
@@ -1149,7 +1195,13 @@ class GameEngine(
                 target.vehicle = null
             }
             alive = max(0, alive - 1)
-            if (by != null && by !== target) by.kills++
+            if (by != null && by !== target) {
+                by.kills++
+                if (!by.isPlayer && by.vehicle == null && by.emoteTimer <= 0f) {
+                    by.emoteKind = (by.id + by.kills) % 3
+                    by.emoteTimer = 2.2f
+                }
+            }
             feed.add(
                 0,
                 FeedEntry(
@@ -1546,6 +1598,10 @@ class GameEngine(
             q.hitFlash = max(0f, q.hitFlash - dt)
             q.muzzleFlash = max(0f, q.muzzleFlash - dt)
             q.recoilAnim = max(0f, q.recoilAnim - dt * 6.8f)
+            q.equipAnim = max(0f, q.equipAnim - dt * 3.1f)
+            if (q.emoteTimer > 0f) {
+                q.emoteTimer = if (q.moveBlend > 0.45f || q.airBlend > 0.25f) 0f else max(0f, q.emoteTimer - dt)
+            }
             q.minimapBlip = max(0f, q.minimapBlip - dt)
             if (q.reloadMsLeft > 0f) {
                 q.reloadMsLeft -= dt * 1000f
@@ -1575,9 +1631,10 @@ class GameEngine(
                         val wi = it.type.substring(1).toInt()
                         if (q.slot0 != wi && q.slot1 != wi) {
                             if (q.slot1 < 0) {
-                                q.slot1 = wi; q.activeSlot = 1; took = true
+                                q.slot1 = wi; q.activeSlot = 1; q.equipAnim = 1.0f; took = true
                             } else if (q.isPlayer && wi > q.currentWeapon().id) {
                                 if (q.activeSlot == 0) q.slot0 = wi else q.slot1 = wi
+                                q.equipAnim = 1.0f
                                 took = true
                             }
                         } else {
@@ -1741,6 +1798,7 @@ class GameEngine(
             scoped = scoped,
             scopeLabel = curW.scopeLabel,
             crouch = crouch,
+            emoting = p.emoteTimer > 0f,
             spread = spread,
             hitMarker = hitKind,
             hitMarkerAlpha = if (hitT > 0f) (hitT / hitMax).coerceIn(0f, 1f) else 0f,

@@ -136,6 +136,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _hud.value = engine.snapshot()
     }
 
+    fun emote() {
+        engine.triggerEmote()
+        _hud.value = engine.snapshot()
+    }
+
     fun selectSlot(slot: Int) {
         engine.selectSlot(slot)
         _hud.value = engine.snapshot()

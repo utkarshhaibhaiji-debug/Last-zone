@@ -1,0 +1,599 @@
+package com.example.render
+
+import com.example.game.Combatant
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+internal enum class LocomotionState {
+    IDLE,
+    WALK,
+    RUN,
+    CROUCH,
+    JUMP,
+    EMOTE,
+}
+
+/**
+ * Reusable zero-allocation output of the Animation State Machine for one combatant.
+ * Holds blended bone transforms, foot slope IK telemetry, and accessory attachment offsets.
+ */
+internal class CharacterPose {
+    var pelvisY = 20.6f
+    var hipYaw = 0f
+    var hipRoll = 0f
+    var hipPitch = 0f
+    var spineYaw = 0f
+    var spineRoll = 0f
+    var spinePitch = 0f
+    var chestYaw = 0f
+    var chestRoll = 0f
+    var chestPitch = 0f
+    var headYaw = 0f
+    var headRoll = 0f
+    var headPitch = 0f
+    var breathScale = 1f
+    var breathTwist = 0f
+
+    var lHipPitch = 0f
+    var lKneePitch = 0f
+    var lAnklePitch = 0f
+    var lAnkleRoll = 0f
+    var lHipAbduct = 0f
+
+    var rHipPitch = 0f
+    var rKneePitch = 0f
+    var rAnklePitch = 0f
+    var rAnkleRoll = 0f
+    var rHipAbduct = 0f
+
+    var lShoulderYaw = 0f
+    var lShoulderRoll = 0f
+    var lShoulderPitch = 0f
+    var lElbowYaw = 0f
+    var lElbowPitch = 0f
+
+    var rShoulderYaw = 0f
+    var rShoulderRoll = 0f
+    var rShoulderPitch = 0f
+    var rElbowYaw = 0f
+    var rElbowPitch = 0f
+
+    var lWristYaw = 0f
+    var lWristRoll = 0f
+    var lWristPitch = 0f
+    var lFingerCurl = 0.85f
+    var lIndexCurl = 0.85f
+    var lThumbSpread = 0.35f
+
+    var rWristYaw = 0f
+    var rWristRoll = 0f
+    var rWristPitch = 0f
+    var rFingerCurl = 0.95f
+    var rTriggerCurl = 0.25f
+    var rThumbSpread = 0.30f
+
+    var weaponYawOffset = 0.14f
+    var weaponPitchOffset = 0f
+    var weaponDropY = 0f
+    var equipBlend = 0f
+
+    var recoilBack = 0f
+    var reloadCurve = 0f
+    var backpackBob = 0f
+    var showWeaponInRightHand = true
+}
+
+/**
+ * Modular Animation State Machine with smooth exponential crossfading across
+ * IDLE, WALK, RUN, CROUCH, JUMP, and EMOTE states, plus 2-bone analytical
+ * inverse kinematics for slope-aligned foot placement (both pitch & lateral roll)
+ * and additive upper-body aim/reload/recoil blending.
+ *
+ * Pre-allocates all per-combatant state slots at construction for zero GC churn.
+ */
+internal class AnimStateMachine(maxSlots: Int = 32) {
+    private class AnimSlot {
+        var state = LocomotionState.IDLE
+        var stateTime = 0f
+        var wIdle = 1f
+        var wWalk = 0f
+        var wRun = 0f
+        var wCrouch = 0f
+        var wJump = 0f
+        var wEmote = 0f
+        var landSpring = 0f
+        var prevAir = 0f
+        var smoothFootL = 0f
+        var smoothFootR = 0f
+        var smoothPitchL = 0f
+        var smoothPitchR = 0f
+        var smoothRollL = 0f
+        var smoothRollR = 0f
+        var initialized = false
+    }
+
+    private val slots = Array(maxSlots) { AnimSlot() }
+
+    /**
+     * Evaluates state weights, analytical foot IK, and 14-bone skeletal hierarchy into
+     * both [outPose] and [outSkel] (Dual-Quaternion palette).
+     */
+    fun evaluate(
+        q: Combatant,
+        worldT: Float,
+        dt: Float,
+        groundPitch: Float,
+        groundRoll: Float,
+        footDyL: Float,
+        footPitchL: Float,
+        footRollL: Float,
+        footDyR: Float,
+        footPitchR: Float,
+        footRollR: Float,
+        outPose: CharacterPose,
+        outSkel: DualQuatSkeleton,
+    ) {
+        val slot = slots[q.id.coerceIn(0, slots.lastIndex)]
+        val mv = q.moveBlend.coerceIn(0f, 1f)
+        val air = q.airBlend.coerceIn(0f, 1f)
+        val crouchFlag = q.crouch
+        val emotingFlag = q.emoteTimer > 0f && mv < 0.25f && air < 0.25f
+
+        val nextState = when {
+            air > 0.25f -> LocomotionState.JUMP
+            emotingFlag -> LocomotionState.EMOTE
+            crouchFlag -> LocomotionState.CROUCH
+            mv > 0.78f -> LocomotionState.RUN
+            mv > 0.08f -> LocomotionState.WALK
+            else -> LocomotionState.IDLE
+        }
+
+        if (!slot.initialized) {
+            slot.initialized = true
+            slot.state = nextState
+            slot.wIdle = if (nextState == LocomotionState.IDLE) 1f else 0f
+            slot.wWalk = if (nextState == LocomotionState.WALK) 1f else 0f
+            slot.wRun = if (nextState == LocomotionState.RUN) 1f else 0f
+            slot.wCrouch = if (nextState == LocomotionState.CROUCH) 1f else 0f
+            slot.wJump = if (nextState == LocomotionState.JUMP) 1f else 0f
+            slot.wEmote = if (nextState == LocomotionState.EMOTE) 1f else 0f
+            slot.smoothFootL = footDyL
+            slot.smoothFootR = footDyR
+        }
+
+        if (nextState != slot.state) {
+            slot.state = nextState
+            slot.stateTime = 0f
+        } else {
+            slot.stateTime += dt
+        }
+
+        // Landing compression impulse on touchdown
+        if (slot.prevAir > 0.40f && air <= 0.12f) {
+            slot.landSpring = 1.0f
+        }
+        slot.prevAir = air
+        slot.landSpring *= exp(-9.5f * dt)
+
+        // Smooth exponential state weight crossfading (normalized partition of unity)
+        val rate = when (nextState) {
+            LocomotionState.JUMP -> 16f
+            LocomotionState.EMOTE -> 11f
+            LocomotionState.CROUCH -> 12f
+            LocomotionState.RUN, LocomotionState.WALK -> 10f
+            LocomotionState.IDLE -> 8.5f
+        }
+        val k = 1f - exp(-rate * dt)
+        val tIdle = if (nextState == LocomotionState.IDLE) 1f else 0f
+        val tWalk = if (nextState == LocomotionState.WALK) 1f else 0f
+        val tRun = if (nextState == LocomotionState.RUN) 1f else 0f
+        val tCrouch = if (nextState == LocomotionState.CROUCH) 1f else 0f
+        val tJump = if (nextState == LocomotionState.JUMP) 1f else 0f
+        val tEmote = if (nextState == LocomotionState.EMOTE) 1f else 0f
+
+        slot.wIdle += (tIdle - slot.wIdle) * k
+        slot.wWalk += (tWalk - slot.wWalk) * k
+        slot.wRun += (tRun - slot.wRun) * k
+        slot.wCrouch += (tCrouch - slot.wCrouch) * k
+        slot.wJump += (tJump - slot.wJump) * k
+        slot.wEmote += (tEmote - slot.wEmote) * k
+
+        val sumW = (slot.wIdle + slot.wWalk + slot.wRun + slot.wCrouch + slot.wJump + slot.wEmote).coerceAtLeast(0.0001f)
+        val wIdle = slot.wIdle / sumW
+        val wWalk = slot.wWalk / sumW
+        val wRun = slot.wRun / sumW
+        val wCrouch = slot.wCrouch / sumW
+        val wJump = slot.wJump / sumW
+        val wEmote = slot.wEmote / sumW
+
+        // Filter terrain foot IK offsets smoothly so feet hug irregular Perlin ridges without jitter
+        val ikFilter = 1f - exp(-18f * dt)
+        val targetFootL = footDyL.coerceIn(-6.8f, 6.8f)
+        val targetFootR = footDyR.coerceIn(-6.8f, 6.8f)
+        slot.smoothFootL += (targetFootL - slot.smoothFootL) * ikFilter
+        slot.smoothFootR += (targetFootR - slot.smoothFootR) * ikFilter
+        slot.smoothPitchL += (footPitchL.coerceIn(-0.56f, 0.56f) - slot.smoothPitchL) * ikFilter
+        slot.smoothPitchR += (footPitchR.coerceIn(-0.56f, 0.56f) - slot.smoothPitchR) * ikFilter
+        slot.smoothRollL += (footRollL.coerceIn(-0.42f, 0.42f) - slot.smoothRollL) * ikFilter
+        slot.smoothRollR += (footRollR.coerceIn(-0.42f, 0.42f) - slot.smoothRollR) * ikFilter
+
+        val ph = q.stepPhase
+        val sinPh = sin(ph)
+        val cosPh = cos(ph)
+        val locoBlend = (wWalk + wRun + wCrouch * mv).coerceIn(0f, 1f)
+        val runRatio = (wRun + wWalk * 0.45f).coerceIn(0f, 1f)
+        val grounded = (1f - wJump).coerceIn(0f, 1f)
+
+        // Subtle breathing & reload / flinch / recoil drivers
+        val breath = sin(worldT * 2.5f + q.id * 1.7f)
+        outPose.breathScale = 1f + breath * 0.025f * (1f - mv * 0.5f)
+        outPose.breathTwist = breath * 0.018f * wIdle
+
+        val w = q.currentWeapon()
+        val reloading = q.reloadMsLeft > 0f
+        val reloadT = if (reloading) (1f - (q.reloadMsLeft / max(1f, w.reloadMs))).coerceIn(0f, 1f) else 0f
+        val reloadCurve = if (reloading) sin(reloadT * PI.toFloat()) else 0f
+        outPose.reloadCurve = reloadCurve
+
+        val rec = q.recoilAnim.coerceIn(0f, 1f)
+        outPose.recoilBack = rec * 2.4f
+        val flinch = if (q.hitFlash > 0f) 0.16f else 0f
+
+        // Emote clip beat phase
+        val et = slot.stateTime * 3.8f
+        val emoteBounce = when (q.emoteKind) {
+            1 -> abs(sin(et * 1.4f)) * 1.6f // Victory cheer bounce
+            2 -> sin(et * 1.6f) * 0.8f       // Warmup weave
+            else -> 0f                        // Salute crisp stance
+        } * wEmote
+
+        // === PELVIS JOINT ===
+        val slopeDrop = max(0f, -min(slot.smoothFootL, slot.smoothFootR)) * 0.58f * grounded
+        val strideAmpBob = (wWalk * 1.65f + wRun * 2.55f + wCrouch * mv * 0.9f)
+        val strideBob = abs(sinPh) * strideAmpBob * grounded
+        val crouchDrop = wCrouch * 4.8f
+        val landDrop = slot.landSpring * 2.7f * grounded
+        val pelvisY = 20.6f + strideBob - crouchDrop - slopeDrop - landDrop + emoteBounce + breath * 0.25f * wIdle
+        val hipYaw = -sinPh * (0.14f * wWalk + 0.22f * wRun + 0.09f * wCrouch * mv) +
+            (if (q.emoteKind == 2) sin(et * 1.6f) * 0.22f * wEmote else 0f)
+        val hipRoll = cosPh * (0.05f * wWalk + 0.085f * wRun) + groundRoll * 0.16f * grounded
+        val hipPitch = -(0.04f * wWalk + 0.10f * wRun + 0.19f * wCrouch + 0.12f * wJump) +
+            groundPitch * 0.28f * grounded - slot.landSpring * 0.12f
+
+        outPose.pelvisY = pelvisY
+        outPose.hipYaw = hipYaw
+        outPose.hipRoll = hipRoll
+        outPose.hipPitch = hipPitch
+
+        // === 2-BONE ANALYTICAL FOOT IK FOR SLOPE-ALIGNED PLACEMENT ===
+        val thighLen = 8.8f
+        val shinLen = 8.4f
+        val strideSpan = (wWalk * 7.6f + wRun * 10.2f + wCrouch * mv * 4.8f).coerceAtLeast(0.001f)
+        val liftAmp = (wWalk * 4.2f + wRun * 6.4f + wCrouch * mv * 2.8f)
+
+        fun solveLeg(
+            side: Float,
+            legPhase: Float,
+            footDy: Float,
+            fPitch: Float,
+            fRoll: Float,
+        ): Triple<Float, Float, Pair<Float, Float>> {
+            val s = sin(legPhase)
+            val c = cos(legPhase)
+            val strideX = s * strideSpan * mv
+            val liftPhase = max(0f, c)
+            val strideLift = liftPhase * liftAmp * mv
+            val plantWeight = (1f - liftPhase * 0.72f * mv) * grounded
+
+            val hipToSole = (pelvisY - 1.5f) - 2.4f
+            val targetDy = (hipToSole - footDy - strideLift).coerceIn(4.8f, thighLen + shinLen - 0.08f)
+            val reach = hypot(strideX, targetDy).coerceIn(abs(thighLen - shinLen) + 0.4f, thighLen + shinLen - 0.08f)
+            val cosKnee = ((thighLen * thighLen + shinLen * shinLen - reach * reach) /
+                (2f * thighLen * shinLen)).coerceIn(-1f, 1f)
+            val ikKnee = -(PI.toFloat() - acos(cosKnee))
+            val baseDir = atan2(strideX, targetDy)
+            val cosHip = ((thighLen * thighLen + reach * reach - shinLen * shinLen) /
+                (2f * thighLen * reach)).coerceIn(-1f, 1f)
+            val ikHip = baseDir + acos(cosHip)
+            val ikAnklePitch = -(ikHip + ikKnee) + fPitch * plantWeight - hipPitch * 0.35f
+            val ikAnkleRoll = fRoll * plantWeight
+
+            // Blend across Jump / Crouch / Emote stances smoothly
+            val jumpHip = if (side < 0f) 0.58f else -0.22f
+            val jumpKnee = if (side < 0f) -1.16f else -0.72f
+            val jumpAnkle = 0.38f
+
+            val crouchIdleWeight = wCrouch * (1f - mv * 0.45f)
+            val crouchHip = 0.90f + strideX * 0.04f
+            val crouchKnee = -1.42f
+            val crouchAnkle = 0.54f + fPitch * 0.5f
+
+            val emoteWide = if (q.emoteKind == 2) sin(et * 1.6f) * side * 0.14f else 0f
+            val emoteHip = 0.08f + emoteWide
+            val emoteKnee = -0.18f - abs(emoteWide) * 0.6f
+            val emoteAnkle = 0.10f + fPitch * 0.8f
+
+            val groundWeight = (wIdle + wWalk + wRun + wCrouch * mv * 0.45f).coerceIn(0f, 1f)
+            val hipAng = ikHip * groundWeight +
+                crouchHip * crouchIdleWeight +
+                jumpHip * wJump +
+                emoteHip * wEmote -
+                hipPitch * 0.62f * groundWeight +
+                slot.landSpring * 0.36f * grounded
+            val kneeAng = ikKnee * groundWeight +
+                crouchKnee * crouchIdleWeight +
+                jumpKnee * wJump +
+                emoteKnee * wEmote -
+                slot.landSpring * 0.68f * grounded
+            val anklePitch = ikAnklePitch * groundWeight +
+                crouchAnkle * crouchIdleWeight +
+                jumpAnkle * wJump +
+                emoteAnkle * wEmote +
+                slot.landSpring * 0.32f * grounded
+
+            return Triple(hipAng, kneeAng, anklePitch to ikAnkleRoll)
+        }
+
+        val lSolved = solveLeg(-1f, ph, slot.smoothFootL, slot.smoothPitchL, slot.smoothRollL)
+        val rSolved = solveLeg(1f, ph + PI.toFloat(), slot.smoothFootR, slot.smoothPitchR, slot.smoothRollR)
+
+        outPose.lHipPitch = lSolved.first
+        outPose.lKneePitch = lSolved.second
+        outPose.lAnklePitch = lSolved.third.first
+        outPose.lAnkleRoll = lSolved.third.second
+        outPose.lHipAbduct = -(0.04f + 0.055f * wCrouch + 0.08f * wEmote)
+
+        outPose.rHipPitch = rSolved.first
+        outPose.rKneePitch = rSolved.second
+        outPose.rAnklePitch = rSolved.third.first
+        outPose.rAnkleRoll = rSolved.third.second
+        outPose.rHipAbduct = (0.04f + 0.055f * wCrouch + 0.08f * wEmote)
+
+        // === SPINE & CHEST BONES (counter-twist, forward sprint lean, emote pride/weave) ===
+        val totalSpineYaw = -hipYaw * 1.15f + (if (q.emoteKind == 2) -sin(et * 1.6f) * 0.25f * wEmote else 0f)
+        val totalSpinePitch = -(0.08f * wWalk + 0.22f * wRun + 0.16f * wCrouch) +
+            0.12f * rec + flinch - hipPitch * 0.50f +
+            (if (q.emoteKind == 0) 0.10f * wEmote else if (q.emoteKind == 1) 0.14f * sin(et * 1.4f) * wEmote else 0f)
+        val totalSpineRoll = -hipRoll * 0.78f + (if (q.emoteKind == 2) cos(et * 1.6f) * 0.12f * wEmote else 0f)
+
+        outPose.spineYaw = totalSpineYaw * 0.45f
+        outPose.spinePitch = totalSpinePitch * 0.45f
+        outPose.spineRoll = totalSpineRoll * 0.50f
+
+        outPose.chestYaw = totalSpineYaw * 0.55f
+        outPose.chestPitch = totalSpinePitch * 0.55f
+        outPose.chestRoll = totalSpineRoll * 0.50f
+
+        // === NECK & HEAD BONE ===
+        val idleScan = sin(worldT * 0.9f + q.id * 2.3f) * 0.08f * wIdle
+        val emoteHeadYaw = when (q.emoteKind) {
+            0 -> -0.06f * wEmote
+            1 -> sin(et * 1.4f) * 0.14f * wEmote
+            else -> sin(et * 1.6f) * 0.18f * wEmote
+        }
+        val emoteHeadPitch = when (q.emoteKind) {
+            1 -> 0.18f * wEmote
+            else -> 0f
+        }
+        outPose.headYaw = -(hipYaw + totalSpineYaw) * 0.80f + idleScan + emoteHeadYaw
+        outPose.headPitch = -(hipPitch + totalSpinePitch) * 0.72f + q.pitch * 0.55f - flinch * 0.5f + emoteHeadPitch
+        outPose.headRoll = -totalSpineRoll * 0.45f
+
+        // === ARMS & ARTICULATED HAND GESTURES (Weapon Grip + Draw + Reload + Emotes) ===
+        val weaponId = w.id
+        val isPistol = weaponId == 0
+        val eqCurve = sin(q.equipAnim.coerceIn(0f, 1f) * PI.toFloat())
+        val pumpSlide = if (weaponId == 2 && q.fireCdMs > 280f) {
+            sin(((q.fireCdMs - 280f) / 380f).coerceIn(0f, 1f) * PI.toFloat())
+        } else 0f
+
+        val aimPitch = q.pitch * 0.72f + rec * 0.16f - (hipPitch + totalSpinePitch) * 0.75f
+        val weaponRunBob = sinPh * (0.045f * wWalk + 0.095f * wRun)
+        outPose.backpackBob = abs(sinPh) * (0.05f * wWalk + 0.09f * wRun)
+
+        // Combat right arm (tucked shoulder + bent trigger elbow + smooth equip/draw dip)
+        val combRShoulderPitch = aimPitch + weaponRunBob - 0.34f - reloadCurve * 0.18f - eqCurve * 0.56f
+        val combRShoulderYaw = 0.58f + reloadCurve * 0.16f - eqCurve * 0.26f
+        val combRElbowPitch = 0.54f + rec * 0.20f + eqCurve * 0.38f
+        val combRElbowYaw = -0.24f
+
+        // Combat left arm (Weaver cup on pistol vs forward foregrip C-clamp / pump rack on long guns)
+        val combLShoulderPitch: Float
+        val combLShoulderYaw: Float
+        val combLElbowPitch: Float
+        val combLElbowYaw: Float
+        if (isPistol) {
+            combLShoulderPitch = aimPitch + weaponRunBob - 0.36f - reloadCurve * 0.78f - eqCurve * 0.42f
+            combLShoulderYaw = -0.82f - reloadCurve * 0.24f + eqCurve * 0.22f
+            combLElbowPitch = 0.60f + reloadCurve * 0.60f + eqCurve * 0.28f
+            combLElbowYaw = 0.26f
+        } else {
+            combLShoulderPitch = aimPitch + weaponRunBob - 0.28f - reloadCurve * 0.80f - eqCurve * 0.38f + pumpSlide * 0.10f
+            combLShoulderYaw = -0.66f - reloadCurve * 0.26f + eqCurve * 0.18f - pumpSlide * 0.12f
+            combLElbowPitch = 0.50f + reloadCurve * 0.62f + eqCurve * 0.24f - pumpSlide * 0.14f
+            combLElbowYaw = 0.20f + pumpSlide * 0.14f
+        }
+
+        // Expressive Emote arm + hand clips
+        val emoteRShoulderPitch: Float
+        val emoteRShoulderYaw: Float
+        val emoteRShoulderRoll: Float
+        val emoteRElbowPitch: Float
+        val emoteLShoulderPitch: Float
+        val emoteLShoulderYaw: Float
+        val emoteLShoulderRoll: Float
+        val emoteLElbowPitch: Float
+
+        val emoteRWristPitch: Float
+        val emoteRWristRoll: Float
+        val emoteRWristYaw: Float
+        val emoteRFingerCurl: Float
+        val emoteRTriggerCurl: Float
+        val emoteRThumbSpread: Float
+
+        val emoteLWristPitch: Float
+        val emoteLWristRoll: Float
+        val emoteLWristYaw: Float
+        val emoteLFingerCurl: Float
+        val emoteLIndexCurl: Float
+        val emoteLThumbSpread: Float
+
+        when (q.emoteKind) {
+            0 -> { // Tactical knife-hand salute (crisp open palm tilted neatly to temple)
+                val snap = sin(min(slot.stateTime * 3.8f, PI.toFloat() * 0.5f))
+                emoteRShoulderPitch = 0.46f * snap
+                emoteRShoulderYaw = 0.38f * snap
+                emoteRShoulderRoll = -0.26f * snap
+                emoteRElbowPitch = 1.62f * snap
+                emoteLShoulderPitch = -1.22f
+                emoteLShoulderYaw = -0.14f
+                emoteLShoulderRoll = -0.16f
+                emoteLElbowPitch = 0.26f
+
+                emoteRWristPitch = -0.18f * snap
+                emoteRWristRoll = -0.38f * snap
+                emoteRWristYaw = 0.16f * snap
+                emoteRFingerCurl = 0.06f
+                emoteRTriggerCurl = 0.05f
+                emoteRThumbSpread = 0.10f
+
+                emoteLWristPitch = 0f
+                emoteLWristRoll = 0.12f
+                emoteLWristYaw = 0f
+                emoteLFingerCurl = 0.52f
+                emoteLIndexCurl = 0.48f
+                emoteLThumbSpread = 0.20f
+            }
+            1 -> { // Victory double clenched-fist pump / cheer
+                val pump = sin(et * 2.1f) * 0.34f
+                emoteRShoulderPitch = 1.05f + pump
+                emoteRShoulderYaw = -0.25f
+                emoteRShoulderRoll = 0.38f
+                emoteRElbowPitch = 0.62f - pump * 0.4f
+                emoteLShoulderPitch = 1.05f - pump
+                emoteLShoulderYaw = 0.25f
+                emoteLShoulderRoll = -0.38f
+                emoteLElbowPitch = 0.62f + pump * 0.4f
+
+                emoteRWristPitch = 0.08f
+                emoteRWristRoll = -0.42f
+                emoteRWristYaw = 0.18f
+                emoteRFingerCurl = 1.38f
+                emoteRTriggerCurl = 1.38f
+                emoteRThumbSpread = 0.56f
+
+                emoteLWristPitch = 0.08f
+                emoteLWristRoll = 0.42f
+                emoteLWristYaw = -0.18f
+                emoteLFingerCurl = 1.38f
+                emoteLIndexCurl = 1.38f
+                emoteLThumbSpread = 0.56f
+            }
+            else -> { // Shadowbox / tactical warmup wave & fist jab
+                val jab = sin(et * 2.4f)
+                val rOpen = max(0f, -jab)
+                val lOpen = max(0f, jab)
+                emoteRShoulderPitch = 0.24f + max(0f, jab) * 0.58f
+                emoteRShoulderYaw = 0.18f - max(0f, jab) * 0.22f
+                emoteRShoulderRoll = 0.12f
+                emoteRElbowPitch = 0.96f - max(0f, jab) * 0.78f
+                emoteLShoulderPitch = 0.24f + max(0f, -jab) * 0.58f
+                emoteLShoulderYaw = -0.18f + max(0f, -jab) * 0.22f
+                emoteLShoulderRoll = -0.12f
+                emoteLElbowPitch = 0.96f - max(0f, -jab) * 0.78f
+
+                emoteRWristPitch = rOpen * 0.25f
+                emoteRWristRoll = -0.25f
+                emoteRWristYaw = 0f
+                emoteRFingerCurl = 1.28f - rOpen * 0.95f
+                emoteRTriggerCurl = 1.28f - rOpen * 1.02f
+                emoteRThumbSpread = 0.48f - rOpen * 0.22f
+
+                emoteLWristPitch = lOpen * 0.25f
+                emoteLWristRoll = 0.25f
+                emoteLWristYaw = 0f
+                emoteLFingerCurl = 1.28f - lOpen * 0.95f
+                emoteLIndexCurl = 1.28f - lOpen * 1.02f
+                emoteLThumbSpread = 0.48f - lOpen * 0.22f
+            }
+        }
+
+        val combW = 1f - wEmote
+        outPose.rShoulderPitch = combRShoulderPitch * combW + emoteRShoulderPitch * wEmote - wRun * 0.06f * locoBlend
+        outPose.rShoulderYaw = combRShoulderYaw * combW + emoteRShoulderYaw * wEmote
+        outPose.rShoulderRoll = emoteRShoulderRoll * wEmote
+        outPose.rElbowPitch = combRElbowPitch * combW + emoteRElbowPitch * wEmote
+        outPose.rElbowYaw = combRElbowYaw * combW
+
+        outPose.lShoulderPitch = combLShoulderPitch * combW + emoteLShoulderPitch * wEmote
+        outPose.lShoulderYaw = combLShoulderYaw * combW + emoteLShoulderYaw * wEmote
+        outPose.lShoulderRoll = emoteLShoulderRoll * wEmote
+        outPose.lElbowPitch = combLElbowPitch * combW + emoteLElbowPitch * wEmote
+        outPose.lElbowYaw = combLElbowYaw * combW
+
+        // Combat wrist & finger articulation blended smoothly into emote hand gestures
+        val combRWristPitch = 0.04f - eqCurve * 0.26f + rec * 0.14f
+        val combRWristRoll = 0.10f
+        val combRWristYaw = 0.06f
+        val combRFingerCurl = 1.08f
+        val combRTriggerCurl = (0.24f + rec * 0.78f).coerceIn(0.18f, 1.25f)
+        val combRThumbSpread = 0.34f
+
+        val combLWristPitch = 0.08f + reloadCurve * 0.24f
+        val combLWristRoll = if (isPistol) -0.45f else -0.82f
+        val combLWristYaw = 0.14f
+        val combLFingerCurl = ((if (isPistol) 0.88f else 0.76f) - reloadCurve * 0.38f).coerceIn(0.25f, 1.25f)
+        val combLIndexCurl = (combLFingerCurl - 0.10f).coerceIn(0.20f, 1.25f)
+        val combLThumbSpread = 0.36f + reloadCurve * 0.14f
+
+        outPose.rWristPitch = combRWristPitch * combW + emoteRWristPitch * wEmote
+        outPose.rWristRoll = combRWristRoll * combW + emoteRWristRoll * wEmote
+        outPose.rWristYaw = combRWristYaw * combW + emoteRWristYaw * wEmote
+        outPose.rFingerCurl = combRFingerCurl * combW + emoteRFingerCurl * wEmote
+        outPose.rTriggerCurl = combRTriggerCurl * combW + emoteRTriggerCurl * wEmote
+        outPose.rThumbSpread = combRThumbSpread * combW + emoteRThumbSpread * wEmote
+
+        outPose.lWristPitch = combLWristPitch * combW + emoteLWristPitch * wEmote
+        outPose.lWristRoll = combLWristRoll * combW + emoteLWristRoll * wEmote
+        outPose.lWristYaw = combLWristYaw * combW + emoteLWristYaw * wEmote
+        outPose.lFingerCurl = combLFingerCurl * combW + emoteLFingerCurl * wEmote
+        outPose.lIndexCurl = combLIndexCurl * combW + emoteLIndexCurl * wEmote
+        outPose.lThumbSpread = combLThumbSpread * combW + emoteLThumbSpread * wEmote
+
+        outPose.weaponYawOffset = 0.14f - eqCurve * 0.26f
+        outPose.weaponPitchOffset = -0.04f + rec * 0.10f - eqCurve * 0.40f
+        outPose.weaponDropY = -eqCurve * 2.2f
+        outPose.equipBlend = eqCurve
+        outPose.showWeaponInRightHand = wEmote < 0.35f
+
+        // === EVALUATE 14-BONE DUAL-QUATERNION HIERARCHY ===
+        outSkel.evalBone(SkeletonBones.PELVIS, -1, 0f, outPose.pelvisY, 0f, outPose.hipYaw, outPose.hipRoll, outPose.hipPitch)
+        outSkel.evalBone(SkeletonBones.SPINE, SkeletonBones.PELVIS, 0f, 1.6f, 0f, outPose.spineYaw, outPose.spineRoll, outPose.spinePitch)
+        outSkel.evalBone(SkeletonBones.CHEST, SkeletonBones.SPINE, 0f, 5.8f, 0f, outPose.chestYaw, outPose.chestRoll, outPose.chestPitch)
+        outSkel.evalBone(SkeletonBones.HEAD, SkeletonBones.CHEST, 0.2f, 6.8f, 0f, outPose.headYaw, outPose.headRoll, outPose.headPitch)
+
+        outSkel.evalBone(SkeletonBones.L_THIGH, SkeletonBones.PELVIS, 0f, -1.5f, -4.0f, 0f, outPose.lHipAbduct, outPose.lHipPitch)
+        outSkel.evalBone(SkeletonBones.L_SHIN, SkeletonBones.L_THIGH, 0f, -8.8f, 0f, 0f, 0f, outPose.lKneePitch)
+        outSkel.evalBone(SkeletonBones.L_FOOT, SkeletonBones.L_SHIN, 0f, -8.4f, 0f, 0f, outPose.lAnkleRoll, outPose.lAnklePitch)
+
+        outSkel.evalBone(SkeletonBones.R_THIGH, SkeletonBones.PELVIS, 0f, -1.5f, 4.0f, 0f, outPose.rHipAbduct, outPose.rHipPitch)
+        outSkel.evalBone(SkeletonBones.R_SHIN, SkeletonBones.R_THIGH, 0f, -8.8f, 0f, 0f, 0f, outPose.rKneePitch)
+        outSkel.evalBone(SkeletonBones.R_FOOT, SkeletonBones.R_SHIN, 0f, -8.4f, 0f, 0f, outPose.rAnkleRoll, outPose.rAnklePitch)
+
+        outSkel.evalBone(SkeletonBones.L_UPPER_ARM, SkeletonBones.CHEST, 0.8f, 4.8f, -7.6f, outPose.lShoulderYaw, outPose.lShoulderRoll, outPose.lShoulderPitch)
+        outSkel.evalBone(SkeletonBones.L_FOREARM, SkeletonBones.L_UPPER_ARM, 8.2f, 0f, 0f, outPose.lElbowYaw, 0f, outPose.lElbowPitch)
+
+        outSkel.evalBone(SkeletonBones.R_UPPER_ARM, SkeletonBones.CHEST, 0.6f, 4.8f, 7.6f, outPose.rShoulderYaw, outPose.rShoulderRoll, outPose.rShoulderPitch)
+        outSkel.evalBone(SkeletonBones.R_FOREARM, SkeletonBones.R_UPPER_ARM, 7.0f, 0f, 0f, outPose.rElbowYaw, 0f, outPose.rElbowPitch)
+
+        outSkel.enforceHemisphereConsistency()
+    }
+}

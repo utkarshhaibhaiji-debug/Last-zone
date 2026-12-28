@@ -132,8 +132,51 @@ private fun KeyValueRow(label: String, value: String) {
 }
 
 @Composable
+private fun TappableWeaponRow(
+    label: String,
+    value: String,
+    inHand: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = if (inHand) Amber.copy(alpha = 0.18f) else TacticalSurfaceVariant,
+        shape = RoundedCornerShape(8.dp),
+        border = if (inHand) BorderStroke(1.dp, Amber) else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                color = if (inHand) Amber else Muted,
+                fontFamily = InterFontFamily,
+                fontWeight = if (inHand) FontWeight.Bold else FontWeight.Normal,
+                fontSize = 12.sp,
+            )
+            Text(
+                text = value,
+                color = if (inHand) Amber else Foreground,
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+            )
+        }
+    }
+}
+
+@Composable
 fun BagModal(
     hud: GameHudSnapshot,
+    onSelectSlot: (Int) -> Unit,
     onUseMedkit: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -158,11 +201,36 @@ fun BagModal(
                     fontSize = 24.sp,
                     letterSpacing = 1.6.sp,
                 )
-                KeyValueRow(stringResource(R.string.bag_primary), "${hud.slot0Name} (${hud.slot0Ammo})")
-                KeyValueRow(
-                    stringResource(R.string.bag_secondary),
-                    if (hud.slot1Name != null) "${hud.slot1Name} (${hud.slot1Ammo})" else stringResource(R.string.empty_slot),
+                val firstSlot = if (hud.activeSlot == 1 && hud.slot1Name != null) 1 else 0
+                val secondSlot = if (firstSlot == 0) 1 else 0
+                val firstName = if (firstSlot == 0) hud.slot0Name else (hud.slot1Name ?: hud.slot0Name)
+                val firstAmmo = if (firstSlot == 0) hud.slot0Ammo else hud.slot1Ammo
+                TappableWeaponRow(
+                    label = stringResource(R.string.bag_in_hand),
+                    value = "$firstName ($firstAmmo)",
+                    inHand = true,
+                    testTag = "bag_slot_$firstSlot",
+                    onClick = {
+                        onSelectSlot(firstSlot)
+                        onClose()
+                    },
                 )
+                if (hud.slot1Name != null) {
+                    val secondName = if (secondSlot == 0) hud.slot0Name else hud.slot1Name
+                    val secondAmmo = if (secondSlot == 0) hud.slot0Ammo else hud.slot1Ammo
+                    TappableWeaponRow(
+                        label = stringResource(R.string.bag_slung),
+                        value = "$secondName ($secondAmmo)",
+                        inHand = false,
+                        testTag = "bag_slot_$secondSlot",
+                        onClick = {
+                            onSelectSlot(secondSlot)
+                            onClose()
+                        },
+                    )
+                } else {
+                    KeyValueRow(stringResource(R.string.bag_slung), stringResource(R.string.empty_slot))
+                }
                 KeyValueRow(stringResource(R.string.bag_reserve), hud.reserveAmmo.toString())
                 KeyValueRow(stringResource(R.string.bag_armor), "V${hud.vestTier} H${hud.helmetTier}")
                 KeyValueRow(stringResource(R.string.bag_medkits), hud.medkits.toString())

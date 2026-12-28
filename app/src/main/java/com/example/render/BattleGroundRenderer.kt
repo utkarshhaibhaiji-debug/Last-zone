@@ -2,6 +2,7 @@ package com.example.render
 
 import android.opengl.GLES20
 import android.util.Log
+import com.example.game.Combatant
 import com.example.game.GameConst
 import com.example.game.GameEngine
 import com.example.game.GamePhase
@@ -37,6 +38,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var aP = 0
     private var aN = 0
     private var aUV = 0
+    private var aBone = 0
+    private var aWeight = 0
     private var uVp = 0
     private var uM = 0
     private var uCol = 0
@@ -48,6 +51,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var uMetal = 0
     private var uRough = 0
     private var uCoat = 0
+    private var uMatFx = 0
     private var uNMat = 0
     private var uZoneFx = 0
     private var uTime = 0
@@ -57,9 +61,13 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var uRoughTex = 0
     private var uWaveMode = 0
     private var uVsWaveMode = 0
+    private var uVsSkinMode = 0
+    private var uDqR = 0
+    private var uDqD = 0
     private var uMapSize = 0
     private var giTexId = 0
     private var lastGiSig = -1L
+    private var lastDt = 0.016f
 
     private val sunX = 0.70f
     private val sunY = 0.32f
@@ -206,6 +214,26 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         }
     }
 
+    private val skel = DualQuatSkeleton()
+    private val charPose = CharacterPose()
+    private val animStateMachine = AnimStateMachine()
+    private val clothSim = ClothSimulator()
+    private lateinit var characterLods: SkinnedCharacterMeshes.LodSet
+    private var activeSkinPlayer: Combatant? = null
+    private val skinModelMat = FloatArray(16)
+    private val skinNormalMat = FloatArray(9)
+    private val idModelMat = floatArrayOf(
+        1f, 0f, 0f, 0f,
+        0f, 1f, 0f, 0f,
+        0f, 0f, 1f, 0f,
+        0f, 0f, 0f, 1f,
+    )
+    private val idNormalMat = floatArrayOf(
+        1f, 0f, 0f,
+        0f, 1f, 0f,
+        0f, 0f, 1f,
+    )
+
     private val rigDrawFn = MatrixDrawFn { mesh, model, normal, col, textureId, mat ->
         GLES20.glUniformMatrix4fv(uM, 1, false, model, 0)
         GLES20.glUniformMatrix3fv(uNMat, 1, false, normal, 0)
@@ -216,10 +244,94 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glUniform1f(uMetal, mat.metal)
         GLES20.glUniform1f(uRough, mat.rough)
         GLES20.glUniform1f(uCoat, mat.coat)
+        GLES20.glUniform3f(uMatFx, mat.sss, mat.aniso, mat.rim)
         bindAndDraw(mesh, textureId)
     }
     private val boneRig = BoneRig(rigDrawFn)
     private val vehicleRig = BoneRig(rigDrawFn)
+
+    private val drawSkinnedLodFn: (CharacterMeshLod, FloatArray, FloatArray, FloatArray, PbrMat, PbrMat, PbrMat) -> Unit = { lod, colBody, colPants, colSkin, matBody, matPants, matSkin ->
+        val pl = activeSkinPlayer
+        val textures = tex
+        if (pl != null && textures != null) {
+            val c = cos(-pl.ang)
+            val s = sin(-pl.ang)
+            skinModelMat[0] = c; skinModelMat[1] = 0f; skinModelMat[2] = -s; skinModelMat[3] = 0f
+            skinModelMat[4] = 0f; skinModelMat[5] = 1f; skinModelMat[6] = 0f; skinModelMat[7] = 0f
+            skinModelMat[8] = s; skinModelMat[9] = 0f; skinModelMat[10] = c; skinModelMat[11] = 0f
+            skinModelMat[12] = pl.x; skinModelMat[13] = pl.py; skinModelMat[14] = pl.y; skinModelMat[15] = 1f
+            skinNormalMat[0] = c; skinNormalMat[1] = 0f; skinNormalMat[2] = -s
+            skinNormalMat[3] = 0f; skinNormalMat[4] = 1f; skinNormalMat[5] = 0f
+            skinNormalMat[6] = s; skinNormalMat[7] = 0f; skinNormalMat[8] = c
+
+            GLES20.glUniformMatrix4fv(uM, 1, false, skinModelMat, 0)
+            GLES20.glUniformMatrix3fv(uNMat, 1, false, skinNormalMat, 0)
+            GLES20.glUniform1f(uVsSkinMode, 1f)
+            GLES20.glUniform4fv(uDqR, SkeletonBones.COUNT, skel.skinReal, 0)
+            GLES20.glUniform4fv(uDqD, SkeletonBones.COUNT, skel.skinDual, 0)
+            GLES20.glEnableVertexAttribArray(aBone)
+            GLES20.glEnableVertexAttribArray(aWeight)
+
+            fun drawPartSkinned(sMesh: SkinnedMesh, col: FloatArray, texId: Int, mat: PbrMat) {
+                if (lastTex != texId) {
+                    lastTex = texId
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+                }
+                GLES20.glUniform3f(uCol, col[0], col[1], col[2])
+                GLES20.glUniform1f(uAlpha, mat.alpha)
+                GLES20.glUniform1f(uTexMix, mat.texMix)
+                GLES20.glUniform1f(uSpec, 1f - mat.rough)
+                GLES20.glUniform1f(uMetal, mat.metal)
+                GLES20.glUniform1f(uRough, mat.rough)
+                GLES20.glUniform1f(uCoat, mat.coat)
+                GLES20.glUniform3f(uMatFx, mat.sss, mat.aniso, mat.rim)
+                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, sMesh.vbo)
+                GLES20.glVertexAttribPointer(aP, 3, GLES20.GL_FLOAT, false, 48, 0)
+                GLES20.glVertexAttribPointer(aN, 3, GLES20.GL_FLOAT, false, 48, 12)
+                GLES20.glVertexAttribPointer(aUV, 2, GLES20.GL_FLOAT, false, 48, 24)
+                GLES20.glVertexAttribPointer(aBone, 2, GLES20.GL_FLOAT, false, 48, 32)
+                GLES20.glVertexAttribPointer(aWeight, 2, GLES20.GL_FLOAT, false, 48, 40)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, sMesh.vertexCount)
+            }
+
+            drawPartSkinned(lod.torsoJacket, colBody, textures.camo, matBody)
+            drawPartSkinned(lod.pantsAndBoots, colPants, textures.camo, matPants)
+            drawPartSkinned(lod.skinParts, colSkin, textures.stucco, matSkin)
+
+            GLES20.glDisableVertexAttribArray(aBone)
+            GLES20.glDisableVertexAttribArray(aWeight)
+            GLES20.glVertexAttrib2f(aBone, 0f, 0f)
+            GLES20.glVertexAttrib2f(aWeight, 1f, 0f)
+            GLES20.glUniform1f(uVsSkinMode, 0f)
+            lastVbo = -1
+        }
+    }
+
+    private val drawClothBatchFn: (Int, Int, FloatArray, Int, PbrMat) -> Unit = { vbo, vertCount, col, texId, mat ->
+        GLES20.glUniformMatrix4fv(uM, 1, false, idModelMat, 0)
+        GLES20.glUniformMatrix3fv(uNMat, 1, false, idNormalMat, 0)
+        GLES20.glUniform1f(uVsSkinMode, 0f)
+        GLES20.glUniform3f(uCol, col[0], col[1], col[2])
+        GLES20.glUniform1f(uAlpha, mat.alpha)
+        GLES20.glUniform1f(uTexMix, mat.texMix)
+        GLES20.glUniform1f(uSpec, 1f - mat.rough)
+        GLES20.glUniform1f(uMetal, mat.metal)
+        GLES20.glUniform1f(uRough, mat.rough)
+        GLES20.glUniform1f(uCoat, mat.coat)
+        GLES20.glUniform3f(uMatFx, mat.sss, mat.aniso, mat.rim)
+        if (lastTex != texId) {
+            lastTex = texId
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        }
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
+        GLES20.glVertexAttribPointer(aP, 3, GLES20.GL_FLOAT, false, 32, 0)
+        GLES20.glVertexAttribPointer(aN, 3, GLES20.GL_FLOAT, false, 32, 12)
+        GLES20.glVertexAttribPointer(aUV, 2, GLES20.GL_FLOAT, false, 32, 24)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertCount)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        lastVbo = -1
+    }
 
     private val vehicleOps = object : VehicleDrawOps {
         override fun drawPart(
@@ -270,6 +382,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             aP = GLES20.glGetAttribLocation(worldProg, "p")
             aN = GLES20.glGetAttribLocation(worldProg, "n")
             aUV = GLES20.glGetAttribLocation(worldProg, "uv")
+            aBone = GLES20.glGetAttribLocation(worldProg, "aBone")
+            aWeight = GLES20.glGetAttribLocation(worldProg, "aWeight")
             uVp = GLES20.glGetUniformLocation(worldProg, "vp")
             uM = GLES20.glGetUniformLocation(worldProg, "m")
             uNMat = GLES20.glGetUniformLocation(worldProg, "nMat")
@@ -282,6 +396,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             uMetal = GLES20.glGetUniformLocation(worldProg, "uMetal")
             uRough = GLES20.glGetUniformLocation(worldProg, "uRough")
             uCoat = GLES20.glGetUniformLocation(worldProg, "uCoat")
+            uMatFx = GLES20.glGetUniformLocation(worldProg, "uMatFx")
             uZoneFx = GLES20.glGetUniformLocation(worldProg, "zoneFx")
             uTime = GLES20.glGetUniformLocation(worldProg, "uTime")
             uVsTime = GLES20.glGetUniformLocation(worldProg, "uVsTime")
@@ -290,6 +405,9 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             uRoughTex = GLES20.glGetUniformLocation(worldProg, "uRoughTex")
             uWaveMode = GLES20.glGetUniformLocation(worldProg, "uWaveMode")
             uVsWaveMode = GLES20.glGetUniformLocation(worldProg, "uVsWaveMode")
+            uVsSkinMode = GLES20.glGetUniformLocation(worldProg, "uVsSkinMode")
+            uDqR = GLES20.glGetUniformLocation(worldProg, "uDqR[0]")
+            uDqD = GLES20.glGetUniformLocation(worldProg, "uDqD[0]")
             uMapSize = GLES20.glGetUniformLocation(worldProg, "uMapSize")
 
             val giIds = IntArray(1)
@@ -315,6 +433,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             meshRoadConcrete = makeRoadConcreteMesh()
             meshRoadAsphalt = makeRoadAsphaltMesh()
             meshRoadLines = makeRoadLinesMesh()
+            characterLods = SkinnedCharacterMeshes.createAll()
+            clothSim.initGl()
             synchronized(engine.lock) {
                 makeGrassChunks()
                 rebuildGiTextureIfNeeded()
@@ -340,6 +460,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         val now = System.nanoTime()
         val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastNs = now
+        lastDt = dt
 
         engine.step(dt)
 
@@ -453,6 +574,10 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glEnableVertexAttribArray(aP)
         GLES20.glEnableVertexAttribArray(aN)
         GLES20.glEnableVertexAttribArray(aUV)
+        GLES20.glDisableVertexAttribArray(aBone)
+        GLES20.glDisableVertexAttribArray(aWeight)
+        GLES20.glVertexAttrib2f(aBone, 0f, 0f)
+        GLES20.glVertexAttrib2f(aWeight, 1f, 0f)
         rebuildGiTextureIfNeeded()
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMat, 0)
         GLES20.glUniform3f(uVsEye, eye[0], eye[1], eye[2])
@@ -460,6 +585,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glUniform1f(uTime, worldT)
         GLES20.glUniform1f(uVsTime, worldT)
         GLES20.glUniform1f(uZoneFx, 0f)
+        GLES20.glUniform1f(uVsSkinMode, 0f)
+        GLES20.glUniform3f(uMatFx, 0f, 0f, 0f)
         GLES20.glUniform1f(uMapSize, GameConst.MAP)
         setWaveMode(0f)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
@@ -702,32 +829,103 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         }
         for (q in engine.players) {
             if (q.dead || (q.isPlayer && hideSelf) || !visible(q.x, q.y, 1950f, 80f)) continue
+            val dxP = q.x - ex
+            val dzP = q.y - ez
+            val distSq = dxP * dxP + dzP * dzP
+            val lodLevel = when {
+                distSq < 540f * 540f -> 0
+                distSq < 1150f * 1150f -> 1
+                else -> 2
+            }
             val groundY = terrainHeight(q.x, q.y)
             val groundPitch: Float
-            val footOffsetL: Float
-            val footOffsetR: Float
+            val groundRoll: Float
+            val footDyL: Float
+            val footPitchL: Float
+            val footRollL: Float
+            val footDyR: Float
+            val footPitchR: Float
+            val footRollR: Float
             if (abs(q.py - groundY) < 14f) {
                 val ca = cos(q.ang); val sa = sin(q.ang)
                 val rx = -sa; val rz = ca
                 val hf = terrainHeight(q.x + ca * 10f, q.y + sa * 10f)
                 val hb = terrainHeight(q.x - ca * 10f, q.y - sa * 10f)
+                val hl = terrainHeight(q.x - rx * 7f, q.y - rz * 7f)
+                val hr = terrainHeight(q.x + rx * 7f, q.y + rz * 7f)
                 groundPitch = atan2(hf - hb, 20f).coerceIn(-0.48f, 0.48f)
+                groundRoll = atan2(hl - hr, 14f).coerceIn(-0.36f, 0.36f)
                 val strideL = sin(q.stepPhase) * 8.4f * q.moveBlend
                 val strideR = sin(q.stepPhase + 3.1415927f) * 8.4f * q.moveBlend
-                footOffsetL = terrainHeight(q.x + ca * strideL - rx * 4.0f, q.y + sa * strideL - rz * 4.0f) - q.py
-                footOffsetR = terrainHeight(q.x + ca * strideR + rx * 4.0f, q.y + sa * strideR + rz * 4.0f) - q.py
+                val flX = q.x + ca * strideL - rx * 4.0f
+                val flZ = q.y + sa * strideL - rz * 4.0f
+                val frX = q.x + ca * strideR + rx * 4.0f
+                val frZ = q.y + sa * strideR + rz * 4.0f
+                footDyL = terrainHeight(flX, flZ) - q.py
+                footDyR = terrainHeight(frX, frZ) - q.py
+                footPitchL = atan2(
+                    terrainHeight(flX + ca * 4.5f, flZ + sa * 4.5f) - terrainHeight(flX - ca * 4.5f, flZ - sa * 4.5f),
+                    9f,
+                )
+                footRollL = atan2(
+                    terrainHeight(flX - rx * 2.5f, flZ - rz * 2.5f) - terrainHeight(flX + rx * 2.5f, flZ + rz * 2.5f),
+                    5f,
+                )
+                footPitchR = atan2(
+                    terrainHeight(frX + ca * 4.5f, frZ + sa * 4.5f) - terrainHeight(frX - ca * 4.5f, frZ - sa * 4.5f),
+                    9f,
+                )
+                footRollR = atan2(
+                    terrainHeight(frX - rx * 2.5f, frZ - rz * 2.5f) - terrainHeight(frX + rx * 2.5f, frZ + rz * 2.5f),
+                    5f,
+                )
             } else {
                 groundPitch = 0f
-                footOffsetL = 0f
-                footOffsetR = 0f
+                groundRoll = 0f
+                footDyL = 0f
+                footPitchL = 0f
+                footRollL = 0f
+                footDyR = 0f
+                footPitchR = 0f
+                footRollR = 0f
             }
-            ModelDrawers.drawCombatantSkeleton(
-                drawOps, boneRig, meshBox, meshCylC, meshCyl, tex, q, worldT,
+            animStateMachine.evaluate(
+                q = q,
+                worldT = worldT,
+                dt = lastDt,
                 groundPitch = groundPitch,
-                footOffsetL = footOffsetL,
-                footOffsetR = footOffsetR,
+                groundRoll = groundRoll,
+                footDyL = footDyL,
+                footPitchL = footPitchL,
+                footRollL = footRollL,
+                footDyR = footDyR,
+                footPitchR = footPitchR,
+                footRollR = footRollR,
+                outPose = charPose,
+                outSkel = skel,
+            )
+            activeSkinPlayer = q
+            ModelDrawers.drawCombatantLod(
+                lodLevel = lodLevel,
+                ops = drawOps,
+                rig = boneRig,
+                skel = skel,
+                pose = charPose,
+                lods = characterLods,
+                clothSim = clothSim,
+                meshBox = meshBox,
+                meshCylC = meshCylC,
+                meshCylBase = meshCyl,
+                tex = tex,
+                q = q,
+                worldT = worldT,
+                dt = lastDt,
+                drawSkinnedLod = drawSkinnedLodFn,
+                drawClothBatch = drawClothBatchFn,
             )
         }
+        activeSkinPlayer = null
+        GLES20.glUniform3f(uMatFx, 0f, 0f, 0f)
         for (bu in engine.bullets) {
             draw(
                 meshBox, bu.x, bu.z, bu.y,
@@ -756,8 +954,13 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         // First-person weapon viewmodel drawn after depth clear so it never clips into walls
         if (!isLob && engine.config.fpp && !engine.scoped && p.vehicle == null && !p.dead) {
             GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
+            val cw = p.currentWeapon()
+            val fppReload = if (p.reloadMsLeft > 0f) {
+                sin(((1f - p.reloadMsLeft / max(1f, cw.reloadMs)).coerceIn(0f, 1f)) * 3.1415927f)
+            } else 0f
             ModelDrawers.drawFppViewmodel(
                 ops = drawOps,
+                rig = boneRig,
                 meshBox = meshBox,
                 tex = tex,
                 eyeX = eye[0],
@@ -766,9 +969,13 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 ang = p.ang,
                 pitch = p.pitch,
                 stepPhase = p.stepPhase,
-                weaponId = p.currentWeapon().id,
+                weaponId = cw.id,
+                bodyColor = p.bodyColor,
                 muzzleFlash = p.muzzleFlash > 0f,
                 fovPunch = engine.fovPunch,
+                equipAnim = p.equipAnim,
+                reloadCurve = fppReload,
+                recoilAnim = p.recoilAnim,
             )
         }
     }
@@ -1144,6 +1351,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glUniform1f(uMetal, pbrMetal)
         GLES20.glUniform1f(uRough, pbrRough)
         GLES20.glUniform1f(uCoat, pbrCoat)
+        GLES20.glUniform3f(uMatFx, 0f, 0f, 0f)
 
         bindAndDraw(mesh, textureId)
     }
@@ -1212,6 +1420,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glUniform1f(uMetal, metal)
         GLES20.glUniform1f(uRough, rough)
         GLES20.glUniform1f(uCoat, coat)
+        GLES20.glUniform3f(uMatFx, 0f, 0f, 0f)
 
         bindAndDraw(mesh, textureId)
     }
@@ -2163,11 +2372,20 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "gl_FragColor=vec4(sky,1.0);}"
 
         private const val WORLD_VS =
-            "attribute vec3 p,n;attribute vec2 uv;uniform mat4 vp,m;uniform mat3 nMat;" +
-            "uniform vec3 uVsEye;uniform float uMapSize,uVsTime,uVsWaveMode;" +
+            "attribute vec3 p,n;attribute vec2 uv,aBone,aWeight;uniform mat4 vp,m;uniform mat3 nMat;" +
+            "uniform vec3 uVsEye;uniform float uMapSize,uVsTime,uVsWaveMode,uVsSkinMode;uniform vec4 uDqR[14],uDqD[14];" +
             "varying vec3 vn,vToEye;varying vec2 vuv,vGiUv,vRippleUv;varying float vWorldY,vDist;" +
             "void main(){" +
-            "vec4 w=m*vec4(p,1.0);vec3 wn=nMat*n;" +
+            "vec3 lp=p;vec3 ln=n;" +
+            "if(uVsSkinMode>0.5){" +
+            "int b0=int(clamp(aBone.x,0.0,13.0)+0.5);int b1=int(clamp(aBone.y,0.0,13.0)+0.5);" +
+            "vec4 r0=uDqR[b0];vec4 d0=uDqD[b0];vec4 r1=uDqR[b1];vec4 d1=uDqD[b1];" +
+            "float sg=dot(r0,r1)<0.0?-1.0:1.0;" +
+            "vec4 br=r0*aWeight.x+r1*(aWeight.y*sg);vec4 bd=d0*aWeight.x+d1*(aWeight.y*sg);" +
+            "float invL=1.0/max(length(br),0.0001);br*=invL;bd*=invL;bd-=br*dot(br,bd);" +
+            "lp=lp+2.0*cross(br.xyz,cross(br.xyz,lp)+br.w*lp)+2.0*(br.w*bd.xyz-bd.w*br.xyz+cross(br.xyz,bd.xyz));" +
+            "ln=ln+2.0*cross(br.xyz,cross(br.xyz,ln)+br.w*ln);}" +
+            "vec4 w=m*vec4(lp,1.0);vec3 wn=nMat*ln;" +
             "if(uVsWaveMode>0.5&&uVsWaveMode<1.5){" +
             "vec2 xz=w.xz;float dy=0.0,dx=0.0,dz=0.0,dhx=0.0,dhz=0.0;" +
             "vec2 d1=vec2(0.86,0.51);float ph1=dot(xz,d1)*0.0052+uVsTime*1.35;float c1=cos(ph1),s1=sin(ph1);" +
@@ -2189,7 +2407,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
         private const val WORLD_FS =
             "precision mediump float;varying vec3 vn,vToEye;varying vec2 vuv,vGiUv,vRippleUv;varying float vWorldY,vDist;" +
-            "uniform vec3 col,sun;uniform float alpha,texMix,spec,uMetal,uRough,uCoat,zoneFx,uTime,uWaveMode;" +
+            "uniform vec3 col,sun,uMatFx;uniform float alpha,texMix,spec,uMetal,uRough,uCoat,zoneFx,uTime,uWaveMode;" +
             "uniform sampler2D tex,giTex,uRoughTex;" +
             "vec3 atmosScatter(vec3 d,vec3 L){" +
             "float h=clamp(d.y,0.0,1.0);float mu=clamp(dot(d,L),-0.99,0.99);" +
@@ -2282,6 +2500,24 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "vec3 ibl=envSky(R,L,r)*envF*(1.0-r*0.35)*mix(0.42,1.0,ao);" +
             "float specVis=mix(0.12,1.0,sunVis);" +
             "vec3 lit=kD*albedo*(giIrr+directDiff*0.92)+specBrdf*sunCol*NdotL*specVis*0.96+ibl;" +
+            "if(uMatFx.x>0.01){" +
+            "float sssWrap=max((rawNdotL+0.55)/1.55,0.0);" +
+            "float backLight=pow(clamp(dot(V,-L)*0.5+0.5,0.001,1.0),3.0)*0.45;" +
+            "float scatterMask=clamp(1.0-abs(rawNdotL),0.0,1.0);" +
+            "vec3 sssTint=mix(vec3(0.96,0.34,0.22),vec3(1.0,0.68,0.44),NdotL);" +
+            "lit+=albedo*sssTint*(sssWrap*0.28*scatterMask+backLight)*(uMatFx.x*(0.35+0.65*sunVis));}" +
+            "if(uMatFx.y>0.01){" +
+            "vec3 upRef=abs(N.y)<0.92?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0);" +
+            "vec3 T=normalize(cross(upRef,N));vec3 B=cross(N,T);" +
+            "float td=dot(T,H);float bd=dot(B,H);" +
+            "float anisoLobe=exp(-clamp((td*td)*55.0+(bd*bd)*8.0,0.0,32.0));" +
+            "float velvet=pow(max(1.0-NdotV,0.001),2.4)*(0.35+0.65*NdotL);" +
+            "lit+=(albedo*0.55+vec3(0.45))*sunCol*(anisoLobe*0.20*NdotL*specVis+velvet*0.26*(0.40+0.60*sunVis))*uMatFx.y;}" +
+            "if(uMatFx.z>0.01){" +
+            "float rimF=pow(max(1.0-NdotV,0.001),3.2);" +
+            "float rimSun=clamp(dot(V,-L)*0.35+0.65,0.25,1.0);" +
+            "vec3 rimCol=mix(vec3(0.54,0.74,1.0),vec3(1.0,0.88,0.68),clamp(rawNdotL*0.5+0.5,0.0,1.0));" +
+            "lit+=rimCol*rimF*rimSun*uMatFx.z*(0.42+0.58*ao);}" +
             "if(uWaveMode>1.5){" +
             "float sss=pow(max(dot(-V,L),0.001),3.0)*clamp(vuv.y,0.0,1.0)*0.45;" +
             "lit+=albedo*vec3(1.15,0.96,0.42)*sss*(0.35+0.65*sunVis);}" +

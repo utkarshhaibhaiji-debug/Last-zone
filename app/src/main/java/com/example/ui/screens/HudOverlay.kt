@@ -99,6 +99,7 @@ fun HudOverlay(
     onReload: () -> Unit,
     onToggleScope: () -> Unit,
     onToggleCrouch: () -> Unit,
+    onEmote: () -> Unit,
     onSetFiring: (Boolean) -> Unit,
     onDismissTutorial: () -> Unit,
 ) {
@@ -359,23 +360,25 @@ fun HudOverlay(
                         )
                     }
                 }
+                val firstSlot = if (hud.activeSlot == 1 && hud.slot1Name != null) 1 else 0
+                val secondSlot = if (firstSlot == 0) 1 else 0
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     WeaponSlotChip(
-                        name = hud.slot0Name,
-                        ammo = hud.slot0Ammo,
+                        name = if (firstSlot == 0) hud.slot0Name else (hud.slot1Name ?: hud.slot0Name),
+                        ammo = if (firstSlot == 0) hud.slot0Ammo else hud.slot1Ammo,
                         reserve = hud.reserveAmmo,
-                        active = hud.activeSlot == 0,
-                        testTag = "slot_0",
-                        onClick = { onSelectSlot(0) },
+                        active = hud.activeSlot == firstSlot,
+                        testTag = "slot_$firstSlot",
+                        onClick = { onSelectSlot(firstSlot) },
                     )
                     if (hud.slot1Name != null) {
                         WeaponSlotChip(
-                            name = hud.slot1Name,
-                            ammo = hud.slot1Ammo,
+                            name = if (secondSlot == 0) hud.slot0Name else hud.slot1Name,
+                            ammo = if (secondSlot == 0) hud.slot0Ammo else hud.slot1Ammo,
                             reserve = hud.reserveAmmo,
-                            active = hud.activeSlot == 1,
-                            testTag = "slot_1",
-                            onClick = { onSelectSlot(1) },
+                            active = hud.activeSlot == secondSlot,
+                            testTag = "slot_$secondSlot",
+                            onClick = { onSelectSlot(secondSlot) },
                         )
                     }
                 }
@@ -494,6 +497,18 @@ fun HudOverlay(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = 6.dp, top = 72.dp),
+                )
+                CircleHudButton(
+                    label = stringResource(R.string.hud_emote),
+                    size = 48.dp,
+                    bgColor = if (hud.emoting) Cyan else TacticalGlass,
+                    textColor = if (hud.emoting) OnAmber else Color.White,
+                    contentDesc = stringResource(R.string.cd_emote),
+                    testTag = "btn_emote",
+                    onClick = onEmote,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 12.dp, top = 12.dp),
                 )
                 CircleHudButton(
                     label = stringResource(R.string.hud_crouch),
@@ -621,6 +636,17 @@ private fun WeaponSlotChip(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
+            if (active) {
+                Text(
+                    text = stringResource(R.string.hud_in_hand),
+                    color = Amber,
+                    fontFamily = RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.5.sp,
+                    lineHeight = 9.sp,
+                    letterSpacing = 0.8.sp,
+                )
+            }
             Text(
                 text = name,
                 color = if (active) Amber else Foreground,

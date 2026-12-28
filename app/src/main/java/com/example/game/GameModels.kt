@@ -257,8 +257,11 @@ class Combatant(
     var lastStepCycle: Int = 0
     var moveBlend: Float = 0f
     var recoilAnim: Float = 0f
+    var equipAnim: Float = 0f
     var airBlend: Float = 0f
     var crouch: Boolean = false
+    var emoteKind: Int = 0
+    var emoteTimer: Float = 0f
     var vehicle: Vehicle? = null
     var wanderX: Float = GameConst.HALF_MAP
     var wanderY: Float = GameConst.HALF_MAP
@@ -422,6 +425,7 @@ data class GameHudSnapshot(
     val scoped: Boolean = false,
     val scopeLabel: String = "4X",
     val crouch: Boolean = false,
+    val emoting: Boolean = false,
     val spread: Float = 0f,
     val hitMarker: HitMarkerKind = HitMarkerKind.NONE,
     val hitMarkerAlpha: Float = 0f,

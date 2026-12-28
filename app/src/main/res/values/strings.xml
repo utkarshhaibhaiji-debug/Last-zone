@@ -28,10 +28,14 @@
     <string name="hud_rld">RLD</string>
     <string name="hud_scope">SCOPE</string>
     <string name="hud_crouch">CROUCH</string>
+    <string name="hud_emote">EMOTE</string>
     <string name="hud_fire">FIRE</string>
+    <string name="hud_in_hand">IN HAND</string>
     <string name="title_bag">TACTICAL PACK</string>
     <string name="bag_primary">Primary Weapon</string>
     <string name="bag_secondary">Secondary Weapon</string>
+    <string name="bag_in_hand">In Hand (Active)</string>
+    <string name="bag_slung">Slung Secondary</string>
     <string name="bag_reserve">Reserve Ammo</string>
     <string name="bag_armor">Armor / Helmet</string>
     <string name="bag_medkits">Medkits (+45 HP)</string>
@@ -64,6 +68,7 @@
     <string name="cd_reload">Reload weapon</string>
     <string name="cd_scope">Toggle scope</string>
     <string name="cd_crouch">Toggle crouch</string>
+    <string name="cd_emote">Play character emote</string>
     <string name="cd_bag">Open tactical pack</string>
     <string name="cd_med">Use medkit</string>
     <string name="cd_frag">Throw frag grenade</string>
