@@ -1,14 +1,14 @@
 package com.example.render
 
 import android.opengl.GLES20
+import com.example.game.PerlinNoise
 import java.nio.ByteBuffer
-import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Generates crisp procedural textures directly into RGBA byte buffers
- * (no Bitmap/Canvas overhead) so GL initialization completes in <2ms
- * even on software emulators.
+ * Generates crisp seamless procedural textures directly into RGBA byte buffers
+ * driven by periodic 2D Perlin fBM noise so terrain, plaster, asphalt, camo,
+ * foliage, and wood surfaces look organic with zero tile seams.
  */
 class ProceduralTextures {
     val grass: Int
@@ -23,74 +23,91 @@ class ProceduralTextures {
     val tireTread: Int
     val crateWood: Int
     val grilleMesh: Int
+    val roughMap: Int
 
     init {
-        grass = makeTex(64) { buf, s ->
-            val cols = arrayOf(
-                intArrayOf(108, 136, 74),
-                intArrayOf(136, 160, 92),
-                intArrayOf(148, 152, 88),
-                intArrayOf(94, 122, 68),
-                intArrayOf(156, 142, 98),
-            )
+        grass = makeTex(128) { buf, s ->
+            val inv = 1f / s
             for (y in 0 until s) {
+                val v = y * inv
                 for (x in 0 until s) {
-                    val h = ((x * 37 + y * 53 + (x xor y) * 13) and 0xFF)
-                    val c = cols[h % 5]
-                    val j = (h and 15) - 8
-                    putRgb(buf, c[0] + j, c[1] + j, c[2] + j)
+                    val u = x * inv
+                    val patch = PerlinNoise.tileableFbm(u, v, 4, 4, octaves = 4, gain = 0.52f)
+                    val dry = PerlinNoise.tileableFbm(u + 0.37f, v + 0.61f, 3, 3, octaves = 3, gain = 0.5f)
+                    val blade = PerlinNoise.tileable(u * 24f, v * 24f, 24, 24)
+                    val d = (dry * 0.5f + 0.5f).coerceIn(0f, 1f)
+                    val r = 98f + d * 48f + patch * 24f + blade * 16f
+                    val g = 132f + d * 22f + patch * 30f + blade * 20f
+                    val b = 68f + d * 22f + patch * 16f + blade * 10f
+                    putRgb(buf, r.toInt(), g.toInt(), b.toInt())
                 }
             }
         }
-        stucco = makeTex(64) { buf, s ->
+        stucco = makeTex(128) { buf, s ->
+            val inv = 1f / s
             for (y in 0 until s) {
-                val seam = (y % 16 == 0)
+                val v = y * inv
+                val seam = (y % 32 == 0)
                 for (x in 0 until s) {
-                    val v = if (((x / 7 + y / 5) and 1) == 0) 208 else 224
-                    val noise = (((x * 29 + y * 41) and 15) - 8)
-                    val b = if (seam) v - 28 else v + noise
-                    putRgb(buf, b, b - 2, b - 6)
+                    val u = x * inv
+                    val mottle = PerlinNoise.tileableFbm(u, v, 4, 4, octaves = 4, gain = 0.54f)
+                    val grit = PerlinNoise.tileable(u * 20f, v * 20f, 20, 20)
+                    val base = 212f + mottle * 24f + grit * 12f + if (seam) -28f else 0f
+                    putRgb(buf, base.toInt(), (base - 2f).toInt(), (base - 7f).toInt())
                 }
             }
         }
         container = makeTex(64) { buf, s ->
+            val inv = 1f / s
             for (y in 0 until s) {
+                val v = y * inv
                 for (x in 0 until s) {
+                    val u = x * inv
                     val m = x % 6
-                    val v = when {
-                        m < 2 -> 168
-                        m < 4 -> 240
-                        else -> 212
+                    val rib = when {
+                        m < 2 -> 168f
+                        m < 4 -> 240f
+                        else -> 212f
                     }
-                    putRgb(buf, v, v, v + 2)
+                    val wear = PerlinNoise.tileableFbm(u, v, 3, 3, octaves = 3, gain = 0.5f) * 18f
+                    val c = (rib + wear).toInt()
+                    putRgb(buf, c, c, c + 2)
                 }
             }
         }
-        asphalt = makeTex(64) { buf, s ->
+        asphalt = makeTex(128) { buf, s ->
+            val inv = 1f / s
             for (y in 0 until s) {
+                val v = y * inv
                 for (x in 0 until s) {
-                    val h = (x * 31 + y * 59 + ((x * y) and 63)) and 0xFF
-                    val v = 58 + (h % 44)
-                    putRgb(buf, v, v, v + 3)
+                    val u = x * inv
+                    val wear = PerlinNoise.tileableFbm(u, v, 4, 4, octaves = 3, gain = 0.52f)
+                    val grain = PerlinNoise.tileable(u * 32f, v * 32f, 32, 32)
+                    val speckle = (((x * 31 + y * 59 + ((x * y) and 63)) and 15) - 7) * 0.8f
+                    val valF = 76f + wear * 22f + grain * 18f + speckle
+                    val c = valF.toInt()
+                    putRgb(buf, c, c, c + 4)
                 }
             }
         }
-        camo = makeTex(64) { buf, s ->
+        camo = makeTex(128) { buf, s ->
             val cols = arrayOf(
                 intArrayOf(86, 102, 82),
                 intArrayOf(62, 68, 60),
                 intArrayOf(168, 158, 132),
                 intArrayOf(112, 122, 106),
             )
+            val inv = 1f / s
             for (y in 0 until s) {
+                val v = y * inv
                 for (x in 0 until s) {
-                    val wx = x * 0.19f
-                    val wy = y * 0.19f
-                    val n = sin(wx + cos(wy * 1.2f)) + cos(wy - sin(wx * 0.9f))
+                    val u = x * inv
+                    val warp = PerlinNoise.tileable(u * 3f + 0.5f, v * 3f + 0.2f, 3, 3) * 0.14f
+                    val n = PerlinNoise.tileableFbm(u + warp, v - warp, 3, 3, octaves = 3, gain = 0.5f)
                     val idx = when {
-                        n < -0.6f -> 1
-                        n < 0.15f -> 0
-                        n < 0.8f -> 3
+                        n < -0.22f -> 1
+                        n < 0.04f -> 0
+                        n < 0.26f -> 3
                         else -> 2
                     }
                     val c = cols[idx]
@@ -98,27 +115,30 @@ class ProceduralTextures {
                 }
             }
         }
-        foliage = makeTex(64) { buf, s ->
-            val cols = arrayOf(
-                intArrayOf(88, 120, 74),
-                intArrayOf(162, 192, 128),
-                intArrayOf(112, 146, 92),
-            )
+        foliage = makeTex(128) { buf, s ->
+            val inv = 1f / s
             for (y in 0 until s) {
+                val v = y * inv
                 for (x in 0 until s) {
-                    val h = ((x * 43 + y * 29 + (x * 3 xor y * 5)) and 0xFF)
-                    val c = cols[h % 3]
-                    val j = (h and 15) - 7
-                    putRgb(buf, c[0] + j, c[1] + j, c[2] + j)
+                    val u = x * inv
+                    val cluster = PerlinNoise.tileableFbm(u, v, 5, 5, octaves = 4, gain = 0.55f)
+                    val leaf = PerlinNoise.tileable(u * 20f, v * 20f, 20, 20)
+                    val r = 114f + cluster * 42f + leaf * 22f
+                    val g = 148f + cluster * 46f + leaf * 24f
+                    val b = 90f + cluster * 28f + leaf * 14f
+                    putRgb(buf, r.toInt(), g.toInt(), b.toInt())
                 }
             }
         }
-        bark = makeTex(32) { buf, s ->
+        bark = makeTex(64) { buf, s ->
+            val inv = 1f / s
             for (y in 0 until s) {
+                val v = y * inv
                 for (x in 0 until s) {
-                    val stripe = (x * 7 + (y and 3)) % 55
-                    val v = 112 + stripe
-                    putRgb(buf, v, (v * 0.82f).toInt(), (v * 0.65f).toInt())
+                    val u = x * inv
+                    val furrow = PerlinNoise.tileableFbm(u, v, 10, 3, octaves = 3, gain = 0.5f)
+                    val c = (132f + furrow * 48f).toInt()
+                    putRgb(buf, c, (c * 0.80f).toInt(), (c * 0.62f).toInt())
                 }
             }
         }
@@ -157,13 +177,17 @@ class ProceduralTextures {
                 }
             }
         }
-        // Slatted wooden cargo crate planks with grain & seams
+        // Slatted wooden cargo crate planks with Perlin wood grain & seams
         crateWood = makeTex(64) { buf, s ->
+            val inv = 1f / s
             for (y in 0 until s) {
+                val v = y * inv
                 val seam = (y % 16 == 0) || (y % 16 == 1)
                 for (x in 0 until s) {
+                    val u = x * inv
                     val border = x < 3 || x > s - 4 || y < 3 || y > s - 4
-                    val grain = ((x * 5 + sin(y * 0.4f) * 6f).toInt() and 15) - 8
+                    val grain = (PerlinNoise.tileableFbm(u, v, 3, 12, octaves = 3, gain = 0.5f) * 22f +
+                        sin(y * 0.4f) * 3f).toInt()
                     val nail = ((y % 16 == 8) && (x == 6 || x == s - 7))
                     when {
                         nail -> putRgb(buf, 88, 92, 98)
@@ -182,6 +206,30 @@ class ProceduralTextures {
                     val rib = (x % 12 < 2)
                     val v = if (slat || rib) 195 else 54
                     putRgb(buf, v, v, v + 6)
+                }
+            }
+        }
+        // Seamless RGBA Perlin PBR roughness & micro-cavity map:
+        // R = natural/terrain/grass roughness, G = stucco/asphalt/concrete roughness,
+        // B = metal/paint wear roughness, A = micro-cavity AO factor
+        roughMap = makeTex(128) { buf, s ->
+            val inv = 1f / s
+            for (y in 0 until s) {
+                val v = y * inv
+                for (x in 0 until s) {
+                    val u = x * inv
+                    val natN = PerlinNoise.tileableFbm(u, v, 4, 4, octaves = 4, gain = 0.55f)
+                    val urbN = PerlinNoise.tileableFbm(u + 0.29f, v + 0.43f, 6, 6, octaves = 4, gain = 0.52f)
+                    val metN = PerlinNoise.tileableFbm(u + 0.71f, v + 0.17f, 8, 3, octaves = 3, gain = 0.50f)
+                    val cavN = PerlinNoise.tileableFbm(u + 0.11f, v + 0.83f, 10, 10, octaves = 3, gain = 0.52f)
+                    val r = (152f + natN * 92f).toInt().coerceIn(28, 252)
+                    val g = (146f + urbN * 88f).toInt().coerceIn(34, 248)
+                    val b = (118f + metN * 82f).toInt().coerceIn(24, 236)
+                    val a = (198f + cavN * 56f).toInt().coerceIn(110, 255)
+                    buf.put(r.toByte())
+                    buf.put(g.toByte())
+                    buf.put(b.toByte())
+                    buf.put(a.toByte())
                 }
             }
         }

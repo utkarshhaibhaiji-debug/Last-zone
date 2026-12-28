@@ -5,8 +5,10 @@ import android.util.Log
 import com.example.game.GameConst
 import com.example.game.GameEngine
 import com.example.game.GamePhase
+import com.example.game.Hut
 import com.example.game.VehicleKind
 import com.example.game.WEAPONS
+import com.example.game.terrainHeight
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -15,6 +17,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -37,7 +40,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var uVp = 0
     private var uM = 0
     private var uCol = 0
-    private var uEye = 0
+    private var uVsEye = 0
     private var uSun = 0
     private var uAlpha = 0
     private var uTexMix = 0
@@ -48,16 +51,38 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var uNMat = 0
     private var uZoneFx = 0
     private var uTime = 0
+    private var uVsTime = 0
     private var uTex = 0
+    private var uGiTex = 0
+    private var uRoughTex = 0
+    private var uWaveMode = 0
+    private var uVsWaveMode = 0
+    private var uMapSize = 0
+    private var giTexId = 0
+    private var lastGiSig = -1L
+
+    private val sunX = 0.70f
+    private val sunY = 0.32f
+    private val sunZ = 0.64f
 
     private var tex: ProceduralTextures? = null
     private lateinit var meshBox: GpuMesh
     private lateinit var meshGnd: GpuMesh
+    private lateinit var meshOcean: GpuMesh
     private lateinit var meshCyl: GpuMesh
     private lateinit var meshCylC: GpuMesh
+    private lateinit var meshWheel: GpuMesh
     private lateinit var meshCone: GpuMesh
     private lateinit var meshWall: GpuMesh
     private lateinit var meshSky: GpuMesh
+    private lateinit var meshRoadConcrete: GpuMesh
+    private lateinit var meshRoadAsphalt: GpuMesh
+    private lateinit var meshRoadLines: GpuMesh
+
+    private val grassGrid = 8
+    private val grassChunkSpan = GameConst.MAP / grassGrid
+    private val grassLushChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
+    private val grassDryChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
 
     private val modelMat = FloatArray(16)
     private val normalMat = FloatArray(9)
@@ -78,7 +103,9 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
     // Reusable color arrays to avoid GC churn per frame
     private val cOcean = floatArrayOf(0.14f, 0.42f, 0.62f)
-    private val cGrass = floatArrayOf(0.42f, 0.56f, 0.29f)
+    private val cGrass = floatArrayOf(0.36f, 0.48f, 0.24f)
+    private val cGrassLush = floatArrayOf(0.34f, 0.62f, 0.22f)
+    private val cGrassDry = floatArrayOf(0.58f, 0.64f, 0.25f)
     private val cConcrete = floatArrayOf(0.58f, 0.56f, 0.52f)
     private val cAsphalt = floatArrayOf(0.24f, 0.26f, 0.29f)
     private val cYellow = floatArrayOf(0.95f, 0.78f, 0.24f)
@@ -123,6 +150,32 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private val cPlate = floatArrayOf(0.95f, 0.95f, 0.90f)
     private val cTempParticle = FloatArray(3)
 
+    // Pre-allocated Erangel / Pochinki 2-story squad house palette (zero GC churn per frame)
+    private val cErangelCream = floatArrayOf(0.76f, 0.70f, 0.58f)
+    private val cErangelOlive = floatArrayOf(0.46f, 0.49f, 0.37f)
+    private val cErangelTerracotta = floatArrayOf(0.64f, 0.44f, 0.34f)
+    private val cErangelWalls = arrayOf(cErangelCream, cErangelOlive, cErangelTerracotta)
+    private val cErangelRoof = floatArrayOf(0.39f, 0.38f, 0.36f)
+    private val cErangelRoofDark = floatArrayOf(0.28f, 0.28f, 0.27f)
+    private val cErangelWeather = floatArrayOf(0.32f, 0.31f, 0.27f)
+    private val cErangelTrim = floatArrayOf(0.55f, 0.52f, 0.47f)
+    private val cErangelRust = floatArrayOf(0.46f, 0.27f, 0.18f)
+    private val cErangelGlass = floatArrayOf(0.11f, 0.17f, 0.22f)
+    private val cErangelIron = floatArrayOf(0.15f, 0.15f, 0.16f)
+    private val cErangelTank = floatArrayOf(0.24f, 0.40f, 0.54f)
+    private val cErangelTankCap = floatArrayOf(0.17f, 0.26f, 0.36f)
+    private val erangelSides = floatArrayOf(-1f, 1f)
+
+    // Pre-allocated rural hut palette (zero GC churn per frame)
+    private val cHutStucco = floatArrayOf(0.68f, 0.62f, 0.51f)
+    private val cHutWood = floatArrayOf(0.45f, 0.33f, 0.22f)
+    private val cHutCream = floatArrayOf(0.73f, 0.67f, 0.56f)
+    private val cHutWalls = arrayOf(cHutStucco, cHutWood, cHutCream)
+    private val cHutRoofTin = floatArrayOf(0.40f, 0.41f, 0.39f)
+    private val cHutPad = floatArrayOf(0.38f, 0.35f, 0.29f)
+    private val matHutRoof = PbrMat(metal = 0.58f, rough = 0.52f, coat = 0.0f, texMix = 0.82f)
+    private var vehicleGroundY = 0f
+
     private val drawOps = object : SceneDrawOps {
         override fun draw(
             mesh: GpuMesh,
@@ -153,6 +206,21 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         }
     }
 
+    private val rigDrawFn = MatrixDrawFn { mesh, model, normal, col, textureId, mat ->
+        GLES20.glUniformMatrix4fv(uM, 1, false, model, 0)
+        GLES20.glUniformMatrix3fv(uNMat, 1, false, normal, 0)
+        GLES20.glUniform3f(uCol, col[0], col[1], col[2])
+        GLES20.glUniform1f(uAlpha, mat.alpha)
+        GLES20.glUniform1f(uTexMix, mat.texMix)
+        GLES20.glUniform1f(uSpec, 1f - mat.rough)
+        GLES20.glUniform1f(uMetal, mat.metal)
+        GLES20.glUniform1f(uRough, mat.rough)
+        GLES20.glUniform1f(uCoat, mat.coat)
+        bindAndDraw(mesh, textureId)
+    }
+    private val boneRig = BoneRig(rigDrawFn)
+    private val vehicleRig = BoneRig(rigDrawFn)
+
     private val vehicleOps = object : VehicleDrawOps {
         override fun drawPart(
             mesh: GpuMesh,
@@ -167,12 +235,15 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             yawY: Float,
             spinY: Float,
         ) {
-            this@BattleGroundRenderer.drawPbrLocal(
-                mesh, ox, oz, ang, f, r, y, sx, sy, sz,
-                col, mat.alpha, textureId, mat.texMix,
-                mat.metal, mat.rough, mat.coat,
-                pitchZ, rollX, yawY, spinY,
-            )
+            // Draw every vehicle part inside the slope-aligned, suspension-bounced rigid chassis frame
+            vehicleRig.push()
+            vehicleRig.translate(f, y, r)
+            if (yawY != 0f) vehicleRig.rotateY(yawY)
+            if (rollX != 0f) vehicleRig.rotateX(rollX)
+            if (pitchZ != 0f) vehicleRig.rotateZ(pitchZ)
+            if (spinY != 0f) vehicleRig.rotateY(spinY)
+            vehicleRig.draw(mesh, 0f, 0f, 0f, sx, sy, sz, col, textureId, mat)
+            vehicleRig.pop()
         }
 
         override fun drawGroundShadow(
@@ -181,21 +252,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             alpha: Float,
             textureId: Int,
         ) {
-            draw(meshCyl, ox, 0.45f, oz, rx, 0.6f, rz, -ang, cShadow, alpha, textureId, 0f, 0f)
+            draw(meshCyl, ox, vehicleGroundY + 0.45f, oz, rx, 0.6f, rz, -ang, cShadow, alpha, textureId, 0f, 0f)
         }
-    }
-
-    private val boneRig = BoneRig { mesh, model, normal, col, textureId, mat ->
-        GLES20.glUniformMatrix4fv(uM, 1, false, model, 0)
-        GLES20.glUniformMatrix3fv(uNMat, 1, false, normal, 0)
-        GLES20.glUniform3f(uCol, col[0], col[1], col[2])
-        GLES20.glUniform1f(uAlpha, mat.alpha)
-        GLES20.glUniform1f(uTexMix, mat.texMix)
-        GLES20.glUniform1f(uSpec, 1f - mat.rough)
-        GLES20.glUniform1f(uMetal, mat.metal)
-        GLES20.glUniform1f(uRough, mat.rough)
-        GLES20.glUniform1f(uCoat, mat.coat)
-        bindAndDraw(mesh, textureId)
     }
 
     fun initGl(): Boolean {
@@ -216,7 +274,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             uM = GLES20.glGetUniformLocation(worldProg, "m")
             uNMat = GLES20.glGetUniformLocation(worldProg, "nMat")
             uCol = GLES20.glGetUniformLocation(worldProg, "col")
-            uEye = GLES20.glGetUniformLocation(worldProg, "eye")
+            uVsEye = GLES20.glGetUniformLocation(worldProg, "uVsEye")
             uSun = GLES20.glGetUniformLocation(worldProg, "sun")
             uAlpha = GLES20.glGetUniformLocation(worldProg, "alpha")
             uTexMix = GLES20.glGetUniformLocation(worldProg, "texMix")
@@ -226,16 +284,41 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             uCoat = GLES20.glGetUniformLocation(worldProg, "uCoat")
             uZoneFx = GLES20.glGetUniformLocation(worldProg, "zoneFx")
             uTime = GLES20.glGetUniformLocation(worldProg, "uTime")
+            uVsTime = GLES20.glGetUniformLocation(worldProg, "uVsTime")
             uTex = GLES20.glGetUniformLocation(worldProg, "tex")
+            uGiTex = GLES20.glGetUniformLocation(worldProg, "giTex")
+            uRoughTex = GLES20.glGetUniformLocation(worldProg, "uRoughTex")
+            uWaveMode = GLES20.glGetUniformLocation(worldProg, "uWaveMode")
+            uVsWaveMode = GLES20.glGetUniformLocation(worldProg, "uVsWaveMode")
+            uMapSize = GLES20.glGetUniformLocation(worldProg, "uMapSize")
+
+            val giIds = IntArray(1)
+            GLES20.glGenTextures(1, giIds, 0)
+            giTexId = giIds[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, giTexId)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            lastGiSig = -1L
 
             tex = ProceduralTextures()
             meshBox = makeBox(1f)
-            meshGnd = makeBox(88f)
+            meshGnd = makeTerrainMesh(seg = 104)
+            meshOcean = makeOceanMesh(seg = 68)
             meshCyl = makeCyl(12, 1f, 1f, true, 1f, centered = false)
             meshCylC = makeCyl(20, 0.5f, 0.5f, true, 2f, centered = true)
+            meshWheel = makeWheelMesh(seg = 20, radius = 0.5f, width = 1f, uRep = 2f)
             meshCone = makeCyl(10, 1f, 0f, true, 1f, centered = false)
             meshWall = makeCyl(48, 1f, 1f, false, 6f, centered = false)
             meshSky = makeSky()
+            meshRoadConcrete = makeRoadConcreteMesh()
+            meshRoadAsphalt = makeRoadAsphaltMesh()
+            meshRoadLines = makeRoadLinesMesh()
+            synchronized(engine.lock) {
+                makeGrassChunks()
+                rebuildGiTextureIfNeeded()
+            }
             lastNs = System.nanoTime()
             initialized = true
             true
@@ -290,10 +373,13 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val oa = worldT * 0.14f
             val cxLob = GameConst.ROAD_BIKRAMGANJ_X - 600f
             val cyLob = GameConst.ROAD_EW_Y
-            rawEye[0] = cxLob + cos(oa) * 900f
-            rawEye[1] = 280f + sin(worldT * 0.3f) * 24f
-            rawEye[2] = cyLob + sin(oa) * 900f
-            rawTgt[0] = cxLob; rawTgt[1] = 56f; rawTgt[2] = cyLob
+            val baseTgtY = terrainHeight(cxLob, cyLob)
+            val exLob = cxLob + cos(oa) * 900f
+            val ezLob = cyLob + sin(oa) * 900f
+            rawEye[0] = exLob
+            rawEye[1] = max(terrainHeight(exLob, ezLob) + 120f, baseTgtY + 260f) + sin(worldT * 0.3f) * 24f
+            rawEye[2] = ezLob
+            rawTgt[0] = cxLob; rawTgt[1] = baseTgtY + 48f; rawTgt[2] = cyLob
             camInit = false
             eye = rawEye; tgt = rawTgt
         } else {
@@ -311,7 +397,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val crouchDrop = if (p.crouch) 11f else 0f
             val cy = (if (p.vehicle != null) 94f else if (hideSelf) 35f else 70f) + p.py - crouchDrop
             rawEye[0] = p.x - fx * cb + rx * cr + sh
-            rawEye[1] = cy
+            val eyeGround = terrainHeight(rawEye[0], p.y - fz * cb + rz * cr + sh)
+            rawEye[1] = max(cy, eyeGround + 16f)
             rawEye[2] = p.y - fz * cb + rz * cr + sh
             rawTgt[0] = p.x + fx * 200f + rx * cr
             rawTgt[1] = (if (hideSelf) 33f else 28f) + p.py - crouchDrop + sin(p.pitch) * 185f
@@ -344,7 +431,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         setLookAt(skyViewMat, 0f, 0f, 0f, tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2])
         mulMat(skyVpMat, projMat, skyViewMat)
         GLES20.glUniformMatrix4fv(skyUVp, 1, false, skyVpMat, 0)
-        GLES20.glUniform3f(skyUSun, 0.58f, 0.56f, 0.58f)
+        GLES20.glUniform3f(skyUSun, sunX, sunY, sunZ)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, meshSky.vbo)
         GLES20.glEnableVertexAttribArray(skyAP)
         GLES20.glVertexAttribPointer(skyAP, 3, GLES20.GL_FLOAT, false, 32, 0)
@@ -366,11 +453,21 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glEnableVertexAttribArray(aP)
         GLES20.glEnableVertexAttribArray(aN)
         GLES20.glEnableVertexAttribArray(aUV)
+        rebuildGiTextureIfNeeded()
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMat, 0)
-        GLES20.glUniform3f(uEye, eye[0], eye[1], eye[2])
-        GLES20.glUniform3f(uSun, 0.58f, 0.56f, 0.58f)
+        GLES20.glUniform3f(uVsEye, eye[0], eye[1], eye[2])
+        GLES20.glUniform3f(uSun, sunX, sunY, sunZ)
         GLES20.glUniform1f(uTime, worldT)
+        GLES20.glUniform1f(uVsTime, worldT)
         GLES20.glUniform1f(uZoneFx, 0f)
+        GLES20.glUniform1f(uMapSize, GameConst.MAP)
+        setWaveMode(0f)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, giTexId)
+        GLES20.glUniform1i(uGiTex, 1)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex.roughMap)
+        GLES20.glUniform1i(uRoughTex, 2)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1i(uTex, 0)
         lastVbo = -1
@@ -382,22 +479,14 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         val gorX = GameConst.ROAD_GORARI_X
         val bikX = GameConst.ROAD_BIKRAMGANJ_X
 
-        // Ocean, terrain, main E-W highway (Gorari <-> Bikramganj), N-S town roads & junctions
-        draw(meshBox, mid, -8f, mid, 42000f, 1f, 42000f, 0f, cOcean, 1f, tex.asphalt, 0.08f, 0.35f)
-        draw(meshGnd, mid, -1.5f, mid, map + 600f, 3f, map + 600f, 0f, cGrass, 1f, tex.grass, 0.85f, 0f)
-        // Main East-West highway linking Gorari and Bikramganj
-        draw(meshBox, mid, 0.15f, roadY, map, 0.3f, 154f, 0f, cConcrete, 1f, tex.stucco, 0.3f, 0f)
-        draw(meshBox, mid, 0.35f, roadY, map, 0.4f, 130f, 0f, cAsphalt, 1f, tex.asphalt, 0.72f, 0.08f)
-        // Bikramganj major North-South highway + roundabout
-        draw(meshBox, bikX, 0.15f, mid, 154f, 0.3f, map, 0f, cConcrete, 1f, tex.stucco, 0.3f, 0f)
-        draw(meshBox, bikX, 0.35f, mid, 130f, 0.4f, map, 0f, cAsphalt, 1f, tex.asphalt, 0.72f, 0.08f)
-        draw(meshCyl, bikX, 0.4f, roadY, 160f, 0.3f, 160f, 0f, cAsphalt, 1f, tex.asphalt, 0.65f, 0.08f)
-        draw(meshCyl, bikX, 0.5f, roadY, 52f, 0.3f, 52f, 0f, cYellow, 0.85f, tex.stucco, 0.1f, 0f)
-        // Gorari local North-South road + smaller town square crossing
-        draw(meshBox, gorX, 0.15f, mid, 126f, 0.3f, map, 0f, cConcrete, 1f, tex.stucco, 0.3f, 0f)
-        draw(meshBox, gorX, 0.34f, mid, 104f, 0.4f, map, 0f, cAsphalt, 1f, tex.asphalt, 0.72f, 0.08f)
-        draw(meshCyl, gorX, 0.4f, roadY, 118f, 0.3f, 118f, 0f, cAsphalt, 1f, tex.asphalt, 0.65f, 0.08f)
-        draw(meshCyl, gorX, 0.5f, roadY, 34f, 0.3f, 34f, 0f, cYellow, 0.85f, tex.stucco, 0.1f, 0f)
+        // Animated Gerstner-wave ocean shader, subdivided Perlin terrain & terrain-hugging highways
+        setWaveMode(1f)
+        draw(meshOcean, 0f, -8f, 0f, 1f, 1f, 1f, 0f, cOcean, 1f, tex.asphalt, 0.04f, 0.90f)
+        setWaveMode(0f)
+        draw(meshGnd, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cGrass, 1f, tex.grass, 0.85f, 0.12f)
+        draw(meshRoadConcrete, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cConcrete, 1f, tex.stucco, 0.30f, 0.08f)
+        draw(meshRoadAsphalt, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cAsphalt, 1f, tex.asphalt, 0.72f, 0.24f)
+        draw(meshRoadLines, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cYellow, 0.90f, tex.stucco, 0.05f, 0.05f)
 
         val ex = eye[0]; val ez = eye[2]
         fun visible(x: Float, y: Float, maxD: Float, pad: Float = 180f): Boolean {
@@ -411,19 +500,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             return true
         }
 
-        var d = 220f
-        while (d < map - 200f) {
-            if (abs(d - bikX) > 165f && abs(d - gorX) > 125f && visible(d, roadY, 2100f, 80f)) {
-                draw(meshBox, d, 0.62f, roadY, 44f, 0.2f, 5f, 0f, cYellow, 0.92f, tex.stucco, 0f, 0f)
-            }
-            if (abs(d - roadY) > 165f && visible(bikX, d, 2100f, 80f)) {
-                draw(meshBox, bikX, 0.62f, d, 5f, 0.2f, 44f, 0f, cYellow, 0.92f, tex.stucco, 0f, 0f)
-            }
-            if (abs(d - roadY) > 125f && visible(gorX, d, 1900f, 80f)) {
-                draw(meshBox, gorX, 0.62f, d, 4f, 0.2f, 38f, 0f, cYellow, 0.86f, tex.stucco, 0f, 0f)
-            }
-            d += 115f
-        }
+
 
         // Drifting clouds
         val cd = (worldT * 14f) % map
@@ -438,99 +515,137 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
         for (m in engine.mountains) {
             if (visible(m.x, m.y, 8800f, 920f)) {
-                draw(meshCone, m.x, -4f, m.y, m.rad, m.h, m.rad, 0f, m.color, 1f, tex.stucco, 0.35f, 0f)
-                draw(meshCone, m.x, m.h * 0.7f, m.y, m.rad * 0.31f, m.h * 0.3f, m.rad * 0.31f, 0f, cSnow, 1f, tex.stucco, 0.12f, 0.12f)
+                draw(meshCone, m.x, -6f, m.y, m.rad, m.h, m.rad, 0f, m.color, 1f, tex.stucco, 0.35f, 0f)
+                draw(meshCone, m.x, m.h * 0.7f - 2f, m.y, m.rad * 0.31f, m.h * 0.3f, m.rad * 0.31f, 0f, cSnow, 1f, tex.stucco, 0.12f, 0.12f)
             }
         }
         for (t in engine.towers) {
             val cx = t.x + t.w * 0.5f; val cz = t.y + t.h * 0.5f
             if (visible(cx, cz, 4200f, 280f)) {
-                draw(meshBox, cx, t.height * 0.5f, cz, t.w, t.height, t.h, 0f, t.color, 1f, tex.stucco, 0.45f, 0.08f)
-                draw(meshBox, cx, t.height + 6f, cz, t.w + 18f, 12f, t.h + 18f, 0f, cWood, 1f, tex.stucco, 0.25f, 0f)
-                draw(meshBox, cx, t.height + 16f, cz, t.w + 6f, 8f, t.h + 6f, 0f, cGoldTrim, 1f, tex.container, 0.2f, 0.2f)
+                val minGround = minCornerHeight(t.x, t.y, t.x + t.w, t.y + t.h)
+                val sink = max(28f, t.baseY - minGround + 24f)
+                val totalH = t.height + sink
+                draw(meshBox, cx, t.baseY - sink + totalH * 0.5f, cz, t.w, totalH, t.h, 0f, t.color, 1f, tex.stucco, 0.45f, 0.08f)
+                draw(meshBox, cx, t.baseY + t.height + 6f, cz, t.w + 18f, 12f, t.h + 18f, 0f, cWood, 1f, tex.stucco, 0.25f, 0f)
+                draw(meshBox, cx, t.baseY + t.height + 16f, cz, t.w + 6f, 8f, t.h + 6f, 0f, cGoldTrim, 1f, tex.container, 0.2f, 0.2f)
             }
         }
         for (ct in engine.containers) {
             if (visible(ct.x, ct.y, 2800f, 180f)) {
-                draw(meshBox, ct.x, ct.height * 0.5f, ct.y, ct.w, ct.height, ct.h, 0f, ct.color, 1f, tex.container, 0.72f, 0.28f)
+                val hw = ct.w * 0.5f; val hh = ct.h * 0.5f
+                val minGround = minCornerHeight(ct.x - hw, ct.y - hh, ct.x + hw, ct.y + hh)
+                val sink = max(16f, ct.baseY - minGround + 20f)
+                val totalH = ct.height + sink
+                draw(meshBox, ct.x, ct.baseY - sink + totalH * 0.5f, ct.y, ct.w, totalH, ct.h, 0f, ct.color, 1f, tex.container, 0.72f, 0.28f)
             }
         }
 
         val fh = GameConst.FLOOR_HEIGHT
         val rh = GameConst.ROOF_HEIGHT
-        for (h in engine.houses) {
+        for (hi in engine.houses.indices) {
+            val h = engine.houses[hi]
             val mx = h.x + h.w * 0.5f; val my = h.y + h.h * 0.5f
             if (!visible(mx, my, 3600f, 420f)) continue
             val inside = !isLob && p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h
-            val hideUp = inside && p.py < fh - 8f
-            val lw = mx - h.doorW * 0.5f - h.x
-            val rw = h.x + h.w - (mx + h.doorW * 0.5f)
-            draw(meshBox, mx, 0.6f, my, h.w + 8f, 1.2f, h.h + 8f, 0f, cConcrete, 1f, tex.stucco, 0.4f, 0f)
-            draw(meshBox, h.x + lw * 0.5f, fh * 0.5f, h.y + h.wallT * 0.5f, lw, fh, h.wallT, 0f, h.wallColor, 1f, tex.stucco, 0.48f, 0f)
-            draw(meshBox, mx + h.doorW * 0.5f + rw * 0.5f, fh * 0.5f, h.y + h.wallT * 0.5f, rw, fh, h.wallT, 0f, h.wallColor, 1f, tex.stucco, 0.48f, 0f)
-            draw(meshBox, mx, fh * 0.5f, h.y + h.h - h.wallT * 0.5f, h.w, fh, h.wallT, 0f, h.wallColor, 1f, tex.stucco, 0.48f, 0f)
-            draw(meshBox, h.x + h.wallT * 0.5f, fh * 0.5f, my, h.wallT, fh, h.h, 0f, h.wallColor, 1f, tex.stucco, 0.48f, 0f)
-            val gm = my - h.doorW * 0.45f; val gx = my + h.doorW * 0.45f
-            draw(meshBox, h.x + h.w - h.wallT * 0.5f, fh * 0.5f, h.y + (gm - h.y) * 0.5f, h.wallT, fh, gm - h.y, 0f, h.wallColor, 1f, tex.stucco, 0.48f, 0f)
-            draw(meshBox, h.x + h.w - h.wallT * 0.5f, fh * 0.5f, gx + (h.y + h.h - gx) * 0.5f, h.wallT, fh, h.y + h.h - gx, 0f, h.wallColor, 1f, tex.stucco, 0.48f, 0f)
-            draw(meshBox, mx, fh * 0.91f, h.y + h.wallT * 0.5f, h.doorW + 12f, 8f, h.wallT + 6f, 0f, cWood, 1f, tex.bark, 0.3f, 0f)
-            for (pl in h.pillars) {
-                draw(meshBox, pl.x + pl.w * 0.5f, fh * 0.47f, pl.y + pl.h * 0.5f, pl.w, fh * 0.94f, pl.h, 0f, cConcrete, 1f, tex.stucco, 0.4f, 0f)
-            }
-            val stepLen = (h.stairY2 - h.stairY1) / 11f
-            for (s in 0 until 11) {
-                val sy = h.stairY1 + (s + 0.5f) * stepLen
-                val sh = (s + 1) / 11f * fh
-                draw(meshBox, h.stairX, sh * 0.5f, sy, 52f, sh, stepLen + 1f, 0f, cStair, 1f, tex.bark, 0.45f, 0f)
-            }
-            draw(meshBox, h.stairX, fh - 1.5f, h.stairY2 + h.landingLen * 0.5f, 58f, 4f, h.landingLen, 0f, cConcrete, 1f, tex.stucco, 0.3f, 0f)
-            if (!hideUp) {
-                draw(meshBox, mx, fh - 1.5f, my, h.w + 4f, 3.5f, h.h + 4f, 0f, cConcrete, 1f, tex.stucco, 0.35f, 0f)
-                draw(meshBox, mx, fh + fh * 0.5f, h.y + h.h - h.wallT * 0.5f, h.w, fh, h.wallT, 0f, h.wallColor, 1f, tex.stucco, 0.48f, 0f)
-                draw(meshBox, h.x + h.wallT * 0.5f, fh + fh * 0.5f, my, h.wallT, fh, h.h, 0f, h.wallColor, 1f, tex.stucco, 0.48f, 0f)
-                draw(meshBox, h.x + (h.w - 78f) * 0.5f, rh - 1.5f, my, h.w - 72f, 4.5f, h.h + 12f, 0f, h.roofColor, 1f, tex.stucco, 0.45f, 0.08f)
-                draw(meshBox, mx, rh + 11f, h.y, h.w + 10f, 3f, 3.2f, 0f, cGoldTrim, 1f, tex.container, 0.1f, 0.3f)
-                draw(meshBox, mx, rh + 11f, h.y + h.h, h.w + 10f, 3f, 3.2f, 0f, cGoldTrim, 1f, tex.container, 0.1f, 0.3f)
-                draw(meshBox, h.x, rh + 11f, my, 3.2f, 3f, h.h + 2f, 0f, cGoldTrim, 1f, tex.container, 0.1f, 0.3f)
+            val hideUp = inside && p.py < h.baseY + fh - 8f
+            drawErangelHouse(h, hi, mx, my, fh, rh, hideUp, textures = tex)
+        }
+        for (hi in engine.huts.indices) {
+            val hut = engine.huts[hi]
+            val mx = hut.x + hut.w * 0.5f; val my = hut.y + hut.h * 0.5f
+            if (visible(mx, my, 3400f, 220f)) {
+                drawRuralHut(hut, hi, mx, my, tex)
             }
         }
 
         for (r in engine.rocks) {
             if (visible(r.x, r.y, 1650f, 90f)) {
-                draw(meshCyl, r.x, 0.2f, r.y, r.r * 1.15f, 0.7f, r.r * 1.15f, 0f, cShadow, 0.38f, tex.stucco, 0f, 0f)
-                draw(meshCone, r.x, 0f, r.y, r.r, r.h, r.r * 0.88f, r.x * 0.02f, cRock, 1f, tex.stucco, 0.55f, 0.08f)
+                val gy = terrainHeight(r.x, r.y)
+                draw(meshCyl, r.x, gy + 0.2f, r.y, r.r * 1.15f, 0.7f, r.r * 1.15f, 0f, cShadow, 0.36f, tex.stucco, 0f, 0f)
+                draw(meshCone, r.x, gy - 8f, r.y, r.r, r.h + 8f, r.r * 0.88f, r.x * 0.02f, cRock, 1f, tex.stucco, 0.55f, 0.08f)
             }
         }
         for (f in engine.fences) {
-            if (visible(f.x + f.w * 0.5f, f.y + f.h * 0.5f, 1450f, 140f)) {
-                draw(meshBox, f.x + f.w * 0.5f, f.tall * 0.42f, f.y + f.h * 0.5f, f.w, 5f, f.h, 0f, cStair, 1f, tex.bark, 0.55f, 0f)
-                draw(meshBox, f.x + f.w * 0.5f, f.tall * 0.85f, f.y + f.h * 0.5f, f.w, 5f, f.h, 0f, cStair, 1f, tex.bark, 0.55f, 0f)
+            val fcx = f.x + f.w * 0.5f; val fcz = f.y + f.h * 0.5f
+            if (visible(fcx, fcz, 1450f, 140f)) {
+                val gy = terrainHeight(fcx, fcz)
+                draw(meshBox, fcx, gy + f.tall * 0.42f, fcz, f.w, 5f, f.h, 0f, cStair, 1f, tex.bark, 0.55f, 0f)
+                draw(meshBox, fcx, gy + f.tall * 0.85f, fcz, f.w, 5f, f.h, 0f, cStair, 1f, tex.bark, 0.55f, 0f)
+                if (f.w > f.h) {
+                    draw(meshBox, f.x + 8f, gy + f.tall * 0.35f, fcz, 7f, f.tall + 12f, 7f, 0f, cWood, 1f, tex.bark, 0.55f, 0f)
+                    draw(meshBox, f.x + f.w - 8f, gy + f.tall * 0.35f, fcz, 7f, f.tall + 12f, 7f, 0f, cWood, 1f, tex.bark, 0.55f, 0f)
+                } else {
+                    draw(meshBox, fcx, gy + f.tall * 0.35f, f.y + 8f, 7f, f.tall + 12f, 7f, 0f, cWood, 1f, tex.bark, 0.55f, 0f)
+                    draw(meshBox, fcx, gy + f.tall * 0.35f, f.y + f.h - 8f, 7f, f.tall + 12f, 7f, 0f, cWood, 1f, tex.bark, 0.55f, 0f)
+                }
             }
         }
         for (v in engine.vehicles) {
             if (!visible(v.x, v.y, 1800f, 120f)) continue
+            val ca = cos(v.ang); val sa = sin(v.ang)
+            vehicleGroundY = terrainHeight(v.x, v.y)
+            val hf = terrainHeight(v.x + ca * 26f, v.y + sa * 26f)
+            val hb = terrainHeight(v.x - ca * 26f, v.y - sa * 26f)
+            val hr = terrainHeight(v.x - sa * 16f, v.y + ca * 16f)
+            val hl = terrainHeight(v.x + sa * 16f, v.y - ca * 16f)
+            val slopePitch = atan2(hf - hb, 52f).coerceIn(-0.52f, 0.52f)
+            val slopeRoll = atan2(hl - hr, 32f).coerceIn(-0.52f, 0.52f)
+            val spdNorm = (v.speed / 360f).coerceIn(-1f, 1f)
+            val suspBounce = abs(sin(v.wheelSpin * 0.65f)) * abs(spdNorm) * 1.6f
+            val cornerRoll = if (v.kind == VehicleKind.XL100) {
+                v.steerAng * spdNorm * 0.36f // bikes lean into turns
+            } else {
+                -v.steerAng * spdNorm * 0.14f // cars lean outward slightly
+            }
+            vehicleRig.resetRoot(v.x, vehicleGroundY + suspBounce, v.y, v.ang)
+            vehicleRig.rotateX(slopeRoll + cornerRoll)
+            vehicleRig.rotateZ(slopePitch)
             when (v.kind) {
-                VehicleKind.MARUTI -> VehicleDrawers.drawMarutiSuzuki(vehicleOps, meshBox, meshCylC, tex, v)
-                VehicleKind.XL100 -> VehicleDrawers.drawTvsXl100Cargo(vehicleOps, meshBox, meshCylC, tex, v)
-                VehicleKind.BUGGY -> VehicleDrawers.drawBuggy(vehicleOps, meshBox, meshCylC, tex, v)
+                VehicleKind.MARUTI -> VehicleDrawers.drawMarutiSuzuki(vehicleOps, meshBox, meshCylC, meshWheel, tex, v)
+                VehicleKind.XL100 -> VehicleDrawers.drawTvsXl100Cargo(vehicleOps, meshBox, meshCylC, meshWheel, tex, v)
+                VehicleKind.BUGGY -> VehicleDrawers.drawBuggy(vehicleOps, meshBox, meshCylC, meshWheel, tex, v)
             }
         }
         for (tr in engine.trees) {
             if (!visible(tr.x, tr.y, 1650f, 100f)) continue
-            draw(meshCyl, tr.x, 0.35f, tr.y, tr.r * 1.1f, 0.6f, tr.r * 1.1f, 0f, cShadow, 0.32f, tex.stucco, 0f, 0f)
-            draw(meshCyl, tr.x, 0f, tr.y, tr.r * 0.3f, tr.r * 1.45f, tr.r * 0.3f, 0f, cTrunk, 1f, tex.bark, 0.65f, 0f)
+            val gy = terrainHeight(tr.x, tr.y)
+            draw(meshCyl, tr.x, gy + 0.35f, tr.y, tr.r * 1.1f, 0.6f, tr.r * 1.1f, 0f, cShadow, 0.30f, tex.stucco, 0f, 0f)
+            draw(meshCyl, tr.x, gy - 8f, tr.y, tr.r * 0.3f, tr.r * 1.45f + 8f, tr.r * 0.3f, 0f, cTrunk, 1f, tex.bark, 0.65f, 0f)
             if (tr.pine) {
-                draw(meshCone, tr.x, tr.r, tr.y, tr.r * 1.28f, tr.r * 3f, tr.r * 1.28f, 0f, cPine1, 1f, tex.foliage, 0.55f, 0f)
-                draw(meshCone, tr.x, tr.r * 2f, tr.y, tr.r * 0.9f, tr.r * 2.2f, tr.r * 0.9f, 0.5f, cPine2, 1f, tex.foliage, 0.55f, 0f)
+                draw(meshCone, tr.x, gy + tr.r, tr.y, tr.r * 1.28f, tr.r * 3f, tr.r * 1.28f, 0f, cPine1, 1f, tex.foliage, 0.55f, 0f)
+                draw(meshCone, tr.x, gy + tr.r * 2f, tr.y, tr.r * 0.9f, tr.r * 2.2f, tr.r * 0.9f, 0.5f, cPine2, 1f, tex.foliage, 0.55f, 0f)
             } else {
-                draw(meshBox, tr.x, tr.r * 1.95f, tr.y, tr.r * 1.9f, tr.r * 1.35f, tr.r * 1.9f, tr.x * 0.03f, cOak, 1f, tex.foliage, 0.6f, 0f)
+                draw(meshBox, tr.x, gy + tr.r * 1.95f, tr.y, tr.r * 1.9f, tr.r * 1.35f, tr.r * 1.9f, tr.x * 0.03f, cOak, 1f, tex.foliage, 0.6f, 0f)
             }
         }
         for (bsh in engine.bushes) {
             if (visible(bsh.x, bsh.y, 980f, 60f)) {
-                draw(meshCone, bsh.x, 0f, bsh.y, bsh.r * 1.25f, bsh.r * 1.15f, bsh.r * 1.25f, 0f, cPine1, 1f, tex.foliage, 0.55f, 0f)
+                val gy = terrainHeight(bsh.x, bsh.y)
+                draw(meshCone, bsh.x, gy - 3f, bsh.y, bsh.r * 1.25f, bsh.r * 1.15f + 3f, bsh.r * 1.25f, 0f, cPine1, 1f, tex.foliage, 0.55f, 0f)
             }
         }
+        // Chunked lush & golden-olive 3D grass tufts driven by GPU wind-wave vertex shader
+        setWaveMode(2f)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        val halfChunk = grassChunkSpan * 0.5f
+        for (czIdx in 0 until grassGrid) {
+            val chunkCz = (czIdx + 0.5f) * grassChunkSpan
+            for (cxIdx in 0 until grassGrid) {
+                val chunkCx = (cxIdx + 0.5f) * grassChunkSpan
+                if (!visible(chunkCx, chunkCz, 2800f, halfChunk + 350f)) continue
+                val ci = czIdx * grassGrid + cxIdx
+                val lushMesh = grassLushChunks[ci]
+                if (lushMesh != null) {
+                    draw(lushMesh, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cGrassLush, 1f, tex.foliage, 0.48f, 0.08f)
+                }
+                val dryMesh = grassDryChunks[ci]
+                if (dryMesh != null) {
+                    draw(dryMesh, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cGrassDry, 1f, tex.foliage, 0.48f, 0.08f)
+                }
+            }
+        }
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        setWaveMode(0f)
         for (it in engine.pickups) {
             if (!visible(it.x, it.y, 1250f, 60f)) continue
             val isW = it.type.startsWith("w")
@@ -581,13 +696,37 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 draw(meshCone, sd.x, sd.z + 44f, sd.y, 38f, 24f, 38f, 0f, cWhite, 0.92f, tex.camo, 0.1f, 0f)
             } else if (!sd.opened) {
                 GLES20.glDepthMask(false)
-                draw(meshCyl, sd.x, 0f, sd.y, 8f, 260f, 8f, 0f, cDropRed, 0.18f, tex.stucco, 0f, 0f)
+                draw(meshCyl, sd.x, sd.z, sd.y, 8f, 260f, 8f, 0f, cDropRed, 0.18f, tex.stucco, 0f, 0f)
                 GLES20.glDepthMask(true)
             }
         }
         for (q in engine.players) {
             if (q.dead || (q.isPlayer && hideSelf) || !visible(q.x, q.y, 1950f, 80f)) continue
-            ModelDrawers.drawCombatantSkeleton(drawOps, boneRig, meshBox, meshCylC, meshCyl, tex, q, worldT)
+            val groundY = terrainHeight(q.x, q.y)
+            val groundPitch: Float
+            val footOffsetL: Float
+            val footOffsetR: Float
+            if (abs(q.py - groundY) < 14f) {
+                val ca = cos(q.ang); val sa = sin(q.ang)
+                val rx = -sa; val rz = ca
+                val hf = terrainHeight(q.x + ca * 10f, q.y + sa * 10f)
+                val hb = terrainHeight(q.x - ca * 10f, q.y - sa * 10f)
+                groundPitch = atan2(hf - hb, 20f).coerceIn(-0.48f, 0.48f)
+                val strideL = sin(q.stepPhase) * 8.4f * q.moveBlend
+                val strideR = sin(q.stepPhase + 3.1415927f) * 8.4f * q.moveBlend
+                footOffsetL = terrainHeight(q.x + ca * strideL - rx * 4.0f, q.y + sa * strideL - rz * 4.0f) - q.py
+                footOffsetR = terrainHeight(q.x + ca * strideR + rx * 4.0f, q.y + sa * strideR + rz * 4.0f) - q.py
+            } else {
+                groundPitch = 0f
+                footOffsetL = 0f
+                footOffsetR = 0f
+            }
+            ModelDrawers.drawCombatantSkeleton(
+                drawOps, boneRig, meshBox, meshCylC, meshCyl, tex, q, worldT,
+                groundPitch = groundPitch,
+                footOffsetL = footOffsetL,
+                footOffsetR = footOffsetR,
+            )
         }
         for (bu in engine.bullets) {
             draw(
@@ -604,12 +743,12 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             draw(meshBox, pt.x, pt.z, pt.y, pt.size, pt.size, pt.size, worldT * 2f, cTempParticle, (pt.life / pt.maxLife) * 0.85f, tex.stucco, 0f, 0f)
         }
 
-        // Electric storm zone wall
+        // Electric storm zone wall (starts below sea level and rises above tallest hills)
         GLES20.glDepthMask(false)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glUniform1f(uZoneFx, 1f)
         val z = engine.zone
-        draw(meshWall, z.x, 0f, z.y, z.r, 360f, z.r, 0f, if (z.shrinking) cZoneRed else cZoneBlue, 0.34f, tex.stucco, 0f, 0f)
+        draw(meshWall, z.x, -16f, z.y, z.r, 480f, z.r, 0f, if (z.shrinking) cZoneRed else cZoneBlue, 0.34f, tex.stucco, 0f, 0f)
         GLES20.glUniform1f(uZoneFx, 0f)
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glDepthMask(true)
@@ -632,6 +771,339 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 fovPunch = engine.fovPunch,
             )
         }
+    }
+
+    /**
+     * Renders a classic BGMI / Erangel (Pochinki) 2-story squad house using the exact
+     * existing footprint, doorway openings, pillars, and stair positions from GameEngine.
+     */
+    private fun drawErangelHouse(
+        h: com.example.game.House,
+        houseIndex: Int,
+        mx: Float,
+        my: Float,
+        fh: Float,
+        rh: Float,
+        hideUp: Boolean,
+        textures: ProceduralTextures,
+    ) {
+        val by = h.baseY
+        val wallCol = cErangelWalls[houseIndex % cErangelWalls.size]
+        val wt = h.wallT
+        val lw = mx - h.doorW * 0.5f - h.x
+        val rw = h.x + h.w - (mx + h.doorW * 0.5f)
+        val gm = my - h.doorW * 0.45f
+        val gx = my + h.doorW * 0.45f
+        val rgFrontLen = gm - h.y
+        val rgBackLen = h.y + h.h - gx
+        val roofW = h.w - 72f
+        val roofCx = h.x + (h.w - 78f) * 0.5f
+
+        // 1. Deep retaining concrete foundation plinth conforming to sloped town terrain
+        val minGround = minCornerHeight(h.x, h.y, h.x + h.w, h.y + h.h)
+        val retTop = by + 1.2f
+        val retBot = min(by - 24f, minGround - 24f)
+        val retH = retTop - retBot
+        draw(meshBox, mx, (retTop + retBot) * 0.5f, my, h.w + 10f, retH, h.h + 10f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.58f, 0f)
+        // Raised exterior foundation plinth rims matching wall segments (leaves doorways clear)
+        draw(meshBox, h.x + lw * 0.5f, by + 2.6f, h.y + wt * 0.5f - 2.2f, lw + 4f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, mx + h.doorW * 0.5f + rw * 0.5f, by + 2.6f, h.y + wt * 0.5f - 2.2f, rw + 4f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, mx, by + 2.6f, h.y + h.h - wt * 0.5f + 2.2f, h.w + 8f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, h.x + wt * 0.5f - 2.2f, by + 2.6f, my, wt + 4.4f, 5.2f, h.h + 8f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, h.y + rgFrontLen * 0.5f, wt + 4.4f, 5.2f, rgFrontLen + 4f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, gx + rgBackLen * 0.5f, wt + 4.4f, 5.2f, rgBackLen + 4f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.56f, 0f)
+
+        // Projecting front concrete doorstep & lower lip step grounded into sloped street
+        val stepBot = min(by - 12f, terrainHeight(mx, h.y - 22f) - 10f)
+        val step1H = (by + 4.4f) - stepBot
+        val step2H = (by + 2.0f) - stepBot
+        draw(meshBox, mx, stepBot + step1H * 0.5f, h.y - 10f, h.doorW + 18f, step1H, 20f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.52f, 0f)
+        draw(meshBox, mx, stepBot + step2H * 0.5f, h.y - 22f, h.doorW + 24f, step2H, 8f, 0f, cErangelTrim, 1f, textures.stucco, 0.45f, 0f)
+
+        // 2. Ground floor weathered stucco walls (exact footprint & doorway cutouts)
+        draw(meshBox, h.x + lw * 0.5f, by + fh * 0.5f, h.y + wt * 0.5f, lw, fh, wt, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, mx + h.doorW * 0.5f + rw * 0.5f, by + fh * 0.5f, h.y + wt * 0.5f, rw, fh, wt, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, mx, by + fh * 0.5f, h.y + h.h - wt * 0.5f, h.w, fh, wt, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, h.x + wt * 0.5f, by + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, h.x + h.w - wt * 0.5f, by + fh * 0.5f, h.y + rgFrontLen * 0.5f, wt, fh, rgFrontLen, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+        draw(meshBox, h.x + h.w - wt * 0.5f, by + fh * 0.5f, gx + rgBackLen * 0.5f, wt, fh, rgBackLen, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+
+        // Lower-wall damp weathering skirts around ground floor exterior
+        draw(meshBox, h.x + lw * 0.5f, by + 9.5f, h.y - 0.7f, lw, 9f, 1.4f, 0f, cErangelWeather, 1f, textures.stucco, 0.62f, 0f)
+        draw(meshBox, mx + h.doorW * 0.5f + rw * 0.5f, by + 9.5f, h.y - 0.7f, rw, 9f, 1.4f, 0f, cErangelWeather, 1f, textures.stucco, 0.62f, 0f)
+        draw(meshBox, mx, by + 9.5f, h.y + h.h + 0.7f, h.w, 9f, 1.4f, 0f, cErangelWeather, 1f, textures.stucco, 0.62f, 0f)
+        draw(meshBox, h.x - 0.7f, by + 9.5f, my, 1.4f, 9f, h.h, 0f, cErangelWeather, 1f, textures.stucco, 0.62f, 0f)
+        draw(meshBox, h.x + h.w + 0.7f, by + 9.5f, h.y + rgFrontLen * 0.5f, 1.4f, 9f, rgFrontLen, 0f, cErangelWeather, 1f, textures.stucco, 0.62f, 0f)
+        draw(meshBox, h.x + h.w + 0.7f, by + 9.5f, gx + rgBackLen * 0.5f, 1.4f, 9f, rgBackLen, 0f, cErangelWeather, 1f, textures.stucco, 0.62f, 0f)
+
+        // 3. Full dark wooden front & side door frames + transom wall fill + rusted metal awning
+        val doorH = fh * 0.88f
+        draw(meshBox, mx - h.doorW * 0.5f - 2.2f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.4f, doorH, wt + 6f, 0f, cWood, 1f, textures.bark, 0.35f, 0.04f)
+        draw(meshBox, mx + h.doorW * 0.5f + 2.2f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.4f, doorH, wt + 6f, 0f, cWood, 1f, textures.bark, 0.35f, 0.04f)
+        draw(meshBox, mx, by + doorH + 3.0f, h.y + wt * 0.5f, h.doorW + 12f, 6.0f, wt + 8f, 0f, cWood, 1f, textures.bark, 0.35f, 0.04f)
+        draw(meshBox, mx, by + fh * 0.94f + 2f, h.y + wt * 0.5f, h.doorW, fh - doorH - 4f, wt, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+        // Side doorway frame
+        val sideDoorW = h.doorW * 0.9f
+        draw(meshBox, h.x + h.w - wt * 0.5f, by + doorH * 0.5f, gm - 2.2f, wt + 6f, doorH, 4.4f, 0f, cWood, 1f, textures.bark, 0.35f, 0.04f)
+        draw(meshBox, h.x + h.w - wt * 0.5f, by + doorH * 0.5f, gx + 2.2f, wt + 6f, doorH, 4.4f, 0f, cWood, 1f, textures.bark, 0.35f, 0.04f)
+        draw(meshBox, h.x + h.w - wt * 0.5f, by + doorH + 3.0f, my, wt + 8f, 6.0f, sideDoorW + 10f, 0f, cWood, 1f, textures.bark, 0.35f, 0.04f)
+
+        // Stepped corrugated rusted metal awning over front entrance + iron support brackets
+        val awnW = h.doorW + 30f
+        draw(meshBox, mx, by + fh * 0.96f, h.y - 7f, awnW, 2.2f, 15f, 0f, cErangelRust, 1f, textures.container, 0.80f, 0.28f)
+        draw(meshBox, mx, by + fh * 0.92f, h.y - 20f, awnW, 2.2f, 15f, 0f, cErangelRust, 1f, textures.container, 0.80f, 0.28f)
+        draw(meshBox, mx, by + fh * 0.895f, h.y - 27.5f, awnW + 2f, 3.0f, 2.2f, 0f, cErangelIron, 1f, textures.container, 0.4f, 0.32f)
+        for (side in erangelSides) {
+            val brX = mx + side * (h.doorW * 0.5f + 10f)
+            draw(meshBox, brX, by + fh * 0.86f, h.y - 12f, 2.4f, 2.4f, 24f, 0f, cErangelIron, 1f, textures.stucco, 0.2f, 0.35f)
+            draw(meshBox, brX, by + fh * 0.80f, h.y - 4f, 2.4f, 11f, 2.4f, 0f, cErangelIron, 1f, textures.stucco, 0.2f, 0.35f)
+        }
+
+        // 4. BGMI barred windows on ground floor (front, back, left & right walls)
+        val gfWinY = by + fh * 0.54f
+        if (lw > 56f) drawErangelWindow(h.x + lw * 0.5f, gfWinY, h.y - 0.5f, 32f, 24f, alongX = true, outDir = -1f, textures = textures)
+        if (rw > 56f) drawErangelWindow(mx + h.doorW * 0.5f + rw * 0.5f, gfWinY, h.y - 0.5f, 32f, 24f, alongX = true, outDir = -1f, textures = textures)
+        drawErangelWindow(mx - h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, 24f, alongX = true, outDir = 1f, textures = textures)
+        drawErangelWindow(mx + h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, 24f, alongX = true, outDir = 1f, textures = textures)
+        drawErangelWindow(h.x - 0.5f, gfWinY, my - h.h * 0.23f, 34f, 24f, alongX = false, outDir = -1f, textures = textures)
+        drawErangelWindow(h.x - 0.5f, gfWinY, my + h.h * 0.23f, 34f, 24f, alongX = false, outDir = -1f, textures = textures)
+        if (rgFrontLen > 52f) drawErangelWindow(h.x + h.w + 0.5f, gfWinY, h.y + rgFrontLen * 0.5f, 30f, 24f, alongX = false, outDir = 1f, textures = textures)
+        if (rgBackLen > 52f) drawErangelWindow(h.x + h.w + 0.5f, gfWinY, gx + rgBackLen * 0.5f, 30f, 24f, alongX = false, outDir = 1f, textures = textures)
+
+        // Interior pillars & stairs (unchanged positions from GameEngine)
+        for (pl in h.pillars) {
+            draw(meshBox, pl.x + pl.w * 0.5f, by + fh * 0.47f, pl.y + pl.h * 0.5f, pl.w, fh * 0.94f, pl.h, 0f, cErangelTrim, 1f, textures.stucco, 0.48f, 0f)
+        }
+        val stepLen = (h.stairY2 - h.stairY1) / 11f
+        for (s in 0 until 11) {
+            val sy = h.stairY1 + (s + 0.5f) * stepLen
+            val sh = (s + 1) / 11f * fh
+            draw(meshBox, h.stairX, by + sh * 0.5f, sy, 52f, sh, stepLen + 1f, 0f, cStair, 1f, textures.bark, 0.48f, 0f)
+        }
+        draw(meshBox, h.stairX, by + fh - 1.5f, h.stairY2 + h.landingLen * 0.5f, 58f, 4f, h.landingLen, 0f, cErangelRoof, 1f, textures.stucco, 0.4f, 0f)
+
+        // 5. Full-height vertical corner pilasters across all 4 corners
+        val pilasterH = if (hideUp) fh else rh
+        draw(meshBox, h.x + 2f, by + pilasterH * 0.5f, h.y + 2f, 14f, pilasterH, 14f, 0f, cErangelTrim, 1f, textures.stucco, 0.48f, 0f)
+        draw(meshBox, h.x + h.w - 2f, by + pilasterH * 0.5f, h.y + 2f, 14f, pilasterH, 14f, 0f, cErangelTrim, 1f, textures.stucco, 0.48f, 0f)
+        draw(meshBox, h.x + 2f, by + pilasterH * 0.5f, h.y + h.h - 2f, 14f, pilasterH, 14f, 0f, cErangelTrim, 1f, textures.stucco, 0.48f, 0f)
+        draw(meshBox, h.x + h.w - 2f, by + pilasterH * 0.5f, h.y + h.h - 2f, 14f, pilasterH, 14f, 0f, cErangelTrim, 1f, textures.stucco, 0.48f, 0f)
+
+        if (!hideUp) {
+            // Projecting mid-floor concrete cornice band separating floor 1 & floor 2
+            draw(meshBox, mx, by + fh - 1.5f, my, h.w + 4f, 3.5f, h.h + 4f, 0f, cErangelRoof, 1f, textures.stucco, 0.45f, 0f)
+            draw(meshBox, mx, by + fh - 0.2f, my, h.w + 11f, 5.6f, h.h + 11f, 0f, cErangelTrim, 1f, textures.stucco, 0.44f, 0.04f)
+
+            // Upper floor stucco walls
+            draw(meshBox, mx, by + fh + fh * 0.5f, h.y + h.h - wt * 0.5f, h.w, fh, wt, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+            draw(meshBox, h.x + wt * 0.5f, by + fh + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+
+            // Upper floor BGMI barred windows (back & left exterior walls)
+            val ufWinY = by + fh + fh * 0.54f
+            drawErangelWindow(mx - h.w * 0.24f, ufWinY, h.y + h.h + 0.5f, 36f, 24f, alongX = true, outDir = 1f, textures = textures)
+            drawErangelWindow(mx + h.w * 0.24f, ufWinY, h.y + h.h + 0.5f, 36f, 24f, alongX = true, outDir = 1f, textures = textures)
+            drawErangelWindow(h.x - 0.5f, ufWinY, my - h.h * 0.23f, 34f, 24f, alongX = false, outDir = -1f, textures = textures)
+            drawErangelWindow(h.x - 0.5f, ufWinY, my + h.h * 0.23f, 34f, 24f, alongX = false, outDir = -1f, textures = textures)
+
+            // 6. Darker concrete roof slab & solid stucco parapet walls with coping caps
+            draw(meshBox, roofCx, by + rh - 1.5f, my, roofW, 4.8f, h.h + 10f, 0f, cErangelRoof, 1f, textures.stucco, 0.55f, 0.04f)
+            val parH = 17f
+            val parY = by + rh + parH * 0.5f
+            val capY = by + rh + parH + 1.6f
+            // North parapet + coping cap
+            draw(meshBox, roofCx, parY, h.y - 1f, roofW + 4f, parH, 7.5f, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+            draw(meshBox, roofCx, capY, h.y - 1f, roofW + 8f, 3.2f, 10.5f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.52f, 0.05f)
+            // South parapet + coping cap
+            draw(meshBox, roofCx, parY, h.y + h.h + 1f, roofW + 4f, parH, 7.5f, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+            draw(meshBox, roofCx, capY, h.y + h.h + 1f, roofW + 8f, 3.2f, 10.5f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.52f, 0.05f)
+            // West parapet + coping cap
+            draw(meshBox, h.x - 1f, parY, my, 7.5f, parH, h.h + 6f, 0f, wallCol, 1f, textures.stucco, 0.56f, 0f)
+            draw(meshBox, h.x - 1f, capY, my, 10.5f, 3.2f, h.h + 10f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.52f, 0.05f)
+
+            // 7. Rooftop water tank on raised concrete platform + stair bulkhead hood
+            val tkX = h.x + 42f
+            val tkZ = h.y + h.h - 42f
+            draw(meshBox, tkX, by + rh + 5f, tkZ, 36f, 10f, 36f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.52f, 0f)
+            draw(meshCyl, tkX, by + rh + 10f, tkZ, 14.5f, 28f, 14.5f, 0f, cErangelTank, 1f, textures.container, 0.24f, 0.36f)
+            draw(meshCyl, tkX, by + rh + 24f, tkZ, 15.2f, 2.2f, 15.2f, 0f, cErangelIron, 1f, textures.stucco, 0.2f, 0.4f)
+            draw(meshCyl, tkX, by + rh + 38f, tkZ, 6.2f, 3.6f, 6.2f, 0f, cErangelTankCap, 1f, textures.stucco, 0.25f, 0.3f)
+
+            // Small stair bulkhead hood with corrugated rusted metal roof framing the back of the stair shaft
+            val bhX = h.x + h.w - 42f
+            val bhZ = h.y + h.h - 32f
+            val bhH = 34f
+            // Rear & side stucco walls (front north side open for stair access)
+            draw(meshBox, bhX, by + rh + bhH * 0.5f, h.y + h.h - 4f, 64f, bhH, 8f, 0f, wallCol, 1f, textures.stucco, 0.55f, 0f)
+            draw(meshBox, h.x + h.w - 4f, by + rh + bhH * 0.5f, bhZ, 8f, bhH, 60f, 0f, wallCol, 1f, textures.stucco, 0.55f, 0f)
+            draw(meshBox, h.x + h.w - 72f, by + rh + bhH * 0.5f, bhZ, 8f, bhH, 60f, 0f, wallCol, 1f, textures.stucco, 0.55f, 0f)
+            // Corrugated rusted metal bulkhead roof overhang
+            draw(meshBox, bhX, by + rh + bhH + 2.2f, bhZ - 4f, 76f, 3.4f, 70f, 0f, cErangelRust, 1f, textures.container, 0.80f, 0.26f)
+            draw(meshBox, bhX, by + rh + bhH + 4.4f, bhZ - 2f, 70f, 2.0f, 62f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.50f, 0.08f)
+        }
+    }
+
+    /**
+     * Draws a weathered single-room rural shelter hut grounded into rolling hillsides
+     * with a deep retaining base pad, corner posts, open doorway, open side window,
+     * and an overhanging dual-pitch sloped corrugated metal roof.
+     */
+    private fun drawRuralHut(
+        hut: Hut,
+        hutIndex: Int,
+        mx: Float,
+        my: Float,
+        textures: ProceduralTextures,
+    ) {
+        val by = hut.baseY
+        val wt = hut.wallT
+        val hh = hut.height
+        val isWood = hut.style == 1
+        val wallCol = cHutWalls[hut.style % cHutWalls.size]
+        val wallTex = if (isWood) textures.bark else textures.stucco
+        val wallTexMix = if (isWood) 0.72f else 0.58f
+        val roofCol = if (hutIndex % 2 == 0) cErangelRust else cHutRoofTin
+
+        // Hillside-retaining concrete/dirt base pad (extends deep past lowest corner so huts never float on slopes)
+        val minGround = minCornerHeight(hut.x, hut.y, hut.x + hut.w, hut.y + hut.h)
+        val padBot = min(by - 28f, minGround - 24f)
+        val padTop = by + 2.0f
+        val padH = padTop - padBot
+        draw(meshBox, mx, (padTop + padBot) * 0.5f, my, hut.w + 22f, padH, hut.h + 22f, 0f, cHutPad, 1f, textures.stucco, 0.62f, 0f)
+        draw(meshBox, mx, by + 1.1f, my, hut.w + 10f, 2.2f, hut.h + 10f, 0f, cErangelRoofDark, 1f, textures.stucco, 0.56f, 0f)
+        // Small front entrance step stone grounded into the slope
+        val stepBot = min(by - 10f, terrainHeight(mx, hut.y - 11f) - 10f)
+        val stepH = (by + 3.2f) - stepBot
+        draw(meshBox, mx, stepBot + stepH * 0.5f, hut.y - 11f, hut.doorW + 14f, stepH, 12f, 0f, cErangelTrim, 1f, textures.stucco, 0.50f, 0f)
+
+        // Front wall (split for open doorway + upper transom)
+        val lw = mx - hut.doorW * 0.5f - hut.x
+        val rw = hut.x + hut.w - (mx + hut.doorW * 0.5f)
+        val doorH = hh * 0.78f
+        draw(meshBox, hut.x + lw * 0.5f, by + hh * 0.5f, hut.y + wt * 0.5f, lw, hh, wt, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        draw(meshBox, mx + hut.doorW * 0.5f + rw * 0.5f, by + hh * 0.5f, hut.y + wt * 0.5f, rw, hh, wt, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        draw(meshBox, mx, by + doorH + (hh - doorH) * 0.5f, hut.y + wt * 0.5f, hut.doorW, hh - doorH, wt, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        // Wooden doorway jambs & lintel
+        draw(meshBox, mx - hut.doorW * 0.5f - 1.5f, by + doorH * 0.5f, hut.y + wt * 0.5f, 3.2f, doorH, wt + 4f, 0f, cWood, 1f, textures.bark, 0.45f, 0f)
+        draw(meshBox, mx + hut.doorW * 0.5f + 1.5f, by + doorH * 0.5f, hut.y + wt * 0.5f, 3.2f, doorH, wt + 4f, 0f, cWood, 1f, textures.bark, 0.45f, 0f)
+        draw(meshBox, mx, by + doorH + 1.8f, hut.y + wt * 0.5f, hut.doorW + 7f, 3.6f, wt + 5f, 0f, cWood, 1f, textures.bark, 0.45f, 0f)
+
+        // Solid back & right walls
+        draw(meshBox, mx, by + hh * 0.5f, hut.y + hut.h - wt * 0.5f, hut.w, hh, wt, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        draw(meshBox, hut.x + hut.w - wt * 0.5f, by + hh * 0.5f, my, wt, hh, hut.h, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+
+        // Left wall with genuine open window cutout (matches GameEngine.hitsSolid cutout!)
+        val winW = 36f
+        val winBot = 18f
+        val winTop = 40f
+        val frontSeg = (my - winW * 0.5f) - hut.y
+        val backSeg = (hut.y + hut.h) - (my + winW * 0.5f)
+        draw(meshBox, hut.x + wt * 0.5f, by + hh * 0.5f, hut.y + frontSeg * 0.5f, wt, hh, frontSeg, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        draw(meshBox, hut.x + wt * 0.5f, by + hh * 0.5f, my + winW * 0.5f + backSeg * 0.5f, wt, hh, backSeg, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        draw(meshBox, hut.x + wt * 0.5f, by + winBot * 0.5f, my, wt, winBot, winW, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        draw(meshBox, hut.x + wt * 0.5f, by + winTop + (hh - winTop) * 0.5f, my, wt, hh - winTop, winW, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        // Window wood sill, header & single vertical iron bar
+        draw(meshBox, hut.x + wt * 0.5f - 1.5f, by + winBot - 0.8f, my, wt + 6f, 2.4f, winW + 6f, 0f, cWood, 1f, textures.bark, 0.45f, 0f)
+        draw(meshBox, hut.x + wt * 0.5f - 1.0f, by + winTop + 1.2f, my, wt + 4f, 2.6f, winW + 5f, 0f, cWood, 1f, textures.bark, 0.45f, 0f)
+        draw(meshBox, hut.x + wt * 0.5f, by + (winBot + winTop) * 0.5f, my, 1.8f, winTop - winBot, 1.8f, 0f, cErangelIron, 1f, textures.stucco, 0.2f, 0.25f)
+
+        // Lower damp weathering skirt along exterior sides
+        draw(meshBox, mx, by + 6f, hut.y + hut.h + 0.6f, hut.w, 8f, 1.2f, 0f, cErangelWeather, 1f, textures.stucco, 0.6f, 0f)
+        draw(meshBox, hut.x + hut.w + 0.6f, by + 6f, my, 1.2f, 8f, hut.h, 0f, cErangelWeather, 1f, textures.stucco, 0.6f, 0f)
+
+        // 4 sturdy dark timber corner posts spanning full height up into roof eaves
+        val postH = hh + 3f
+        for (sx in erangelSides) {
+            for (sz in erangelSides) {
+                val px = mx + sx * (hut.w * 0.5f - 2f)
+                val pz = my + sz * (hut.h * 0.5f - 2f)
+                draw(meshBox, px, by + postH * 0.5f, pz, 8.5f, postH, 8.5f, 0f, cWood, 1f, textures.bark, 0.52f, 0f)
+            }
+        }
+
+        // Overhanging dual-pitch sloped corrugated metal roof (ridge runs front-to-back along Z)
+        val slope = 0.26f
+        val cosS = cos(slope)
+        val sinS = sin(slope)
+        val eaveY = by + hh - 1f
+        val overhangX = 18f
+        val overhangZ = 18f
+        val halfRunX = hut.w * 0.5f + overhangX
+        val panelLen = halfRunX / cosS + 2f
+        val panelOffsetX = halfRunX * 0.5f
+        val panelOffsetY = eaveY + (halfRunX * 0.5f) * (sinS / cosS)
+        val ridgeY = eaveY + halfRunX * (sinS / cosS)
+
+        // Solid ceiling gable filler strips above front & back walls
+        draw(meshBox, mx, by + hh + 5.5f, hut.y + wt * 0.5f, hut.w * 0.65f, 11f, wt, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+        draw(meshBox, mx, by + hh + 5.5f, hut.y + hut.h - wt * 0.5f, hut.w * 0.65f, 11f, wt, 0f, wallCol, 1f, wallTex, wallTexMix, 0f)
+
+        // Left & right angled corrugated sheet metal panels
+        drawPbrLocal(
+            meshBox, mx, my, 0f, -panelOffsetX, 0f, panelOffsetY,
+            panelLen, 3.0f, hut.h + overhangZ * 2f,
+            roofCol, 1f, textures.container, matHutRoof.texMix,
+            matHutRoof.metal, matHutRoof.rough, matHutRoof.coat,
+            pitchZ = slope, rollX = 0f, yawY = 0f, spinY = 0f,
+        )
+        drawPbrLocal(
+            meshBox, mx, my, 0f, panelOffsetX, 0f, panelOffsetY,
+            panelLen, 3.0f, hut.h + overhangZ * 2f,
+            roofCol, 1f, textures.container, matHutRoof.texMix,
+            matHutRoof.metal, matHutRoof.rough, matHutRoof.coat,
+            pitchZ = -slope, rollX = 0f, yawY = 0f, spinY = 0f,
+        )
+        // Wooden ridge cap beam sealing the roof peak
+        draw(meshBox, mx, ridgeY + 1.5f, my, 8.5f, 4.2f, hut.h + overhangZ * 2f + 2f, 0f, cWood, 1f, textures.bark, 0.5f, 0f)
+    }
+
+    /**
+     * Draws a recessed dark glossy BGMI barred window with projecting concrete sill,
+     * brow lintel, outer iron frame, and crisp cross-bar mullions.
+     */
+    private fun drawErangelWindow(
+        cx: Float,
+        cy: Float,
+        cz: Float,
+        width: Float,
+        height: Float,
+        alongX: Boolean,
+        outDir: Float,
+        textures: ProceduralTextures,
+    ) {
+        if (alongX) {
+            // Glossy dark glass pane
+            draw(meshBox, cx, cy, cz + outDir * 0.8f, width, height, 1.4f, 0f, cErangelGlass, 1f, textures.stucco, 0f, 0.88f)
+            // Outer iron/wood perimeter frame
+            draw(meshBox, cx, cy + height * 0.5f, cz + outDir * 1.4f, width + 3.4f, 2.2f, 2.2f, 0f, cErangelIron, 1f, textures.bark, 0.25f, 0.18f)
+            draw(meshBox, cx, cy - height * 0.5f, cz + outDir * 1.4f, width + 3.4f, 2.2f, 2.2f, 0f, cErangelIron, 1f, textures.bark, 0.25f, 0.18f)
+            draw(meshBox, cx - width * 0.5f, cy, cz + outDir * 1.4f, 2.2f, height + 2.2f, 2.2f, 0f, cErangelIron, 1f, textures.bark, 0.25f, 0.18f)
+            draw(meshBox, cx + width * 0.5f, cy, cz + outDir * 1.4f, 2.2f, height + 2.2f, 2.2f, 0f, cErangelIron, 1f, textures.bark, 0.25f, 0.18f)
+            // Cross-bar security mullions (vertical center + horizontal bar)
+            draw(meshBox, cx, cy, cz + outDir * 1.7f, 1.6f, height, 1.4f, 0f, cErangelIron, 1f, textures.stucco, 0.1f, 0.22f)
+            draw(meshBox, cx, cy, cz + outDir * 1.7f, width, 1.5f, 1.4f, 0f, cErangelIron, 1f, textures.stucco, 0.1f, 0.22f)
+            // Projecting concrete window sill & brow lintel
+            draw(meshBox, cx, cy - height * 0.5f - 2.0f, cz + outDir * 3.0f, width + 7f, 3.0f, 5.4f, 0f, cErangelTrim, 1f, textures.stucco, 0.45f, 0f)
+            draw(meshBox, cx, cy + height * 0.5f + 1.9f, cz + outDir * 2.2f, width + 6f, 2.4f, 3.6f, 0f, cErangelTrim, 1f, textures.stucco, 0.45f, 0f)
+        } else {
+            // Glossy dark glass pane
+            draw(meshBox, cx + outDir * 0.8f, cy, cz, 1.4f, height, width, 0f, cErangelGlass, 1f, textures.stucco, 0f, 0.88f)
+            // Outer iron/wood perimeter frame
+            draw(meshBox, cx + outDir * 1.4f, cy + height * 0.5f, cz, 2.2f, 2.2f, width + 3.4f, 0f, cErangelIron, 1f, textures.bark, 0.25f, 0.18f)
+            draw(meshBox, cx + outDir * 1.4f, cy - height * 0.5f, cz, 2.2f, 2.2f, width + 3.4f, 0f, cErangelIron, 1f, textures.bark, 0.25f, 0.18f)
+            draw(meshBox, cx + outDir * 1.4f, cy, cz - width * 0.5f, 2.2f, height + 2.2f, 2.2f, 0f, cErangelIron, 1f, textures.bark, 0.25f, 0.18f)
+            draw(meshBox, cx + outDir * 1.4f, cy, cz + width * 0.5f, 2.2f, height + 2.2f, 2.2f, 0f, cErangelIron, 1f, textures.bark, 0.25f, 0.18f)
+            // Cross-bar security mullions
+            draw(meshBox, cx + outDir * 1.7f, cy, cz, 1.4f, height, 1.6f, 0f, cErangelIron, 1f, textures.stucco, 0.1f, 0.22f)
+            draw(meshBox, cx + outDir * 1.7f, cy, cz, 1.4f, 1.5f, width, 0f, cErangelIron, 1f, textures.stucco, 0.1f, 0.22f)
+            // Projecting concrete window sill & brow lintel
+            draw(meshBox, cx + outDir * 3.0f, cy - height * 0.5f - 2.0f, cz, 5.4f, 3.0f, width + 7f, 0f, cErangelTrim, 1f, textures.stucco, 0.45f, 0f)
+            draw(meshBox, cx + outDir * 2.2f, cy + height * 0.5f + 1.9f, cz, 3.6f, 2.4f, width + 6f, 0f, cErangelTrim, 1f, textures.stucco, 0.45f, 0f)
+        }
+    }
+
+    private fun setWaveMode(mode: Float) {
+        GLES20.glUniform1f(uWaveMode, mode)
+        GLES20.glUniform1f(uVsWaveMode, mode)
     }
 
     private fun draw(
@@ -884,6 +1356,381 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         return uploadMesh(v.toFloatArray())
     }
 
+    /**
+     * Generates a static subdivided heightmapped terrain mesh with smooth vertex normals
+     * driven by the shared terrainHeight(x, z) function so hills, valleys, roads, and towns
+     * shade smoothly in OpenGL ES 2.0 without any per-frame CPU overhead.
+     */
+    private fun makeTerrainMesh(seg: Int): GpuMesh {
+        val margin = 320f
+        val minX = -margin
+        val minZ = -margin
+        val span = GameConst.MAP + margin * 2f
+        val step = span / seg
+        val stride = seg + 1
+        val heights = FloatArray(stride * stride)
+        val norms = FloatArray(stride * stride * 3)
+        val uvRep = 96f
+
+        for (iz in 0..seg) {
+            val z = minZ + iz * step
+            val isEdgeZ = iz == 0 || iz == seg
+            for (ix in 0..seg) {
+                val x = minX + ix * step
+                val isEdgeX = ix == 0 || ix == seg
+                heights[iz * stride + ix] = if (isEdgeX || isEdgeZ) -14f else terrainHeight(x, z)
+            }
+        }
+        val eps = 36f
+        for (iz in 0..seg) {
+            val z = minZ + iz * step
+            for (ix in 0..seg) {
+                val x = minX + ix * step
+                val hl = terrainHeight(x - eps, z)
+                val hr = terrainHeight(x + eps, z)
+                val hd = terrainHeight(x, z - eps)
+                val hu = terrainHeight(x, z + eps)
+                var nx = hl - hr
+                var ny = 2f * eps
+                var nz = hd - hu
+                val len = sqrt(nx * nx + ny * ny + nz * nz).let { if (it < 0.0001f) 1f else it }
+                nx /= len; ny /= len; nz /= len
+                val ni = (iz * stride + ix) * 3
+                norms[ni] = nx; norms[ni + 1] = ny; norms[ni + 2] = nz
+            }
+        }
+
+        val data = FloatArray(seg * seg * 6 * 8)
+        var ptr = 0
+        fun put(ix: Int, iz: Int) {
+            val x = minX + ix * step
+            val z = minZ + iz * step
+            val idx = iz * stride + ix
+            val ni = idx * 3
+            data[ptr++] = x
+            data[ptr++] = heights[idx]
+            data[ptr++] = z
+            data[ptr++] = norms[ni]
+            data[ptr++] = norms[ni + 1]
+            data[ptr++] = norms[ni + 2]
+            data[ptr++] = (ix.toFloat() / seg) * uvRep
+            data[ptr++] = (iz.toFloat() / seg) * uvRep
+        }
+        for (iz in 0 until seg) {
+            for (ix in 0 until seg) {
+                // CCW upward-facing triangles (+Y normal)
+                put(ix, iz)
+                put(ix, iz + 1)
+                put(ix + 1, iz)
+                put(ix, iz + 1)
+                put(ix + 1, iz + 1)
+                put(ix + 1, iz)
+            }
+        }
+        return uploadMesh(data)
+    }
+
+    private fun minCornerHeight(x0: Float, z0: Float, x1: Float, z1: Float): Float {
+        val mx = (x0 + x1) * 0.5f
+        val mz = (z0 + z1) * 0.5f
+        var m = terrainHeight(x0, z0)
+        m = min(m, terrainHeight(x1, z0))
+        m = min(m, terrainHeight(x0, z1))
+        m = min(m, terrainHeight(x1, z1))
+        m = min(m, terrainHeight(mx, z0))
+        m = min(m, terrainHeight(mx, z1))
+        m = min(m, terrainHeight(x0, mz))
+        m = min(m, terrainHeight(x1, mz))
+        return min(m, terrainHeight(mx, mz))
+    }
+
+    private fun terrainNormal(x: Float, z: Float, eps: Float = 36f, out: FloatArray) {
+        val hl = terrainHeight(x - eps, z)
+        val hr = terrainHeight(x + eps, z)
+        val hd = terrainHeight(x, z - eps)
+        val hu = terrainHeight(x, z + eps)
+        var nx = hl - hr
+        var ny = 2f * eps
+        var nz = hd - hu
+        val len = sqrt(nx * nx + ny * ny + nz * nz).let { if (it < 0.0001f) 1f else it }
+        out[0] = nx / len; out[1] = ny / len; out[2] = nz / len
+    }
+
+    private fun pushTerrainVert(v: ArrayList<Float>, x: Float, z: Float, yOff: Float, u: Float, w: Float, nTmp: FloatArray) {
+        terrainNormal(x, z, 36f, nTmp)
+        v.add(x); v.add(terrainHeight(x, z) + yOff); v.add(z)
+        v.add(nTmp[0]); v.add(nTmp[1]); v.add(nTmp[2])
+        v.add(u); v.add(w)
+    }
+
+    private fun addRoadStripX(
+        v: ArrayList<Float>,
+        zCenter: Float,
+        halfW: Float,
+        yOff: Float,
+        x0: Float,
+        x1: Float,
+        step: Float,
+        uvScale: Float,
+        acrossSegs: Int,
+        nTmp: FloatArray,
+    ) {
+        var x = x0
+        while (x < x1) {
+            val nx = min(x + step, x1)
+            val u0 = x * uvScale
+            val u1 = nx * uvScale
+            for (s in 0 until acrossSegs) {
+                val f0 = s.toFloat() / acrossSegs
+                val f1 = (s + 1).toFloat() / acrossSegs
+                val za = zCenter - halfW + f0 * halfW * 2f
+                val zb = zCenter - halfW + f1 * halfW * 2f
+                val v0 = za * uvScale
+                val v1 = zb * uvScale
+                // CCW upward (+Y normal)
+                pushTerrainVert(v, x, za, yOff, u0, v0, nTmp)
+                pushTerrainVert(v, x, zb, yOff, u0, v1, nTmp)
+                pushTerrainVert(v, nx, za, yOff, u1, v0, nTmp)
+                pushTerrainVert(v, x, zb, yOff, u0, v1, nTmp)
+                pushTerrainVert(v, nx, zb, yOff, u1, v1, nTmp)
+                pushTerrainVert(v, nx, za, yOff, u1, v0, nTmp)
+            }
+            x = nx
+        }
+    }
+
+    private fun addRoadStripZ(
+        v: ArrayList<Float>,
+        xCenter: Float,
+        halfW: Float,
+        yOff: Float,
+        z0: Float,
+        z1: Float,
+        step: Float,
+        uvScale: Float,
+        acrossSegs: Int,
+        nTmp: FloatArray,
+    ) {
+        var z = z0
+        while (z < z1) {
+            val nz = min(z + step, z1)
+            val v0 = z * uvScale
+            val v1 = nz * uvScale
+            for (s in 0 until acrossSegs) {
+                val f0 = s.toFloat() / acrossSegs
+                val f1 = (s + 1).toFloat() / acrossSegs
+                val xa = xCenter - halfW + f0 * halfW * 2f
+                val xb = xCenter - halfW + f1 * halfW * 2f
+                val u0 = xa * uvScale
+                val u1 = xb * uvScale
+                pushTerrainVert(v, xa, z, yOff, u0, v0, nTmp)
+                pushTerrainVert(v, xa, nz, yOff, u0, v1, nTmp)
+                pushTerrainVert(v, xb, z, yOff, u1, v0, nTmp)
+                pushTerrainVert(v, xa, nz, yOff, u0, v1, nTmp)
+                pushTerrainVert(v, xb, nz, yOff, u1, v1, nTmp)
+                pushTerrainVert(v, xb, z, yOff, u1, v0, nTmp)
+            }
+            z = nz
+        }
+    }
+
+    private fun addTerrainDisc(
+        v: ArrayList<Float>,
+        cx: Float,
+        cz: Float,
+        radius: Float,
+        yOff: Float,
+        rings: Int,
+        segs: Int,
+        uvScale: Float,
+        nTmp: FloatArray,
+    ) {
+        for (ri in 0 until rings) {
+            val r0 = radius * (ri.toFloat() / rings)
+            val r1 = radius * ((ri + 1).toFloat() / rings)
+            for (si in 0 until segs) {
+                val a0 = si.toFloat() / segs * 6.2831855f
+                val a1 = (si + 1).toFloat() / segs * 6.2831855f
+                val c0 = cos(a0); val s0 = sin(a0)
+                val c1 = cos(a1); val s1 = sin(a1)
+                val p0x = cx + c0 * r0; val p0z = cz + s0 * r0
+                val p1x = cx + c1 * r0; val p1z = cz + s1 * r0
+                val p2x = cx + c1 * r1; val p2z = cz + s1 * r1
+                val p3x = cx + c0 * r1; val p3z = cz + s0 * r1
+                if (ri == 0) {
+                    pushTerrainVert(v, cx, cz, yOff, cx * uvScale, cz * uvScale, nTmp)
+                    pushTerrainVert(v, p2x, p2z, yOff, p2x * uvScale, p2z * uvScale, nTmp)
+                    pushTerrainVert(v, p3x, p3z, yOff, p3x * uvScale, p3z * uvScale, nTmp)
+                } else {
+                    pushTerrainVert(v, p0x, p0z, yOff, p0x * uvScale, p0z * uvScale, nTmp)
+                    pushTerrainVert(v, p1x, p1z, yOff, p1x * uvScale, p1z * uvScale, nTmp)
+                    pushTerrainVert(v, p2x, p2z, yOff, p2x * uvScale, p2z * uvScale, nTmp)
+                    pushTerrainVert(v, p0x, p0z, yOff, p0x * uvScale, p0z * uvScale, nTmp)
+                    pushTerrainVert(v, p2x, p2z, yOff, p2x * uvScale, p2z * uvScale, nTmp)
+                    pushTerrainVert(v, p3x, p3z, yOff, p3x * uvScale, p3z * uvScale, nTmp)
+                }
+            }
+        }
+    }
+
+    private fun makeRoadConcreteMesh(): GpuMesh {
+        val v = ArrayList<Float>(16000 * 8)
+        val nTmp = FloatArray(3)
+        val map = GameConst.MAP
+        val roadY = GameConst.ROAD_EW_Y
+        val bikX = GameConst.ROAD_BIKRAMGANJ_X
+        val gorX = GameConst.ROAD_GORARI_X
+        val yOff = 1.3f
+        val uv = 0.008f
+        addRoadStripX(v, roadY, 77f, yOff, 220f, map - 220f, 56f, uv, 2, nTmp)
+        addRoadStripZ(v, bikX, 77f, yOff, 220f, map - 220f, 56f, uv, 2, nTmp)
+        addRoadStripZ(v, gorX, 63f, yOff, 220f, map - 220f, 56f, uv, 2, nTmp)
+        return uploadMesh(v.toFloatArray())
+    }
+
+    private fun makeRoadAsphaltMesh(): GpuMesh {
+        val v = ArrayList<Float>(22000 * 8)
+        val nTmp = FloatArray(3)
+        val map = GameConst.MAP
+        val roadY = GameConst.ROAD_EW_Y
+        val bikX = GameConst.ROAD_BIKRAMGANJ_X
+        val gorX = GameConst.ROAD_GORARI_X
+        val yOff = 1.9f
+        val uv = 0.014f
+        addRoadStripX(v, roadY, 65f, yOff, 220f, map - 220f, 56f, uv, 2, nTmp)
+        addRoadStripZ(v, bikX, 65f, yOff, 220f, map - 220f, 56f, uv, 2, nTmp)
+        addRoadStripZ(v, gorX, 52f, yOff, 220f, map - 220f, 56f, uv, 2, nTmp)
+        addTerrainDisc(v, bikX, roadY, 160f, yOff + 0.12f, 4, 28, uv, nTmp)
+        addTerrainDisc(v, gorX, roadY, 118f, yOff + 0.10f, 3, 24, uv, nTmp)
+        return uploadMesh(v.toFloatArray())
+    }
+
+    private fun makeRoadLinesMesh(): GpuMesh {
+        val v = ArrayList<Float>(10000 * 8)
+        val nTmp = FloatArray(3)
+        val map = GameConst.MAP
+        val roadY = GameConst.ROAD_EW_Y
+        val bikX = GameConst.ROAD_BIKRAMGANJ_X
+        val gorX = GameConst.ROAD_GORARI_X
+        val yOff = 2.5f
+        val uv = 0.02f
+        var d = 260f
+        while (d < map - 260f) {
+            if (abs(d - bikX) > 165f && abs(d - gorX) > 125f) {
+                addRoadStripX(v, roadY, 2.5f, yOff, d - 22f, d + 22f, 22f, uv, 1, nTmp)
+            }
+            if (abs(d - roadY) > 165f) {
+                addRoadStripZ(v, bikX, 2.5f, yOff, d - 22f, d + 22f, 22f, uv, 1, nTmp)
+            }
+            if (abs(d - roadY) > 125f) {
+                addRoadStripZ(v, gorX, 2.0f, yOff, d - 19f, d + 19f, 19f, uv, 1, nTmp)
+            }
+            d += 115f
+        }
+        addTerrainDisc(v, bikX, roadY, 52f, yOff + 0.08f, 2, 20, uv, nTmp)
+        addTerrainDisc(v, gorX, roadY, 34f, yOff + 0.08f, 2, 16, uv, nTmp)
+        return uploadMesh(v.toFloatArray())
+    }
+
+    private fun grassHash(seed: Int): Int {
+        var h = seed
+        h = (h xor (h ushr 16)) * 0x45d9f3b
+        h = (h xor (h ushr 16)) * 0x45d9f3b
+        return h xor (h ushr 16)
+    }
+
+    private fun grassRand01(seed: Int): Float = (grassHash(seed) and 0x7FFFFF).toFloat() / 8388607f
+
+    /**
+     * Generates 8x8 static chunks of lush emerald and warm olive-gold 3D grass tufts
+     * draped across hills, meadows, and town yards/alleys while avoiding roads and interiors.
+     */
+    private fun makeGrassChunks() {
+        val map = GameConst.MAP
+        val roadY = GameConst.ROAD_EW_Y
+        val bikX = GameConst.ROAD_BIKRAMGANJ_X
+        val gorX = GameConst.ROAD_GORARI_X
+        val houses = engine.houses
+        val huts = engine.huts
+        val nTmp = FloatArray(3)
+        val tuftsPerChunk = 230
+
+        for (czIdx in 0 until grassGrid) {
+            val zMin = czIdx * grassChunkSpan
+            for (cxIdx in 0 until grassGrid) {
+                val xMin = cxIdx * grassChunkSpan
+                val lush = ArrayList<Float>(tuftsPerChunk * 9 * 8)
+                val dry = ArrayList<Float>(tuftsPerChunk * 4 * 8)
+
+                for (i in 0 until tuftsPerChunk) {
+                    val baseSeed = (czIdx * 997 + cxIdx * 131) * 4096 + i * 17
+                    val gx = xMin + grassRand01(baseSeed + 1) * grassChunkSpan
+                    val gz = zMin + grassRand01(baseSeed + 2) * grassChunkSpan
+
+                    val edgeDist = min(min(gx, map - gx), min(gz, map - gz))
+                    if (edgeDist < 260f) continue
+                    val gy = terrainHeight(gx, gz)
+                    if (gy < 12f) continue
+
+                    // Skip asphalt highways & roundabouts
+                    if (abs(gz - roadY) < 86f || abs(gx - bikX) < 86f || abs(gx - gorX) < 72f) continue
+                    if (hypot(gx - bikX, gz - roadY) < 176f || hypot(gx - gorX, gz - roadY) < 132f) continue
+
+                    // Skip building interiors and foundation aprons
+                    var blocked = false
+                    for (hi in houses.indices) {
+                        val h = houses[hi]
+                        if (gx > h.x - 10f && gx < h.x + h.w + 10f && gz > h.y - 10f && gz < h.y + h.h + 10f) {
+                            blocked = true; break
+                        }
+                    }
+                    if (blocked) continue
+                    for (hi in huts.indices) {
+                        val hut = huts[hi]
+                        if (gx > hut.x - 8f && gx < hut.x + hut.w + 8f && gz > hut.y - 8f && gz < hut.y + hut.h + 8f) {
+                            blocked = true; break
+                        }
+                    }
+                    if (blocked) continue
+
+                    val target = if ((grassHash(baseSeed + 7) and 3) != 0) lush else dry
+                    terrainNormal(gx, gz, 36f, nTmp)
+                    val baseAng = grassRand01(baseSeed + 3) * 6.2831855f
+                    val halfW = 5.0f + grassRand01(baseSeed + 4) * 3.0f
+                    val bladeH = 15.0f + grassRand01(baseSeed + 5) * 15.0f
+                    val lean = 2.5f + grassRand01(baseSeed + 6) * 3.5f
+
+                    for (bi in 0 until 3) {
+                        val ang = baseAng + bi * 1.0471976f
+                        val tx = cos(ang); val tz = sin(ang)
+                        val flip = if (bi == 1) -1f else 1f
+                        val lx = -tz * flip; val lz = tx * flip
+                        var nx = nTmp[0] * 0.35f + lx * 0.22f
+                        var ny = 0.90f
+                        var nz = nTmp[2] * 0.35f + lz * 0.22f
+                        val nl = sqrt(nx * nx + ny * ny + nz * nz).let { if (it < 0.0001f) 1f else it }
+                        nx /= nl; ny /= nl; nz /= nl
+
+                        // Slight sink below ground so blades never float on curved slopes
+                        val yBase = gy - 1.5f
+                        target.add(gx - tx * halfW); target.add(yBase); target.add(gz - tz * halfW)
+                        target.add(nx); target.add(ny); target.add(nz); target.add(0f); target.add(0f)
+
+                        target.add(gx + tx * halfW); target.add(yBase); target.add(gz + tz * halfW)
+                        target.add(nx); target.add(ny); target.add(nz); target.add(1f); target.add(0f)
+
+                        target.add(gx + lx * lean); target.add(gy + bladeH); target.add(gz + lz * lean)
+                        target.add(nx); target.add(ny); target.add(nz); target.add(0.5f); target.add(1f)
+                    }
+                }
+
+                val ci = czIdx * grassGrid + cxIdx
+                grassLushChunks[ci] = if (lush.isNotEmpty()) uploadMesh(lush.toFloatArray()) else null
+                grassDryChunks[ci] = if (dry.isNotEmpty()) uploadMesh(dry.toFloatArray()) else null
+            }
+        }
+    }
+
     private fun makeCyl(seg: Int, rb: Float, rt: Float, caps: Boolean, uRep: Float, centered: Boolean = false): GpuMesh {
         val v = ArrayList<Float>()
         val ny = rb - rt
@@ -922,6 +1769,84 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         return uploadMesh(v.toFloatArray())
     }
 
+    /**
+     * Builds a reusable horizontal cylinder mesh centered at the origin along the local Z axis
+     * so vehicle tires, alloy rims, and round lamps render genuinely rounded without axis pre-rotation.
+     */
+    private fun makeWheelMesh(seg: Int, radius: Float, width: Float, uRep: Float = 1f): GpuMesh {
+        val v = ArrayList<Float>(seg * 12 * 8)
+        val hz = width * 0.5f
+        fun push(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, w: Float) {
+            v.add(x); v.add(y); v.add(z); v.add(nx); v.add(ny); v.add(nz); v.add(u); v.add(w)
+        }
+        for (i in 0 until seg) {
+            val a0 = i.toFloat() / seg * 6.2831855f
+            val a1 = (i + 1).toFloat() / seg * 6.2831855f
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val u0 = i.toFloat() / seg * uRep
+            val u1 = (i + 1).toFloat() / seg * uRep
+            val x0 = c0 * radius; val y0 = s0 * radius
+            val x1 = c1 * radius; val y1 = s1 * radius
+            // Curved tire tread band (outward winding around local Z)
+            push(x0, y0, hz, c0, s0, 0f, u0, 1f)
+            push(x0, y0, -hz, c0, s0, 0f, u0, 0f)
+            push(x1, y1, -hz, c1, s1, 0f, u1, 0f)
+            push(x0, y0, hz, c0, s0, 0f, u0, 1f)
+            push(x1, y1, -hz, c1, s1, 0f, u1, 0f)
+            push(x1, y1, hz, c1, s1, 0f, u1, 1f)
+            // +Z sidewall cap
+            push(0f, 0f, hz, 0f, 0f, 1f, 0.5f, 0.5f)
+            push(x0, y0, hz, 0f, 0f, 1f, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f)
+            push(x1, y1, hz, 0f, 0f, 1f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
+            // -Z sidewall cap
+            push(0f, 0f, -hz, 0f, 0f, -1f, 0.5f, 0.5f)
+            push(x1, y1, -hz, 0f, 0f, -1f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
+            push(x0, y0, -hz, 0f, 0f, -1f, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f)
+        }
+        return uploadMesh(v.toFloatArray())
+    }
+
+    /**
+     * Subdivided nonlinear ocean mesh centered around the island so shoreline waves
+     * have high vertex density for Gerstner swells while extending cleanly to the horizon.
+     */
+    private fun makeOceanMesh(seg: Int): GpuMesh {
+        val mid = GameConst.HALF_MAP
+        val halfSpan = 20000f
+        fun stretch(t: Float): Float {
+            val u = t * 2f - 1f
+            val sign = if (u < 0f) -1f else 1f
+            return mid + sign * (abs(u) * 0.42f + u * u * 0.58f) * halfSpan
+        }
+        val coords = FloatArray(seg + 1) { stretch(it.toFloat() / seg) }
+        val data = FloatArray(seg * seg * 6 * 8)
+        var ptr = 0
+        fun put(ix: Int, iz: Int) {
+            val wx = coords[ix]
+            val wz = coords[iz]
+            data[ptr++] = wx
+            data[ptr++] = 0f
+            data[ptr++] = wz
+            data[ptr++] = 0f
+            data[ptr++] = 1f
+            data[ptr++] = 0f
+            data[ptr++] = wx * 0.002f
+            data[ptr++] = wz * 0.002f
+        }
+        for (iz in 0 until seg) {
+            for (ix in 0 until seg) {
+                put(ix, iz)
+                put(ix, iz + 1)
+                put(ix + 1, iz)
+                put(ix, iz + 1)
+                put(ix + 1, iz + 1)
+                put(ix + 1, iz)
+            }
+        }
+        return uploadMesh(data)
+    }
+
     private fun makeSky(): GpuMesh {
         val v = ArrayList<Float>()
         val st = 10
@@ -949,6 +1874,266 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         return uploadMesh(v.toFloatArray())
     }
 
+    /**
+     * Computes a compact 256x256 RGBA Global Illumination texture encoding:
+     *   R = soft terrain + mountain directional sun visibility
+     *   G = soft ground-level structure (houses/huts/towers/containers) & tree canopy sun visibility
+     *   B = horizon-based Sky View Factor / Ambient Occlusion (valleys & tight alleys darken smoothly)
+     *   A = normalized terrain height (for per-pixel contact AO & grass/earth ground-bounce GI)
+     * Runs once on GL init or when a match rebuilds the world; zero per-frame CPU/GC cost.
+     */
+    private fun computeGiSig(): Long {
+        val t0 = engine.trees.firstOrNull()?.x?.toInt() ?: 0
+        val t1 = engine.trees.lastOrNull()?.y?.toInt() ?: 0
+        return (engine.houses.size.toLong() shl 48) xor
+            (engine.huts.size.toLong() shl 36) xor
+            (engine.containers.size.toLong() shl 24) xor
+            ((t0 and 0xFFF).toLong() shl 12) xor
+            (t1 and 0xFFF).toLong()
+    }
+
+    private fun rebuildGiTextureIfNeeded() {
+        if (giTexId == 0) return
+        val sig = computeGiSig()
+        if (sig == lastGiSig) return
+        lastGiSig = sig
+
+        val res = 256
+        val n = res * res
+        val map = GameConst.MAP
+        val invRes = map / res
+        val hField = FloatArray(n)
+        val shadowH = FloatArray(n)
+        val occTop = FloatArray(n)
+        val occAlpha = FloatArray(n)
+
+        // 1. Sample base terrain elevation field
+        for (iz in 0 until res) {
+            val wz = (iz + 0.5f) * invRes
+            val row = iz * res
+            for (ix in 0 until res) {
+                val wx = (ix + 0.5f) * invRes
+                val h = terrainHeight(wx, wz)
+                hField[row + ix] = h
+                shadowH[row + ix] = h
+            }
+        }
+
+        // 2. Include mountain cones in terrain shadow heightfield so outer hills get ridge shadows
+        for (m in engine.mountains) {
+            val x0 = ((m.x - m.rad) / invRes).toInt().coerceIn(0, res - 1)
+            val x1 = ((m.x + m.rad) / invRes).toInt().coerceIn(0, res - 1)
+            val z0 = ((m.y - m.rad) / invRes).toInt().coerceIn(0, res - 1)
+            val z1 = ((m.y + m.rad) / invRes).toInt().coerceIn(0, res - 1)
+            val invR = 1f / max(m.rad, 1f)
+            for (iz in z0..z1) {
+                val dz = (iz + 0.5f) * invRes - m.y
+                val row = iz * res
+                for (ix in x0..x1) {
+                    val dx = (ix + 0.5f) * invRes - m.x
+                    val d = hypot(dx, dz) * invR
+                    if (d < 1f) {
+                        val mh = -6f + (1f - d) * m.h
+                        val idx = row + ix
+                        if (mh > shadowH[idx]) shadowH[idx] = mh
+                    }
+                }
+            }
+        }
+
+        fun stampRect(rx0: Float, rz0: Float, rx1: Float, rz1: Float, topY: Float, alpha: Float) {
+            val x0 = (rx0 / invRes).toInt().coerceIn(0, res - 1)
+            val x1 = (rx1 / invRes).toInt().coerceIn(0, res - 1)
+            val z0 = (rz0 / invRes).toInt().coerceIn(0, res - 1)
+            val z1 = (rz1 / invRes).toInt().coerceIn(0, res - 1)
+            for (iz in z0..z1) {
+                val row = iz * res
+                for (ix in x0..x1) {
+                    val idx = row + ix
+                    if (topY > occTop[idx]) {
+                        occTop[idx] = topY
+                        occAlpha[idx] = alpha
+                    }
+                }
+            }
+        }
+
+        // 3. Rasterize buildings, huts, watchtowers, containers & tree canopies into occluder grid
+        val roofTopOff = GameConst.ROOF_HEIGHT + 16f
+        for (h in engine.houses) {
+            stampRect(h.x, h.y, h.x + h.w, h.y + h.h, h.baseY + roofTopOff, 1.0f)
+        }
+        for (hut in engine.huts) {
+            stampRect(hut.x, hut.y, hut.x + hut.w, hut.y + hut.h, hut.baseY + hut.height + 10f, 1.0f)
+        }
+        for (t in engine.towers) {
+            stampRect(t.x, t.y, t.x + t.w, t.y + t.h, t.baseY + t.height + 12f, 1.0f)
+        }
+        for (ct in engine.containers) {
+            stampRect(ct.x - ct.w * 0.5f, ct.y - ct.h * 0.5f, ct.x + ct.w * 0.5f, ct.y + ct.h * 0.5f, ct.baseY + ct.height, 1.0f)
+        }
+        for (tr in engine.trees) {
+            val rad = tr.r * (if (tr.pine) 1.05f else 1.15f)
+            val topY = terrainHeight(tr.x, tr.y) + tr.r * (if (tr.pine) 3.7f else 2.6f)
+            val x0 = ((tr.x - rad) / invRes).toInt().coerceIn(0, res - 1)
+            val x1 = ((tr.x + rad) / invRes).toInt().coerceIn(0, res - 1)
+            val z0 = ((tr.y - rad) / invRes).toInt().coerceIn(0, res - 1)
+            val z1 = ((tr.y + rad) / invRes).toInt().coerceIn(0, res - 1)
+            val r2 = rad * rad
+            for (iz in z0..z1) {
+                val dz = (iz + 0.5f) * invRes - tr.y
+                val row = iz * res
+                for (ix in x0..x1) {
+                    val dx = (ix + 0.5f) * invRes - tr.x
+                    if (dx * dx + dz * dz <= r2) {
+                        val idx = row + ix
+                        if (topY > occTop[idx]) {
+                            occTop[idx] = topY
+                            occAlpha[idx] = 0.58f
+                        }
+                    }
+                }
+            }
+        }
+
+        val sunLenXZ = hypot(sunX, sunZ).coerceAtLeast(0.001f)
+        val sdX = sunX / sunLenXZ
+        val sdZ = sunZ / sunLenXZ
+        val sunSlope = sunY / sunLenXZ
+
+        val terrSteps = floatArrayOf(
+            70f, 140f, 220f, 310f, 415f, 535f, 675f, 835f,
+            1020f, 1240f, 1500f, 1800f, 2150f, 2550f,
+        )
+        val occSteps = floatArrayOf(36f, 74f, 116f, 162f, 214f, 272f, 336f, 408f, 488f)
+        val svfSteps = floatArrayOf(56f, 120f, 220f, 380f)
+        val dirCos = FloatArray(8) { cos(it * 0.7853982f) }
+        val dirSin = FloatArray(8) { sin(it * 0.7853982f) }
+
+        val rRaw = FloatArray(n)
+        val gRaw = FloatArray(n)
+        val bRaw = FloatArray(n)
+        val scaleToIdx = res / map
+
+        for (iz in 0 until res) {
+            val wz = (iz + 0.5f) * invRes
+            val row = iz * res
+            for (ix in 0 until res) {
+                val idx = row + ix
+                val baseH = hField[idx]
+                if (baseH < 2f) {
+                    rRaw[idx] = 1f
+                    gRaw[idx] = 1f
+                    bRaw[idx] = 1f
+                    continue
+                }
+                val wx = (ix + 0.5f) * invRes
+
+                // R: Soft terrain & mountain raymarched directional sun shadow
+                var terrOcc = 0f
+                for (si in terrSteps.indices) {
+                    val dist = terrSteps[si]
+                    val sx = ((wx + sdX * dist) * scaleToIdx).toInt()
+                    val sz = ((wz + sdZ * dist) * scaleToIdx).toInt()
+                    if (sx < 0 || sx >= res || sz < 0 || sz >= res) break
+                    val rayY = baseH + 4f + dist * sunSlope
+                    val diff = shadowH[sz * res + sx] - rayY
+                    if (diff > 0f) {
+                        val pen = (diff / (34f + dist * 0.030f)).coerceIn(0f, 1f)
+                        if (pen > terrOcc) {
+                            terrOcc = pen
+                            if (terrOcc > 0.99f) break
+                        }
+                    }
+                }
+                rRaw[idx] = 1f - terrOcc
+
+                // G: Soft ground-level building/hut/tower/container & dappled tree canopy shadow
+                var structOcc = 0f
+                for (si in occSteps.indices) {
+                    val dist = occSteps[si]
+                    val sx = ((wx + sdX * dist) * scaleToIdx).toInt()
+                    val sz = ((wz + sdZ * dist) * scaleToIdx).toInt()
+                    if (sx < 0 || sx >= res || sz < 0 || sz >= res) break
+                    val sIdx = sz * res + sx
+                    val top = occTop[sIdx]
+                    if (top > 0f) {
+                        val rayY = baseH + 22f + dist * sunSlope
+                        val diff = top - rayY
+                        if (diff > 0f) {
+                            val pen = (diff / (22f + dist * 0.042f)).coerceIn(0f, 1f) * occAlpha[sIdx]
+                            if (pen > structOcc) {
+                                structOcc = pen
+                                if (structOcc > 0.98f) break
+                            }
+                        }
+                    }
+                }
+                gRaw[idx] = 1f - structOcc
+
+                // B: 8-direction analytical Sky View Factor / Horizon Ambient Occlusion
+                var svfSum = 0f
+                for (di in 0 until 8) {
+                    val dx = dirCos[di]
+                    val dz = dirSin[di]
+                    var maxSlope = 0f
+                    for (si in svfSteps.indices) {
+                        val dist = svfSteps[si]
+                        val sx = ((wx + dx * dist) * scaleToIdx).toInt()
+                        val sz = ((wz + dz * dist) * scaleToIdx).toInt()
+                        if (sx < 0 || sx >= res || sz < 0 || sz >= res) break
+                        val sIdx = sz * res + sx
+                        val topY = max(shadowH[sIdx], occTop[sIdx])
+                        val dh = topY - (baseH + 14f)
+                        if (dh > 0f) {
+                            val sl = dh / (dist + 24f)
+                            if (sl > maxSlope) maxSlope = sl
+                        }
+                    }
+                    svfSum += 1f / sqrt(1f + maxSlope * maxSlope)
+                }
+                bRaw[idx] = (svfSum * 0.125f).coerceIn(0.40f, 1f)
+            }
+        }
+
+        // 4. Gentle 3x3 smoothing pass to soften alley/penumbra edges before bilinear GPU upload
+        val pixels = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder())
+        for (iz in 0 until res) {
+            val zm = max(0, iz - 1) * res
+            val z0 = iz * res
+            val zp = min(res - 1, iz + 1) * res
+            for (ix in 0 until res) {
+                val xm = max(0, ix - 1)
+                val xp = min(res - 1, ix + 1)
+                val i00 = zm + xm; val i10 = zm + ix; val i20 = zm + xp
+                val i01 = z0 + xm; val i11 = z0 + ix; val i21 = z0 + xp
+                val i02 = zp + xm; val i12 = zp + ix; val i22 = zp + xp
+
+                val rBlur = (rRaw[i11] * 4f + (rRaw[i10] + rRaw[i01] + rRaw[i21] + rRaw[i12]) * 2f +
+                    rRaw[i00] + rRaw[i20] + rRaw[i02] + rRaw[i22]) * 0.0625f
+                val gBlur = (gRaw[i11] * 4f + (gRaw[i10] + gRaw[i01] + gRaw[i21] + gRaw[i12]) * 2f +
+                    gRaw[i00] + gRaw[i20] + gRaw[i02] + gRaw[i22]) * 0.0625f
+                val bBlur = (bRaw[i11] * 4f + (bRaw[i10] + bRaw[i01] + bRaw[i21] + bRaw[i12]) * 2f +
+                    bRaw[i00] + bRaw[i20] + bRaw[i02] + bRaw[i22]) * 0.0625f
+                val hNorm = (hField[i11] / 500f).coerceIn(0f, 1f)
+
+                pixels.put((rBlur.coerceIn(0f, 1f) * 255f).toInt().toByte())
+                pixels.put((gBlur.coerceIn(0f, 1f) * 255f).toInt().toByte())
+                pixels.put((bBlur.coerceIn(0f, 1f) * 255f).toInt().toByte())
+                pixels.put((hNorm * 255f).toInt().toByte())
+            }
+        }
+        pixels.position(0)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, giTexId)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, res, res, 0,
+            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels,
+        )
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    }
+
     companion object {
         private const val TAG = "BattleGroundRenderer"
 
@@ -958,44 +2143,116 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
         private const val SKY_FS =
             "precision mediump float;varying vec3 vDir;uniform vec3 sun;" +
-            "void main(){vec3 d=normalize(vDir);vec3 L=normalize(sun);float h=clamp(d.y,0.,1.);" +
-            "vec3 hor=vec3(.95,.80,.66);vec3 mid=vec3(.42,.68,.92);vec3 zen=vec3(.14,.34,.68);" +
-            "vec3 sky=mix(hor,mid,smoothstep(0.,.32,h));sky=mix(sky,zen,smoothstep(.28,.92,h));" +
-            "float sd=max(dot(d,L),0.);" +
-            "sky+=vec3(1.,.84,.56)*pow(sd,12.)*.35+vec3(1.,.96,.88)*smoothstep(.9965,.9985,sd)*1.4;" +
-            "gl_FragColor=vec4(sky,1.);}"
+            "vec3 atmosScatter(vec3 d,vec3 L){" +
+            "float h=clamp(d.y,0.0,1.0);float mu=clamp(dot(d,L),-0.99,0.99);" +
+            "float pR=0.75*(1.0+mu*mu);float g=0.76;float g2=g*g;" +
+            "float denom=max(1.0+g2-2.0*g*mu,0.02);" +
+            "float pM=(1.0-g2)/(12.566*denom*sqrt(denom));" +
+            "float optHor=exp(-h*3.6);" +
+            "vec3 betaR=vec3(0.18,0.42,0.94);" +
+            "vec3 rayleigh=betaR*pR*mix(0.62,1.45,optHor);" +
+            "vec3 mie=vec3(1.0,0.80,0.54)*(pM*0.42*(0.35+0.65*optHor));" +
+            "vec3 hor=mix(vec3(0.62,0.76,0.92),vec3(1.0,0.80,0.56),pow(max(mu*0.5+0.5,0.001),3.0));" +
+            "vec3 zen=vec3(0.11,0.28,0.62);" +
+            "return mix(hor,zen,smoothstep(0.0,0.58,h))*0.72+rayleigh*0.34+mie;}" +
+            "void main(){vec3 d=normalize(vDir);vec3 L=normalize(sun);" +
+            "vec3 sky=atmosScatter(d,L);" +
+            "float sd=max(dot(d,L),0.001);" +
+            "sky+=vec3(1.0,0.95,0.86)*smoothstep(0.9962,0.9986,sd)*1.8;" +
+            "vec3 x=clamp(sky,0.0,12.0);sky=(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14);" +
+            "gl_FragColor=vec4(sky,1.0);}"
 
         private const val WORLD_VS =
-            "attribute vec3 p,n;attribute vec2 uv;uniform mat4 vp,m;uniform mat3 nMat;varying vec3 vn,vw;varying vec2 vuv;" +
-            "void main(){vec4 w=m*vec4(p,1.0);vw=w.xyz;vn=nMat*n;vuv=uv;gl_Position=vp*w;}"
+            "attribute vec3 p,n;attribute vec2 uv;uniform mat4 vp,m;uniform mat3 nMat;" +
+            "uniform vec3 uVsEye;uniform float uMapSize,uVsTime,uVsWaveMode;" +
+            "varying vec3 vn,vToEye;varying vec2 vuv,vGiUv,vRippleUv;varying float vWorldY,vDist;" +
+            "void main(){" +
+            "vec4 w=m*vec4(p,1.0);vec3 wn=nMat*n;" +
+            "if(uVsWaveMode>0.5&&uVsWaveMode<1.5){" +
+            "vec2 xz=w.xz;float dy=0.0,dx=0.0,dz=0.0,dhx=0.0,dhz=0.0;" +
+            "vec2 d1=vec2(0.86,0.51);float ph1=dot(xz,d1)*0.0052+uVsTime*1.35;float c1=cos(ph1),s1=sin(ph1);" +
+            "dy+=s1*6.8;dx+=d1.x*c1*2.8;dz+=d1.y*c1*2.8;dhx+=d1.x*c1*0.035;dhz+=d1.y*c1*0.035;" +
+            "vec2 d2=vec2(-0.42,0.91);float ph2=dot(xz,d2)*0.0088+uVsTime*1.85;float c2=cos(ph2),s2=sin(ph2);" +
+            "dy+=s2*4.0;dx+=d2.x*c2*1.7;dz+=d2.y*c2*1.7;dhx+=d2.x*c2*0.035;dhz+=d2.y*c2*0.035;" +
+            "vec2 d3=vec2(0.28,-0.96);float ph3=dot(xz,d3)*0.0155+uVsTime*2.40;float c3=cos(ph3),s3=sin(ph3);" +
+            "dy+=s3*2.2;dhx+=d3.x*c3*0.034;dhz+=d3.y*c3*0.034;" +
+            "vec2 d4=vec2(-0.94,-0.34);float ph4=dot(xz,d4)*0.0260+uVsTime*3.10;float c4=cos(ph4);" +
+            "dy+=sin(ph4)*1.1;dhx+=d4.x*c4*0.029;dhz+=d4.y*c4*0.029;" +
+            "w.x+=dx;w.y+=dy;w.z+=dz;wn=normalize(vec3(-dhx,1.0,-dhz));" +
+            "}else if(uVsWaveMode>1.5){" +
+            "float tip=clamp(uv.y,0.0,1.0);float bend=tip*tip;" +
+            "float gust=sin(w.x*0.0042+w.z*0.0028+uVsTime*2.05)+cos(w.x*0.0095-w.z*0.0052+uVsTime*3.15)*0.45;" +
+            "w.x+=gust*8.5*bend;w.z+=gust*4.6*bend;w.y-=abs(gust)*1.8*bend;}" +
+            "vec3 ev=uVsEye-w.xyz;vToEye=ev*0.004;vDist=clamp(length(ev),0.0,14000.0);" +
+            "vWorldY=w.y;vn=wn;vuv=uv;vRippleUv=(w.xz-uMapSize*0.5)*0.005;" +
+            "vGiUv=clamp(w.xz/uMapSize,0.002,0.998);gl_Position=vp*w;}"
 
         private const val WORLD_FS =
-            "precision mediump float;varying vec3 vn,vw;varying vec2 vuv;" +
-            "uniform vec3 col,eye,sun;uniform float alpha,texMix,spec,uMetal,uRough,uCoat,zoneFx,uTime;uniform sampler2D tex;" +
+            "precision mediump float;varying vec3 vn,vToEye;varying vec2 vuv,vGiUv,vRippleUv;varying float vWorldY,vDist;" +
+            "uniform vec3 col,sun;uniform float alpha,texMix,spec,uMetal,uRough,uCoat,zoneFx,uTime,uWaveMode;" +
+            "uniform sampler2D tex,giTex,uRoughTex;" +
+            "vec3 atmosScatter(vec3 d,vec3 L){" +
+            "float h=clamp(d.y,0.0,1.0);float mu=clamp(dot(d,L),-0.99,0.99);" +
+            "float pR=0.75*(1.0+mu*mu);float g=0.76;float g2=g*g;" +
+            "float denom=max(1.0+g2-2.0*g*mu,0.02);" +
+            "float pM=(1.0-g2)/(12.566*denom*sqrt(denom));" +
+            "float optHor=exp(-h*3.6);" +
+            "vec3 betaR=vec3(0.18,0.42,0.94);" +
+            "vec3 rayleigh=betaR*pR*mix(0.62,1.45,optHor);" +
+            "vec3 mie=vec3(1.0,0.80,0.54)*(pM*0.42*(0.35+0.65*optHor));" +
+            "vec3 hor=mix(vec3(0.62,0.76,0.92),vec3(1.0,0.80,0.56),pow(max(mu*0.5+0.5,0.001),3.0));" +
+            "vec3 zen=vec3(0.11,0.28,0.62);" +
+            "return mix(hor,zen,smoothstep(0.0,0.58,h))*0.72+rayleigh*0.34+mie;}" +
             "vec3 envSky(vec3 R,vec3 L,float r){" +
-            "float h=clamp(R.y,0.0,1.0);" +
-            "vec3 hor=vec3(0.95,0.80,0.66);vec3 mid=vec3(0.42,0.68,0.92);vec3 zen=vec3(0.14,0.34,0.68);" +
-            "vec3 sky=mix(hor,mid,smoothstep(0.0,0.32,h));sky=mix(sky,zen,smoothstep(0.28,0.92,h));" +
-            "float sd=max(dot(R,L),0.0);" +
-            "sky+=vec3(1.0,0.92,0.74)*pow(max(sd,0.001),mix(48.0,5.0,r))*mix(1.35,0.22,r);" +
-            "vec3 gnd=mix(vec3(0.46,0.42,0.30),hor*0.65,smoothstep(-0.35,0.05,R.y));" +
+            "vec3 sky=atmosScatter(R,L);" +
+            "float sd=max(dot(R,L),0.001);" +
+            "sky+=vec3(1.0,0.92,0.74)*pow(sd,mix(48.0,5.0,r))*mix(1.35,0.22,r);" +
+            "vec3 gnd=mix(vec3(0.24,0.34,0.16),sky*0.55,smoothstep(-0.35,0.05,R.y));" +
             "vec3 env=mix(gnd,sky,smoothstep(-0.08,0.10,R.y));" +
-            "vec3 avg=vec3(0.50,0.56,0.60);" +
-            "return mix(env,avg,r*0.65);}" +
+            "return mix(env,vec3(0.48,0.54,0.58),r*0.56);}" +
             "void main(){" +
             "if(zoneFx>0.5){" +
             "float w=sin(vuv.x*28.0+uTime*2.2)*0.5+0.5;" +
-            "float s=sin(vw.y*0.14-uTime*4.5)*0.5+0.5;" +
+            "float s=sin(vWorldY*0.14-uTime*4.5)*0.5+0.5;" +
             "float bg=pow(clamp(1.0-vuv.y,0.0,1.0)+0.001,3.0)*0.55;" +
             "float a=clamp(alpha*(0.45+0.35*s+0.25*w)+bg,0.10,0.88);" +
             "vec3 z=mix(col,vec3(0.95,0.98,1.0),bg*0.65+w*0.18);" +
             "gl_FragColor=vec4(z,a);return;}" +
-            "vec3 albedo=col;vec3 tc=texture2D(tex,vuv).rgb;albedo=mix(albedo,albedo*(tc*1.38),texMix);" +
+            "vec4 gi=texture2D(giTex,vGiUv);" +
+            "float terrainH=gi.a*500.0;float hAbove=max(vWorldY-terrainH,0.0);" +
             "float nLen=max(length(vn),0.0001);vec3 N=vn/nLen;" +
-            "vec3 L=normalize(sun);vec3 vd=eye-vw;float vLen=max(length(vd),0.0001);vec3 V=vd/vLen;" +
+            "vec3 L=normalize(sun);float vLen=max(length(vToEye),0.0001);vec3 V=vToEye/vLen;" +
+            "vec4 rm=texture2D(uRoughTex,vuv);" +
+            "vec3 albedo=col;vec3 tc=texture2D(tex,vuv).rgb;albedo=mix(albedo,albedo*(tc*1.38),texMix);" +
+            "float isOcean=step(0.5,uWaveMode)*step(uWaveMode,1.5);" +
+            "float r=clamp(uRough,0.10,0.98);" +
+            "if(isOcean>0.5){" +
+            "float rp1=sin(vRippleUv.x*8.4+vRippleUv.y*6.2+uTime*3.2)*0.085;" +
+            "float rp2=cos(vRippleUv.x*11.6-vRippleUv.y*9.4+uTime*2.6)*0.075;" +
+            "N=normalize(N+vec3(rp1+rp2*0.6,0.0,rp2-rp1*0.5));" +
+            "float shore=smoothstep(0.0,22.0,terrainH);" +
+            "vec3 waterBase=mix(vec3(0.03,0.15,0.30),vec3(0.07,0.46,0.52),shore);" +
+            "float foamWave=sin(terrainH*0.55-uTime*3.0+sin(vRippleUv.x*3.0)*1.4)*0.5+0.5;" +
+            "float shoreFoam=smoothstep(0.08,0.82,shore)*(0.42+0.58*foamWave);" +
+            "float crestFoam=smoothstep(0.06,0.26,1.0-N.y)*0.30;" +
+            "albedo=mix(waterBase,vec3(0.88,0.93,0.97),clamp(shoreFoam*0.74+crestFoam,0.0,0.85));" +
+            "r=mix(0.11,0.44,clamp(shoreFoam,0.0,1.0));" +
+            "}else{" +
+            "float roughSel=mix(rm.g,rm.r,step(0.76,uRough));" +
+            "roughSel=mix(roughSel,rm.b,uMetal);" +
+            "r=clamp(uRough*(0.72+0.56*roughSel),0.10,0.98);" +
+            "albedo*=mix(0.86,1.04,rm.a);}" +
             "vec3 H=normalize(L+V+vec3(0.0001));" +
-            "float NdotL=max(dot(N,L),0.0);float NdotV=max(dot(N,V),0.001);float NdotH=max(dot(N,H),0.0);float VdotH=max(dot(V,H),0.0);" +
-            "float r=clamp(uRough,0.05,0.98);float a=r*r;float a2=a*a;" +
+            "float rawNdotL=dot(N,L);float NdotL=max(rawNdotL,0.0);" +
+            "float NdotV=max(dot(N,V),0.001);float NdotH=max(dot(N,H),0.0);float VdotH=max(dot(V,H),0.0);" +
+            "float isIsland=smoothstep(3.0,22.0,terrainH)*(1.0-isOcean);" +
+            "float terrVis=mix(1.0,gi.r,isIsland*(1.0-smoothstep(260.0,560.0,hAbove)));" +
+            "float structVis=mix(1.0,gi.g,isIsland*(1.0-smoothstep(62.0,128.0,hAbove)));" +
+            "float sunVis=min(terrVis,structVis);" +
+            "float aoSky=mix(1.0,gi.b,isIsland*(1.0-smoothstep(140.0,320.0,hAbove)));" +
+            "float contactAo=mix(0.68,1.0,smoothstep(0.0,26.0,hAbove));" +
+            "float ao=mix(1.0,aoSky*contactAo,isIsland);" +
+            "float a=r*r;float a2=a*a;" +
             "float denom=NdotH*NdotH*(a2-1.0)+1.0;" +
             "float D=a2/(3.14159*denom*denom+0.0001);" +
             "float k=(r+1.0)*(r+1.0)*0.125;" +
@@ -1005,22 +2262,40 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "vec3 F=F0+(1.0-F0)*fresPow;" +
             "vec3 specBrdf=(D*G*F)/(4.0*NdotV*NdotL+0.001);" +
             "vec3 kD=(vec3(1.0)-F)*(1.0-uMetal);" +
-            "vec3 sunCol=vec3(1.38,1.20,0.98);" +
+            "vec3 sunCol=vec3(1.52,1.28,0.98);" +
+            "float wrapDiff=mix(NdotL,max((rawNdotL+0.30)/1.30,0.0),smoothstep(0.62,0.96,r)*0.36);" +
+            "vec3 directDiff=sunCol*wrapDiff*mix(0.16,1.0,sunVis);" +
+            "vec2 nXZ=N.xz;float nXZl=max(length(nXZ),0.0001);" +
+            "vec2 lXZ=L.xz;float lXZl=max(length(lXZ),0.0001);" +
+            "float sunAz=clamp(dot(nXZ/nXZl,lXZ/lXZl)*0.5+0.5,0.0,1.0);" +
+            "vec3 skyBounce=mix(vec3(0.42,0.62,0.94),vec3(0.98,0.78,0.56),sunAz*0.50);" +
+            "float nearGnd=exp(-hAbove*0.018)*isIsland;" +
+            "float gndSun=mix(0.28,1.0,terrVis*0.78+structVis*0.22);" +
+            "vec3 gndBounce=mix(vec3(0.24,0.36,0.16),vec3(0.56,0.46,0.28),0.38)*gndSun*(0.50+0.60*nearGnd);" +
+            "float bounceMask=(1.0-sunVis*0.65)*clamp(1.0-abs(N.y)*0.55,0.35,1.0)*isIsland;" +
+            "vec3 wallBounce=vec3(0.88,0.72,0.48)*bounceMask*(0.15*gi.b);" +
             "float hemi=N.y*0.5+0.5;" +
-            "vec3 irr=mix(vec3(0.46,0.42,0.30),vec3(0.58,0.74,0.96),hemi)*0.82;" +
+            "vec3 giIrr=mix(gndBounce,skyBounce*0.86,hemi)*ao+wallBounce;" +
             "vec3 R=reflect(-V,N);" +
             "float nvPow=pow(max(1.0-NdotV,0.001),5.0);" +
             "vec3 envF=F0+(max(vec3(1.0-r),F0)-F0)*nvPow;" +
-            "vec3 ibl=envSky(R,L,r)*envF*(1.0-r*0.35);" +
-            "vec3 lit=kD*albedo*(irr+sunCol*NdotL*0.86)+specBrdf*sunCol*NdotL*0.95+ibl;" +
+            "vec3 ibl=envSky(R,L,r)*envF*(1.0-r*0.35)*mix(0.42,1.0,ao);" +
+            "float specVis=mix(0.12,1.0,sunVis);" +
+            "vec3 lit=kD*albedo*(giIrr+directDiff*0.92)+specBrdf*sunCol*NdotL*specVis*0.96+ibl;" +
+            "if(uWaveMode>1.5){" +
+            "float sss=pow(max(dot(-V,L),0.001),3.0)*clamp(vuv.y,0.0,1.0)*0.45;" +
+            "lit+=albedo*vec3(1.15,0.96,0.42)*sss*(0.35+0.65*sunVis);}" +
             "if(uCoat>0.01){" +
             "float ca=0.0049;float cDen=NdotH*NdotH*(ca-1.0)+1.0;" +
             "float cD=ca/(3.14159*cDen*cDen+0.0001);" +
             "float cF=0.04+0.96*nvPow;" +
-            "vec3 coatSpec=vec3(cD*0.32*cF)*sunCol*NdotL+envSky(R,L,0.06)*cF*0.85;" +
+            "vec3 coatSpec=vec3(cD*0.32*cF)*sunCol*NdotL*specVis+envSky(R,L,0.06)*cF*0.85*mix(0.45,1.0,ao);" +
             "lit=mix(lit,lit*0.94,uCoat*0.35)+coatSpec*uCoat;}" +
-            "float fog=clamp((vLen-2200.0)/6200.0,0.0,0.90);" +
-            "lit=mix(lit,vec3(0.76,0.80,0.84),fog);" +
+            "vec3 scatter=atmosScatter(-V,L);" +
+            "float dist=clamp(vDist-900.0,0.0,12000.0);" +
+            "vec3 trans=exp(-dist/vec3(6200.0,4800.0,3500.0));" +
+            "lit=lit*trans+scatter*(vec3(1.0)-trans);" +
+            "vec3 x=clamp(lit,0.0,12.0);lit=(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14);" +
             "gl_FragColor=vec4(lit,alpha);}"
     }
 }

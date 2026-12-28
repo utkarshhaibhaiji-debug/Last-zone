@@ -93,10 +93,18 @@ internal object VehicleDrawers {
     private val cCaliper = floatArrayOf(0.80f, 0.14f, 0.14f)
     private val cGrille = floatArrayOf(0.28f, 0.30f, 0.33f)
 
+    // Reusable static arrays to prevent per-frame GC allocations
+    private val sides = floatArrayOf(-1f, 1f)
+    private val axlesSuv = floatArrayOf(22.2f, -22.2f)
+    private val axlesBuggy = floatArrayOf(23.0f, -23.0f)
+    private val crateEnds = floatArrayOf(-11.8f, -29.8f)
+    private val crateStraps = floatArrayOf(-16.2f, -25.4f)
+
     fun drawMarutiSuzuki(
         ops: VehicleDrawOps,
         box: GpuMesh,
         cyl: GpuMesh,
+        wheel: GpuMesh,
         tex: ProceduralTextures,
         v: Vehicle,
     ) {
@@ -127,13 +135,15 @@ internal object VehicleDrawers {
         b(0f, 0f, 7.2f, 68f, 3.0f, 33f, cBumper, tex.asphalt, matPlasticTrim)
         b(-0.5f, 0f, 10.6f, 31f, 4.6f, 36.2f, cBumper, tex.asphalt, matPlasticTrim)
 
-        // Sculpted front & rear matte molded bumpers + lower skid accent
+        // Sculpted front & rear brushed-steel bumpers with molded end caps & lower skid guard
         b(35.8f, 0f, 9.4f, 6.2f, 6.4f, 36.8f, cBumper, tex.stucco, matPlasticTrim)
-        b(38.6f, 0f, 7.4f, 1.4f, 2.2f, 22f, cSteel, tex.brushedMetal, matBrushedSteel)
+        b(38.5f, 0f, 10.0f, 2.2f, 3.0f, 34.4f, cSteel, tex.brushedMetal, matBrushedSteel)
+        b(38.8f, 0f, 7.2f, 1.8f, 2.2f, 22f, cChrome, tex.brushedMetal, matChrome)
         b(-36.4f, 0f, 9.8f, 5.8f, 6.6f, 36.4f, cBumper, tex.stucco, matPlasticTrim)
-        b(-38.8f, 0f, 7.6f, 1.2f, 2.0f, 20f, cSteel, tex.brushedMetal, matBrushedSteel)
+        b(-38.7f, 0f, 10.2f, 2.2f, 3.0f, 33.8f, cSteel, tex.brushedMetal, matBrushedSteel)
+        b(-39.0f, 0f, 7.5f, 1.6f, 2.0f, 20f, cChrome, tex.brushedMetal, matChrome)
 
-        // Main painted metallic hatchback lower body & flared fender arches
+        // Main painted metallic hatchback/SUV lower body & flared fender arches
         b(-1.0f, 0f, 15.6f, 72.5f, 9.8f, 35.6f, body, tex.metalPaint, matPaint)
         // Lower painted rocker skirt & shoulder waist crease
         b(0f, -18.0f, 11.4f, 34f, 2.2f, 1.6f, body, tex.metalPaint, matPaint)
@@ -144,8 +154,7 @@ internal object VehicleDrawers {
         b(0f, -18.05f, 13.8f, 35f, 1.5f, 0.9f, cBumper, tex.stucco, matPlasticTrim)
         b(0f, 18.05f, 13.8f, 35f, 1.5f, 0.9f, cBumper, tex.stucco, matPlasticTrim)
         // Dark wheel-well housings so round tires sit recessed inside the fenders
-        val axF = floatArrayOf(22.2f, -22.2f)
-        for (af in axF) {
+        for (af in axlesSuv) {
             b(af, -15.4f, 12.8f, 17.4f, 8.2f, 6.8f, cInterior, tex.asphalt, matRubber)
             b(af, 15.4f, 12.8f, 17.4f, 8.2f, 6.8f, cInterior, tex.asphalt, matRubber)
             // Flared metallic painted wheel-arch lips
@@ -165,15 +174,12 @@ internal object VehicleDrawers {
         b(35.8f, 0f, 13.8f, 1.8f, 4.8f, 17.6f, cGrille, tex.grilleMesh, matGrille)
         b(36.6f, 0f, 14.9f, 1.0f, 1.1f, 16.4f, cChrome, tex.brushedMetal, matChrome)
         b(36.9f, 0f, 14.9f, 0.9f, 2.7f, 2.8f, cChrome, tex.brushedMetal, matChrome)
-        // Lower bumper intake slot & chrome fog lamp bezels
-        b(38.8f, 0f, 9.4f, 1.0f, 2.8f, 14.5f, cBumper, tex.grilleMesh, matGrille)
-        c(38.6f, -12.8f, 9.4f, 3.2f, 1.4f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
-        c(39.0f, -12.8f, 9.4f, 2.1f, 0.9f, cHeadlight, tex.stucco, matLamp, pz = HALF_PI)
-        c(38.6f, 12.8f, 9.4f, 3.2f, 1.4f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
-        c(39.0f, 12.8f, 9.4f, 2.1f, 0.9f, cHeadlight, tex.stucco, matLamp, pz = HALF_PI)
-
-        // Sculpted headlight clusters (chrome reflector + clear lens + amber turn signal)
-        for (side in floatArrayOf(-1f, 1f)) {
+        // Lower bumper intake slot & genuinely round chrome fog lamp bezels (using wheel mesh)
+        b(39.1f, 0f, 9.4f, 1.0f, 2.8f, 14.5f, cBumper, tex.grilleMesh, matGrille)
+        for (side in sides) {
+            ops.drawPart(wheel, x, y, ang, 39.2f, side * 12.8f, 9.4f, 3.2f, 3.2f, 1.4f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI)
+            ops.drawPart(wheel, x, y, ang, 39.6f, side * 12.8f, 9.4f, 2.2f, 2.2f, 0.9f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI)
+            // Sculpted headlight clusters (chrome reflector + warm-white glowing lens + amber turn signal)
             b(35.8f, side * 12.4f, 15.6f, 2.8f, 4.0f, 7.2f, cChrome, tex.brushedMetal, matChrome)
             b(36.9f, side * 11.6f, 15.6f, 1.2f, 3.1f, 5.2f, cHeadlight, tex.stucco, matLamp)
             b(36.7f, side * 15.2f, 15.6f, 1.6f, 3.1f, 1.8f, cAmber, tex.stucco, matLamp)
@@ -194,7 +200,7 @@ internal object VehicleDrawers {
         b(-8.6f, 15.3f, 27.8f, 35.8f, 12.2f, 1.4f, cGlass, tex.stucco, matGlass)
 
         // Angled painted A-pillars, B-pillars, C-pillars framing glass
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             b(9.9f, side * 15.4f, 28.0f, 2.6f, 14.8f, 2.4f, body, tex.metalPaint, matPaint, pz = 0.42f)
             b(-6.2f, side * 15.55f, 27.6f, 2.6f, 13.0f, 1.9f, cBumper, tex.stucco, matPlasticTrim)
             b(-26.8f, side * 15.4f, 27.8f, 4.6f, 14.0f, 2.6f, body, tex.metalPaint, matPaint, pz = -0.26f)
@@ -209,10 +215,10 @@ internal object VehicleDrawers {
         // Fuel filler cap recess (right rear quarter)
         b(-22.5f, 17.9f, 18.6f, 4.4f, 3.8f, 0.8f, body, tex.metalPaint, matPaintAccent)
 
-        // Metallic painted flat hatchback roof + brushed chrome roof rails + antenna
+        // Metallic painted flat roof + brushed chrome roof rack rails + antenna
         b(-9.6f, 0f, 34.4f, 38.6f, 2.6f, 31.2f, body, tex.metalPaint, matPaint)
         b(-9.6f, 0f, 35.7f, 34.2f, 0.9f, 26.2f, body, tex.metalPaint, matPaint)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             c(-9.8f, side * 11.8f, 37.0f, 1.2f, 29.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
             b(2.2f, side * 11.8f, 36.1f, 2.6f, 1.9f, 1.5f, cBumper, tex.stucco, matPlasticTrim)
             b(-21.8f, side * 11.8f, 36.1f, 2.6f, 1.9f, 1.5f, cBumper, tex.stucco, matPlasticTrim)
@@ -224,7 +230,7 @@ internal object VehicleDrawers {
         b(-37.2f, 0f, 17.4f, 1.0f, 1.5f, 12.6f, cChrome, tex.brushedMetal, matChrome)
         b(-37.1f, 0f, 12.8f, 1.0f, 3.0f, 9.6f, cPlate, tex.stucco, matPlate)
         b(-32.2f, 2.4f, 23.0f, 0.9f, 0.8f, 8.2f, cBumper, tex.stucco, matPlasticTrim)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             b(-36.4f, side * 13.8f, 18.6f, 2.4f, 6.2f, 4.4f, cTaillight, tex.stucco, matLamp)
             b(-37.1f, side * 13.8f, 17.2f, 1.2f, 1.4f, 3.4f, cAmber, tex.stucco, matLamp)
             b(-37.1f, side * 13.8f, 15.8f, 1.2f, 1.1f, 3.0f, cReverse, tex.stucco, matLamp)
@@ -233,12 +239,12 @@ internal object VehicleDrawers {
         c(-38.0f, 9.6f, 6.8f, 2.5f, 7.5f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
 
         // 4 round spinning rubber wheels with deep-dish metallic alloy rims, 5 spokes & brake discs
-        for (fi in axF.indices) {
-            val fOff = axF[fi]
+        for (fi in axlesSuv.indices) {
+            val fOff = axlesSuv[fi]
             val st = if (fi == 0) steer else 0f
-            for (side in floatArrayOf(-1f, 1f)) {
+            for (side in sides) {
                 drawDetailedWheel(
-                    ops, box, cyl, tex,
+                    ops, box, wheel, tex,
                     x, y, ang,
                     fOff, side * 17.2f, 8.4f,
                     radius = 8.4f, width = 5.8f, sideSign = side,
@@ -253,6 +259,7 @@ internal object VehicleDrawers {
         ops: VehicleDrawOps,
         box: GpuMesh,
         cyl: GpuMesh,
+        wheel: GpuMesh,
         tex: ProceduralTextures,
         v: Vehicle,
     ) {
@@ -281,14 +288,14 @@ internal object VehicleDrawers {
 
         // Front & rear spoked motorcycle wheels (steerable front wheel!)
         drawDetailedWheel(
-            ops, box, cyl, tex,
+            ops, box, wheel, tex,
             x, y, ang, 21.0f, 0f, 9.2f,
             radius = 9.2f, width = 3.8f, sideSign = 1f,
             steer = steer, spin = spin,
             rimCol = cChrome, rimMat = matChrome, spokeCount = 4, hasDisc = false, isMoped = true,
         )
         drawDetailedWheel(
-            ops, box, cyl, tex,
+            ops, box, wheel, tex,
             x, y, ang, -20.5f, 0f, 9.2f,
             radius = 9.2f, width = 4.1f, sideSign = 1f,
             steer = 0f, spin = spin,
@@ -300,7 +307,7 @@ internal object VehicleDrawers {
         b(3.5f, 0f, 8.2f, 22.0f, 2.1f, 11.8f, body, tex.metalPaint, matPaint)
         b(3.5f, 0f, 9.6f, 20.0f, 1.0f, 12.6f, cBumper, tex.asphalt, matRubber)
         // Side tubular steel crash/footguard bars
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             c(11.5f, side * 7.8f, 12.6f, 1.2f, 10.0f, cChrome, tex.brushedMetal, matChrome, pz = 0.25f)
             c(5.0f, side * 7.8f, 8.0f, 1.2f, 14.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
             // Rider foot pegs
@@ -317,7 +324,7 @@ internal object VehicleDrawers {
         b(18.5f, 0f, 20.6f, 0.9f, 1.8f, 6.6f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = steer)
 
         // Twin telescopic chrome front forks + black rubber dust boots
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             c(19.2f, side * 3.1f, 14.8f, 1.9f, 14.2f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = steer)
             c(19.7f, side * 3.1f, 12.2f, 2.4f, 4.6f, cBumper, tex.stucco, matRubber, pz = 0.28f, yw = steer)
         }
@@ -325,19 +332,19 @@ internal object VehicleDrawers {
         b(21.0f, 0f, 18.8f, 11.5f, 2.2f, 5.8f, body, tex.metalPaint, matPaint, pz = -0.05f, yw = steer)
         b(16.0f, 0f, 16.4f, 6.0f, 2.0f, 5.6f, body, tex.metalPaint, matPaint, pz = 0.72f, yw = steer)
 
-        // Classic round chrome headlamp bezel, lens, amber indicators & speedometer pod
-        c(20.6f, 0f, 24.4f, 6.4f, 4.8f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI, yw = steer)
-        c(23.1f, 0f, 24.4f, 5.2f, 1.0f, cHeadlight, tex.stucco, matLamp, pz = HALF_PI, yw = steer)
+        // Classic round chrome headlamp bezel, glowing lens, amber indicators & speedometer pod
+        ops.drawPart(wheel, x, y, ang, 20.6f, 0f, 24.4f, 6.4f, 6.4f, 4.8f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI + steer)
+        ops.drawPart(wheel, x, y, ang, 23.1f, 0f, 24.4f, 5.2f, 5.2f, 1.0f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI + steer)
         c(16.2f, 0f, 28.4f, 4.6f, 2.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.45f, yw = steer)
         c(16.0f, 0f, 29.0f, 3.6f, 1.2f, cPlate, tex.stucco, matPlate, pz = -0.45f, yw = steer)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             c(19.8f, side * 5.2f, 23.6f, 0.9f, 3.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI, yw = steer)
-            c(20.2f, side * 6.8f, 23.6f, 2.1f, 1.8f, cAmber, tex.stucco, matLamp, pz = HALF_PI, yw = steer)
+            ops.drawPart(wheel, x, y, ang, 20.2f, side * 6.8f, 23.6f, 2.1f, 2.1f, 1.8f, cAmber, tex.stucco, matLamp, yawY = HALF_PI + steer)
         }
 
         // Wide swept chrome handlebar, rubber grips, levers & stalk rear-view mirrors
         c(14.0f, 0f, 30.2f, 1.7f, 25.0f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI, yw = steer)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             c(13.8f, side * 12.2f, 30.2f, 2.4f, 5.2f, cSeat, tex.stucco, matRubber, rx = HALF_PI, yw = steer)
             b(14.9f, side * 10.6f, 29.6f, 1.0f, 0.7f, 4.4f, cChrome, tex.brushedMetal, matChrome, yw = steer)
             c(14.2f, side * 9.6f, 33.4f, 0.75f, 5.4f, cChrome, tex.brushedMetal, matChrome, rx = side * 0.22f, yw = steer)
@@ -356,7 +363,7 @@ internal object VehicleDrawers {
         // Under-seat painted metallic fuel tank with chrome cap & trim strip
         b(-5.2f, 0f, 15.6f, 17.5f, 8.6f, 10.2f, body, tex.metalPaint, matPaint)
         c(-6.5f, 0f, 20.1f, 3.2f, 1.2f, cChrome, tex.brushedMetal, matChrome)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             b(-5.2f, side * 5.2f, 16.0f, 13.0f, 1.4f, 0.6f, cChrome, tex.brushedMetal, matChrome)
         }
 
@@ -367,20 +374,19 @@ internal object VehicleDrawers {
         // Painted rear mudguard fender & rear twin coilover shock absorbers
         b(-20.4f, 0f, 18.2f, 18.8f, 2.8f, 8.4f, body, tex.metalPaint, matPaint)
         b(-28.4f, 0f, 14.0f, 2.2f, 8.0f, 7.6f, cBumper, tex.stucco, matRubber, pz = 0.35f)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             c(-19.2f, side * 4.8f, 15.2f, 1.2f, 11.4f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f)
             c(-19.0f, side * 4.8f, 16.2f, 2.3f, 6.2f, cSpringRed, tex.metalPaint, matPaintAccent, pz = 0.28f)
+            // Twin side exhaust header pipes, dark mufflers & chrome heat shields
+            c(-4.2f, side * 5.8f, 7.8f, 1.6f, 12.0f, cExhaust, tex.brushedMetal, matDarkSteel, pz = HALF_PI + 0.15f)
+            c(-15.8f, side * 6.8f, 10.2f, 3.2f, 19.6f, cExhaust, tex.brushedMetal, matDarkSteel, pz = HALF_PI - 0.08f)
+            c(-15.6f, side * 7.6f, 10.8f, 3.5f, 12.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI - 0.08f)
         }
-
-        // Right-side exhaust header pipe, black muffler & gleaming chrome heat shield
-        c(-4.2f, 5.6f, 7.8f, 1.6f, 12.0f, cExhaust, tex.brushedMetal, matDarkSteel, pz = HALF_PI + 0.15f)
-        c(-15.8f, 6.6f, 10.6f, 3.6f, 20.0f, cExhaust, tex.brushedMetal, matDarkSteel, pz = HALF_PI - 0.08f)
-        c(-15.6f, 7.5f, 11.2f, 3.9f, 12.5f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI - 0.08f)
 
         // === HEAVY-DUTY CARGO CARRIER RACK, WOODEN CRATE & PAINTED METAL PANNIERS ===
         // Main welded brushed-steel cargo flatbed platform + diagonal support struts
         b(-20.8f, 0f, 22.0f, 22.5f, 2.0f, 16.4f, cSteel, tex.brushedMetal, matBrushedSteel)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             // Side diagonal load-bearing steel braces bolted down to rear axle
             c(-21.2f, side * 6.8f, 16.2f, 1.3f, 13.6f, cSteel, tex.brushedMetal, matBrushedSteel, pz = -0.35f)
             // Chrome perimeter cargo guard rails
@@ -398,13 +404,13 @@ internal object VehicleDrawers {
         // Detailed slatted wooden cargo crate strapped securely on the flatbed
         b(-20.8f, 0f, 28.0f, 18.2f, 10.6f, 13.6f, cCrate, tex.crateWood, matCrateWood)
         // Reinforced brushed-steel corner edge strips on wooden crate
-        for (cf in floatArrayOf(-11.8f, -29.8f)) {
-            for (side in floatArrayOf(-1f, 1f)) {
+        for (cf in crateEnds) {
+            for (side in sides) {
                 b(cf, side * 6.8f, 28.0f, 1.2f, 11.0f, 1.2f, cSteel, tex.brushedMetal, matBrushedSteel)
             }
         }
         // Dual black tie-down cargo straps over the crate + chrome ratchet buckles
-        for (sf in floatArrayOf(-16.2f, -25.4f)) {
+        for (sf in crateStraps) {
             b(sf, 0f, 33.4f, 1.5f, 0.6f, 14.2f, cStrap, tex.stucco, matRubber)
             b(sf, -7.0f, 28.0f, 1.5f, 11.2f, 0.6f, cStrap, tex.stucco, matRubber)
             b(sf, 7.0f, 28.0f, 1.5f, 11.2f, 0.6f, cStrap, tex.stucco, matRubber)
@@ -413,7 +419,7 @@ internal object VehicleDrawers {
 
         // Rear red tail lamp, amber turn blinkers & rear number plate
         b(-30.6f, 0f, 18.2f, 2.0f, 3.2f, 5.6f, cTaillight, tex.stucco, matLamp)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             b(-30.2f, side * 5.2f, 18.2f, 1.8f, 2.0f, 2.2f, cAmber, tex.stucco, matLamp)
         }
         b(-30.4f, 0f, 14.0f, 0.9f, 2.8f, 6.8f, cPlate, tex.stucco, matPlate)
@@ -423,6 +429,7 @@ internal object VehicleDrawers {
         ops: VehicleDrawOps,
         box: GpuMesh,
         cyl: GpuMesh,
+        wheel: GpuMesh,
         tex: ProceduralTextures,
         v: Vehicle,
     ) {
@@ -450,10 +457,9 @@ internal object VehicleDrawers {
         ops.drawGroundShadow(x, y, ang, 45f, 32f, 0.44f, tex.stucco)
 
         // Heavy steel off-road axle arms & angled coilover shocks with bright red springs
-        for (fi in 0..1) {
-            val fOff = if (fi == 0) 23.0f else -23.0f
+        for (fOff in axlesBuggy) {
             c(fOff, 0f, 9.8f, 2.4f, 44.0f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
-            for (side in floatArrayOf(-1f, 1f)) {
+            for (side in sides) {
                 c(fOff, side * 14.5f, 15.2f, 1.4f, 12.2f, cChrome, tex.brushedMetal, matChrome, rx = -side * 0.42f)
                 c(fOff, side * 14.8f, 16.0f, 2.9f, 6.8f, cSpringRed, tex.metalPaint, matPaintAccent, rx = -side * 0.42f)
             }
@@ -466,31 +472,31 @@ internal object VehicleDrawers {
         b(20.8f, 0f, 15.6f, 24.5f, 4.0f, 21.0f, body, tex.metalPaint, matPaint, pz = -0.18f)
         b(20.5f, 0f, 17.5f, 9.5f, 1.2f, 11.0f, cGrille, tex.grilleMesh, matGrille, pz = -0.18f)
         // Side nerf bars (tubular dark steel)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             c(0f, side * 15.0f, 10.8f, 2.0f, 34f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = HALF_PI)
         }
 
-        // Front tubular bullbar bumper + twin chrome rally spotlights
+        // Front tubular bullbar bumper + twin glowing round chrome rally headlights
         c(35.8f, 0f, 12.6f, 2.6f, 29f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
         c(34.8f, -10.5f, 16.0f, 2.0f, 8.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.35f)
         c(34.8f, 10.5f, 16.0f, 2.0f, 8.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.35f)
-        for (side in floatArrayOf(-1f, 1f)) {
-            c(33.2f, side * 6.5f, 18.2f, 4.4f, 2.8f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
-            c(34.7f, side * 6.5f, 18.2f, 3.6f, 0.9f, cHeadlight, tex.stucco, matLamp, pz = HALF_PI)
+        for (side in sides) {
+            ops.drawPart(wheel, x, y, ang, 33.2f, side * 6.5f, 18.2f, 4.6f, 4.6f, 2.8f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI)
+            ops.drawPart(wheel, x, y, ang, 34.7f, side * 6.5f, 18.2f, 3.7f, 3.7f, 0.9f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI)
         }
 
         // Open cockpit: dual sculpted bucket seats, center console, dash & steering wheel
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             b(-3.5f, side * 6.4f, 15.2f, 10.5f, 3.0f, 8.4f, cSeat, tex.stucco, matSeat)
             b(-7.8f, side * 6.4f, 21.0f, 3.0f, 11.2f, 8.2f, cSeat, tex.stucco, matSeat, pz = 0.22f)
         }
         b(2.0f, 0f, 15.0f, 16.0f, 4.2f, 4.0f, cDarkSteel, tex.brushedMetal, matDarkSteel)
         c(0.5f, 0f, 19.2f, 0.9f, 5.2f, cChrome, tex.brushedMetal, matChrome, pz = -0.3f)
         b(9.8f, 0f, 18.8f, 4.4f, 4.8f, 22.0f, cBumper, tex.stucco, matPlasticTrim)
-        c(6.8f, -6.4f, 20.6f, 5.2f, 1.1f, cSeat, tex.stucco, matRubber, pz = 1.1f)
+        ops.drawPart(wheel, x, y, ang, 6.8f, -6.4f, 20.6f, 5.2f, 5.2f, 1.1f, cSeat, tex.stucco, matRubber, yawY = HALF_PI, rollX = 0.45f)
 
         // Full angled tubular gunmetal steel roll cage + painted roof visor + LED light bar
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             // Front sloped A-pillar tube
             c(11.6f, side * 12.2f, 24.4f, 2.2f, 20.5f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = 0.34f)
             // Rear vertical B-pillar tube
@@ -510,27 +516,27 @@ internal object VehicleDrawers {
 
         // Exposed rear brushed-aluminum engine block, chrome valve covers & twin upright exhausts
         b(-22.8f, 0f, 16.0f, 16.8f, 8.6f, 18.2f, cEngineAlum, tex.brushedMetal, matEngineAlum)
-        for (side in floatArrayOf(-1f, 1f)) {
+        for (side in sides) {
             b(-22.8f, side * 6.8f, 17.6f, 12.6f, 3.2f, 4.6f, cChrome, tex.brushedMetal, matChrome, rx = side * 0.25f)
             c(-30.2f, side * 6.4f, 21.8f, 2.6f, 12.2f, cChrome, tex.brushedMetal, matChrome, pz = -0.25f)
         }
         // Air intake cone filter
         c(-18.2f, 0f, 21.4f, 4.4f, 5.2f, cSpringRed, tex.grilleMesh, matGrille, pz = HALF_PI)
 
-        // Rear brake lights + angled rear-mounted spare tire on rack
-        for (side in floatArrayOf(-1f, 1f)) {
+        // Rear brake lights + angled rear-mounted rounded spare tire on rack (using wheel mesh)
+        for (side in sides) {
             b(-32.2f, side * 11.2f, 13.8f, 2.2f, 3.0f, 4.6f, cTaillight, tex.stucco, matLamp)
         }
-        c(-33.4f, 0f, 18.8f, 16.0f, 5.8f, cTire, tex.tireTread, matTire, pz = 1.05f)
-        c(-33.8f, 0f, 19.2f, 8.2f, 6.2f, cGold, tex.brushedMetal, matAlloyGold, pz = 1.05f)
+        ops.drawPart(wheel, x, y, ang, -33.4f, 0f, 18.8f, 16.0f, 16.0f, 5.8f, cTire, tex.tireTread, matTire, yawY = HALF_PI, rollX = -0.52f)
+        ops.drawPart(wheel, x, y, ang, -33.8f, 0f, 19.2f, 8.2f, 8.2f, 6.2f, cGold, tex.brushedMetal, matAlloyGold, yawY = HALF_PI, rollX = -0.52f)
 
-        // 4 oversized knobby off-road wheels with metallic gold beadlock rims & 6 rotating spokes
-        for (fi in 0..1) {
-            val fOff = if (fi == 0) 23.0f else -23.0f
+        // 4 oversized chunky off-road rounded wheels with metallic gold beadlock rims & 6 rotating spokes
+        for (fi in axlesBuggy.indices) {
+            val fOff = axlesBuggy[fi]
             val st = if (fi == 0) steer else 0f
-            for (side in floatArrayOf(-1f, 1f)) {
+            for (side in sides) {
                 drawDetailedWheel(
-                    ops, box, cyl, tex,
+                    ops, box, wheel, tex,
                     x, y, ang,
                     fOff, side * 22.8f, 10.6f,
                     radius = 10.6f, width = 9.2f, sideSign = side,
@@ -542,13 +548,14 @@ internal object VehicleDrawers {
     }
 
     /**
-     * Renders a genuine round pneumatic wheel with deep tread, rounded sidewall shoulders,
-     * metallic rim lip, brake rotor & caliper, and rotating spokes/hub.
+     * Renders a genuine round pneumatic wheel using the reusable Z-axis horizontal wheel mesh:
+     * deep tread, rounded sidewall shoulders, metallic alloy hubcap rim, brake rotor & caliper,
+     * and rotating spokes/hub.
      */
     private fun drawDetailedWheel(
         ops: VehicleDrawOps,
         box: GpuMesh,
-        cyl: GpuMesh,
+        wheel: GpuMesh,
         tex: ProceduralTextures,
         ox: Float, oz: Float, ang: Float,
         f: Float, r: Float, y: Float,
@@ -559,42 +566,43 @@ internal object VehicleDrawers {
         isMoped: Boolean = false,
     ) {
         val dia = radius * 2f
-        // Main rubber tire tread band (rotates around axle!)
+        val rollAng = -spin
+        // Main rubber tire tread band (rotates forward around local Z axle!)
         ops.drawPart(
-            cyl, ox, oz, ang, f, r, y,
-            dia, width, dia,
+            wheel, ox, oz, ang, f, r, y,
+            dia, dia, width,
             cTire, tex.tireTread, matTire,
-            rollX = HALF_PI, yawY = steer, spinY = spin,
+            pitchZ = rollAng, yawY = steer,
         )
         // Rounded pneumatic sidewall shoulder ring
         ops.drawPart(
-            cyl, ox, oz, ang, f, r, y,
-            dia * 0.88f, width * 1.05f, dia * 0.88f,
+            wheel, ox, oz, ang, f, r, y,
+            dia * 0.88f, dia * 0.88f, width * 1.05f,
             cSidewall, tex.stucco, matRubber,
-            rollX = HALF_PI, yawY = steer, spinY = spin,
+            pitchZ = rollAng, yawY = steer,
         )
-        // Metallic outer wheel rim hoop
+        // Metallic outer alloy wheel rim hoop
         val rimRatio = if (isMoped) 0.72f else 0.58f
         ops.drawPart(
-            cyl, ox, oz, ang, f, r, y,
-            dia * rimRatio, width * 1.08f, dia * rimRatio,
+            wheel, ox, oz, ang, f, r, y,
+            dia * rimRatio, dia * rimRatio, width * 1.08f,
             rimCol, tex.brushedMetal, rimMat,
-            rollX = HALF_PI, yawY = steer, spinY = spin,
+            pitchZ = rollAng, yawY = steer,
         )
         // Recessed dark inner rim barrel (gives deep-dish wheel depth)
         ops.drawPart(
-            cyl, ox, oz, ang, f, r, y,
-            dia * (rimRatio - 0.10f), width * 1.11f, dia * (rimRatio - 0.10f),
+            wheel, ox, oz, ang, f, r, y,
+            dia * (rimRatio - 0.10f), dia * (rimRatio - 0.10f), width * 1.11f,
             cInterior, tex.stucco, matRubber,
-            rollX = HALF_PI, yawY = steer, spinY = spin,
+            pitchZ = rollAng, yawY = steer,
         )
         // Optional visible steel brake disc rotor & red caliper behind spokes
         if (hasDisc) {
             ops.drawPart(
-                cyl, ox, oz, ang, f, r + sideSign * (width * 0.18f), y,
-                dia * 0.38f, width * 0.32f, dia * 0.38f,
+                wheel, ox, oz, ang, f, r + sideSign * (width * 0.18f), y,
+                dia * 0.38f, dia * 0.38f, width * 0.32f,
                 cRotor, tex.brushedMetal, matBrakeDisc,
-                rollX = HALF_PI, yawY = steer, spinY = spin,
+                pitchZ = rollAng, yawY = steer,
             )
             ops.drawPart(
                 box, ox, oz, ang, f - radius * 0.22f, r + sideSign * (width * 0.24f), y + radius * 0.18f,
@@ -603,26 +611,26 @@ internal object VehicleDrawers {
                 yawY = steer,
             )
         }
-        // Rotating metallic alloy spokes / moped wire spokes
+        // Rotating metallic alloy spokes / moped wire spokes in the X-Y wheel plane
         val spokeFace = if (isMoped) r else r + sideSign * (width * 0.53f)
         val spokeThick = if (isMoped) radius * 0.08f else radius * 0.16f
         val spokeLen = dia * (rimRatio - 0.06f)
         val spokeDepth = if (isMoped) width * 0.58f else width * 0.16f
         for (i in 0 until spokeCount) {
-            val spAng = spin + i.toFloat() * (PI.toFloat() / spokeCount)
+            val spAng = rollAng + i.toFloat() * (PI.toFloat() / spokeCount)
             ops.drawPart(
                 box, ox, oz, ang, f, spokeFace, y,
-                spokeThick, spokeDepth, spokeLen,
+                spokeLen, spokeThick, spokeDepth,
                 rimCol, tex.brushedMetal, rimMat,
-                rollX = HALF_PI, yawY = steer, spinY = spAng,
+                pitchZ = spAng, yawY = steer,
             )
         }
-        // Center axle hub & lug cap
+        // Center metallic axle hubcap & lug cap
         ops.drawPart(
-            cyl, ox, oz, ang, f, r, y,
-            dia * 0.20f, width * 1.24f, dia * 0.20f,
+            wheel, ox, oz, ang, f, r, y,
+            dia * 0.20f, dia * 0.20f, width * 1.24f,
             if (isMoped) cDarkSteel else rimCol, tex.brushedMetal, if (isMoped) matDarkSteel else rimMat,
-            rollX = HALF_PI, yawY = steer, spinY = spin,
+            pitchZ = rollAng, yawY = steer,
         )
     }
 }

@@ -32,6 +32,7 @@ class GameEngine(
     var zoneTick: Float = 0f
 
     val houses = ArrayList<House>()
+    val huts = ArrayList<Hut>()
     val towers = ArrayList<Tower>()
     val containers = ArrayList<ShippingContainer>()
     val trees = ArrayList<Tree>()
@@ -126,6 +127,9 @@ class GameEngine(
         for (o in houses) {
             if (x > o.x - pad && x < o.x + o.w + pad && y > o.y - pad && y < o.y + o.h + pad) return true
         }
+        for (o in huts) {
+            if (x > o.x - pad && x < o.x + o.w + pad && y > o.y - pad && y < o.y + o.h + pad) return true
+        }
         for (o in towers) {
             if (x > o.x - pad && x < o.x + o.w + pad && y > o.y - pad && y < o.y + o.h + pad) return true
         }
@@ -165,7 +169,7 @@ class GameEngine(
     }
 
     private fun buildWorld() {
-        houses.clear(); towers.clear(); containers.clear(); trees.clear()
+        houses.clear(); huts.clear(); towers.clear(); containers.clear(); trees.clear()
         bushes.clear(); rocks.clear(); fences.clear(); mountains.clear()
         vehicles.clear(); pickups.clear()
         val c = GameConst.HALF_MAP
@@ -198,35 +202,56 @@ class GameEngine(
             floatArrayOf(0.42f, 0.40f, 0.35f),
             floatArrayOf(0.28f, 0.34f, 0.36f),
         )
-        // Two distinct towns separated by ~129m (840 units) of open highway along y = 6400:
-        // - GORARI (west, smaller town: 10 compounds)
-        // - BIKRAMGANJ (east, larger city: 24 compounds)
+        // Expanded compound-block towns separated by wide open highway along y = 6400:
+        // - Exact 44f tight flank alleys between paired houses (players fit, SUVs/Buggies cannot)
+        // - Wide 195-260f main streets & cross-streets for comfortable SUV/Buggy driving
+        // - Clear vehicle pull-off yards and courtyards near each town center
+        // Format: [x, y, w, h, paletteIdx]
         val hSp = arrayOf(
-            // === GORARI (10 houses, x: 2340..4780) ===
-            intArrayOf(2340, 5780, 0), intArrayOf(2920, 5780, 2), intArrayOf(2620, 5180, 1),
-            intArrayOf(3740, 5780, 3), intArrayOf(4340, 5780, 0),
-            intArrayOf(2340, 6660, 2), intArrayOf(2920, 6660, 1), intArrayOf(2620, 7240, 3),
-            intArrayOf(3740, 6660, 0), intArrayOf(4340, 6660, 2),
-            // === BIKRAMGANJ (24 houses, x: 5620..10360 — visibly bigger city) ===
-            // NW quadrant
-            intArrayOf(5620, 5760, 1), intArrayOf(6280, 5760, 0), intArrayOf(7020, 5760, 3),
-            intArrayOf(6280, 4980, 2), intArrayOf(7020, 4980, 1), intArrayOf(7520, 4260, 0),
-            // NE quadrant
-            intArrayOf(8440, 5760, 2), intArrayOf(9180, 5760, 1), intArrayOf(9920, 5760, 0),
-            intArrayOf(8440, 4980, 3), intArrayOf(9180, 4980, 2), intArrayOf(9880, 4260, 1),
-            // SW quadrant
-            intArrayOf(5620, 6660, 3), intArrayOf(6280, 6660, 2), intArrayOf(7020, 6660, 1),
-            intArrayOf(6280, 7420, 0), intArrayOf(7020, 7420, 3), intArrayOf(7460, 8160, 2),
-            // SE quadrant
-            intArrayOf(8440, 6660, 0), intArrayOf(9180, 6660, 3), intArrayOf(9920, 6660, 2),
-            intArrayOf(8440, 7420, 1), intArrayOf(9180, 7420, 0), intArrayOf(9880, 8160, 3),
+            // === GORARI (16 houses, x: 2220..4700, y: 5350..7460) ===
+            // NW block (tight 44f flank alleys + open plaza toward N-S road)
+            intArrayOf(2220, 5880, 360, 330, 0), intArrayOf(2624, 5880, 360, 330, 2),
+            intArrayOf(2220, 5350, 380, 330, 1), intArrayOf(2644, 5350, 340, 330, 3),
+            // NE block
+            intArrayOf(3760, 5880, 360, 330, 3), intArrayOf(4164, 5880, 360, 330, 0),
+            intArrayOf(3760, 5350, 370, 330, 1), intArrayOf(4340, 5350, 360, 330, 2),
+            // SW block
+            intArrayOf(2220, 6590, 360, 330, 2), intArrayOf(2624, 6590, 360, 330, 1),
+            intArrayOf(2220, 7130, 360, 330, 3), intArrayOf(2800, 7130, 380, 330, 0),
+            // SE block
+            intArrayOf(3760, 6590, 360, 330, 0), intArrayOf(4164, 6590, 360, 330, 2),
+            intArrayOf(3760, 7130, 380, 330, 1), intArrayOf(4184, 7130, 360, 330, 3),
+
+            // === BIKRAMGANJ (32 houses, x: 5820..10408, y: 4620..8160) ===
+            // NW quadrant (9 houses)
+            intArrayOf(5820, 5880, 380, 330, 1), intArrayOf(6244, 5880, 360, 330, 0),
+            intArrayOf(6840, 5880, 380, 330, 3), intArrayOf(7264, 5880, 360, 330, 2),
+            intArrayOf(5820, 5280, 360, 340, 2), intArrayOf(6400, 5280, 360, 340, 1),
+            intArrayOf(6804, 5280, 360, 340, 0), intArrayOf(7400, 5280, 380, 340, 3),
+            intArrayOf(6804, 4620, 370, 340, 1),
+            // NE quadrant (8 houses)
+            intArrayOf(8600, 5880, 360, 330, 2), intArrayOf(9004, 5880, 380, 330, 1),
+            intArrayOf(9624, 5880, 360, 330, 0), intArrayOf(10028, 5880, 380, 330, 3),
+            intArrayOf(8600, 5280, 370, 340, 3), intArrayOf(9200, 5280, 360, 340, 2),
+            intArrayOf(9604, 5280, 360, 340, 1), intArrayOf(8600, 4620, 380, 340, 0),
+            // SW quadrant (8 houses)
+            intArrayOf(5820, 6590, 370, 330, 3), intArrayOf(6234, 6590, 360, 330, 2),
+            intArrayOf(6840, 6590, 380, 330, 1), intArrayOf(7264, 6590, 360, 330, 0),
+            intArrayOf(6040, 7180, 370, 340, 0), intArrayOf(6454, 7180, 360, 340, 3),
+            intArrayOf(7220, 7180, 380, 340, 2), intArrayOf(7220, 7820, 380, 340, 1),
+            // SE quadrant (7 houses)
+            intArrayOf(8600, 6590, 370, 330, 0), intArrayOf(9014, 6590, 370, 330, 3),
+            intArrayOf(9624, 6590, 380, 330, 2), intArrayOf(10048, 6590, 360, 330, 1),
+            intArrayOf(8600, 7180, 360, 340, 1), intArrayOf(9004, 7180, 360, 340, 0),
+            intArrayOf(8600, 7820, 380, 340, 3),
         )
         for ((i, s) in hSp.withIndex()) {
-            val hw = rnd(340f, 440f)
-            val hh = rnd(310f, 400f)
             val hx = s[0].toFloat()
             val hy = s[1].toFloat()
-            val pal = s[2]
+            val hw = s[2].toFloat()
+            val hh = s[3].toFloat()
+            val pal = s[4]
+            val baseY = terrainHeight(hx + hw * 0.5f, hy)
             houses.add(
                 House(
                     x = hx, y = hy, w = hw, h = hh, wallT = 16f, doorW = 104f,
@@ -236,35 +261,87 @@ class GameEngine(
                         Pillar(hx + hw * 0.50f, hy + hh * 0.64f, 30f, 26f),
                     ),
                     wallColor = wallPal[pal], roofColor = roofPal[pal],
+                    baseY = baseY,
                 )
             )
-            pickups.add(Pickup(hx + hw * 0.34f, hy + hh * 0.42f, 4f, rollLoot(false), false))
-            pickups.add(Pickup(hx + hw * 0.38f, hy + hh * 0.50f, GameConst.FLOOR_HEIGHT + 4f, rollLoot(true), true))
+            pickups.add(Pickup(hx + hw * 0.34f, hy + hh * 0.42f, baseY + 4f, rollLoot(false), false))
+            pickups.add(Pickup(hx + hw * 0.38f, hy + hh * 0.50f, baseY + GameConst.FLOOR_HEIGHT + 4f, rollLoot(true), true))
             pickups.add(
                 Pickup(
-                    hx + hw * 0.46f, hy + hh * 0.46f, GameConst.ROOF_HEIGHT + 4f,
+                    hx + hw * 0.46f, hy + hh * 0.46f, baseY + GameConst.ROOF_HEIGHT + 4f,
                     if (i % 3 == 0) "w4" else rollLoot(true), true,
                 )
             )
         }
-        cachedMinimapHouses = houses.map { MinimapHouse(it.x, it.y, it.w, it.h) }
+
+        // 12 small weathered rural huts scattered on hillsides, outer dirt edges & meadows outside towns
+        // Format: [x, y, w, h, style]
+        val hutSp = arrayOf(
+            intArrayOf(1520, 5120, 146, 130, 0), // Far NW coastal hillside
+            intArrayOf(2420, 3860, 152, 136, 1), // North of Gorari meadow
+            intArrayOf(4420, 3680, 142, 128, 2), // NE ridge above Gorari
+            intArrayOf(5280, 4420, 156, 138, 1), // Mid-map valley pass
+            intArrayOf(6480, 2720, 148, 132, 0), // High northern hills
+            intArrayOf(9320, 2840, 158, 140, 2), // NE hillside camp
+            intArrayOf(11280, 4960, 144, 128, 1), // Far eastern ridge
+            intArrayOf(11420, 7680, 152, 136, 0), // SE meadow
+            intArrayOf(9240, 9620, 148, 134, 2), // South ridge below Bikramganj
+            intArrayOf(6180, 9480, 156, 138, 1), // SW outer valley
+            intArrayOf(4620, 8680, 146, 132, 0), // Mid-south hillside overlooking Gorari
+            intArrayOf(1880, 8140, 154, 136, 2), // Far SW outer edge
+        )
+        for ((hi, hs) in hutSp.withIndex()) {
+            val hx = hs[0].toFloat()
+            val hy = hs[1].toFloat()
+            val hw = hs[2].toFloat()
+            val hh = hs[3].toFloat()
+            val baseY = terrainHeight(hx + hw * 0.5f, hy)
+            huts.add(
+                Hut(
+                    x = hx, y = hy, w = hw, h = hh,
+                    wallT = 10f, doorW = 54f, height = 56f,
+                    baseY = baseY, style = hs[4],
+                )
+            )
+            val insideLoot = rollLoot(hi % 4 == 0)
+            pickups.add(
+                Pickup(
+                    hx + hw * 0.5f, hy + hh * 0.56f, baseY + 6f, insideLoot,
+                    insideLoot == "w3" || insideLoot == "w4" || insideLoot == "v3" || insideLoot == "h3",
+                )
+            )
+            if (hi % 3 != 2) {
+                val ox = hx + hw * 0.5f + rnd(-22f, 22f)
+                val oy = hy - 38f
+                val extLoot = if (hi % 2 == 0) "am" else "med"
+                pickups.add(Pickup(ox, oy, terrainHeight(ox, oy) + 4f, extLoot, false))
+            }
+        }
+
+        cachedMinimapHouses = houses.map { MinimapHouse(it.x, it.y, it.w, it.h) } +
+            huts.map { MinimapHouse(it.x, it.y, it.w, it.h) }
 
         val tSp = arrayOf(
             // Gorari lookout towers
-            intArrayOf(3160, 4960), intArrayOf(4060, 7280),
-            // Bikramganj city watchtowers
-            intArrayOf(7960, 5600), intArrayOf(8460, 6980), intArrayOf(5820, 4740),
-            intArrayOf(10220, 4780), intArrayOf(6920, 8220), intArrayOf(9780, 7640),
+            intArrayOf(3160, 5020), intArrayOf(4680, 7080),
+            // Bikramganj city watchtowers (placed cleanly in open courtyards/corners)
+            intArrayOf(7860, 5600), intArrayOf(8340, 6960), intArrayOf(5640, 4760),
+            intArrayOf(10260, 4780), intArrayOf(6680, 8180), intArrayOf(9660, 7820),
             // Outer countryside towers
             intArrayOf(1650, 6220), intArrayOf(11340, 6220),
         )
         for (s in tSp) {
             val sh = rnd(0.34f, 0.46f)
+            val tw = rnd(110f, 145f)
+            val th = rnd(110f, 145f)
+            val tx = s[0].toFloat()
+            val ty = s[1].toFloat()
             towers.add(
                 Tower(
-                    x = s[0].toFloat(), y = s[1].toFloat(),
-                    w = rnd(110f, 145f), h = rnd(110f, 145f), height = rnd(185f, 300f),
+                    x = tx, y = ty,
+                    w = tw, h = th, height = rnd(185f, 300f),
                     color = floatArrayOf(sh * 0.94f, sh, sh * 1.08f),
+                    baseY = terrainHeight(tx + tw * 0.5f, ty + th * 0.5f),
                 )
             )
         }
@@ -287,6 +364,7 @@ class GameEngine(
                     if (horiz) 52f else 128f,
                     if (i % 5 == 0) 84f else 46f,
                     cCols[i % 4],
+                    baseY = terrainHeight(cx, cy),
                 )
             )
         }
@@ -331,17 +409,20 @@ class GameEngine(
         addV(5320f, 6340f, VehicleKind.MARUTI)
         addV(5080f, 6460f, VehicleKind.XL100)
         addV(5440f, 6470f, VehicleKind.BUGGY)
-        // Gorari vehicles
+        // Gorari vehicles (roundabout & central pull-off courtyards)
         addV(3480f, 6280f, VehicleKind.XL100)
         addV(3620f, 6500f, VehicleKind.MARUTI)
-        addV(2960f, 6360f, VehicleKind.BUGGY)
-        // Bikramganj vehicles
+        addV(3180f, 5800f, VehicleKind.BUGGY)
+        addV(4260f, 5740f, VehicleKind.MARUTI)
+        // Bikramganj vehicles (highway, central pull-off yards & wide avenues)
         addV(7940f, 6350f, VehicleKind.MARUTI)
         addV(8420f, 6450f, VehicleKind.XL100)
-        addV(8200f, 5920f, VehicleKind.BUGGY)
-        addV(8200f, 6940f, VehicleKind.MARUTI)
-        addV(9420f, 6350f, VehicleKind.XL100)
-        addV(6720f, 6460f, VehicleKind.BUGGY)
+        addV(7840f, 6000f, VehicleKind.BUGGY)
+        addV(8440f, 5940f, VehicleKind.MARUTI)
+        addV(9490f, 6350f, VehicleKind.XL100)
+        addV(6710f, 6460f, VehicleKind.BUGGY)
+        addV(7800f, 7250f, VehicleKind.MARUTI)
+        addV(9580f, 7260f, VehicleKind.BUGGY)
         val kinds = VehicleKind.entries
         for (i in 0 until 44) {
             val vx = rnd(800f, map - 800f)
@@ -375,12 +456,17 @@ class GameEngine(
             val ly = rnd(520f, map - 520f)
             if (!blocked(lx, ly, 16f)) {
                 val lt = rollLoot(false)
-                pickups.add(Pickup(lx, ly, 4f, lt, lt == "w3" || lt == "w4" || lt == "v2" || lt == "v3"))
+                pickups.add(
+                    Pickup(
+                        lx, ly, terrainHeight(lx, ly) + 4f, lt,
+                        lt == "w3" || lt == "w4" || lt == "v2" || lt == "v3",
+                    )
+                )
             }
         }
-        pickups.add(Pickup(5240f, 6290f, 4f, "w3", true))
-        pickups.add(Pickup(5180f, 6460f, 4f, "v2", true))
-        pickups.add(Pickup(5290f, 6440f, 4f, "med", false))
+        pickups.add(Pickup(5240f, 6290f, terrainHeight(5240f, 6290f) + 4f, "w3", true))
+        pickups.add(Pickup(5180f, 6460f, terrainHeight(5180f, 6460f) + 4f, "v2", true))
+        pickups.add(Pickup(5290f, 6440f, terrainHeight(5290f, 6440f) + 4f, "med", false))
     }
 
     private fun spawnPlayers() {
@@ -419,7 +505,9 @@ class GameEngine(
                 pl.armor = 25f
                 pl.vestTier = 1
             }
+            pl.py = terrainHeight(pl.x, pl.y)
             resolve(pl)
+            pl.py = floorAt(pl.x, pl.y, terrainHeight(pl.x, pl.y) + 8f)
             players.add(pl)
         }
         player = players.firstOrNull()
@@ -573,7 +661,7 @@ class GameEngine(
             p.vehicle = null
             p.x = currentV.x + cos(currentV.ang + 1.57f) * 40f
             p.y = currentV.y + sin(currentV.ang + 1.57f) * 40f
-            p.py = 0f
+            p.py = floorAt(p.x, p.y, terrainHeight(p.x, p.y) + 6f)
             resolve(p)
             showToast("EXITED ${currentV.kind.label}")
             return@synchronized
@@ -689,42 +777,66 @@ class GameEngine(
     fun floorAt(x: Float, y: Float, py: Float): Float {
         for (h in houses) {
             if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
+                val base = h.baseY
                 if (abs(x - h.stairX) <= 36f && y >= h.stairY1 && y <= h.stairY2 + h.landingLen) {
                     val sh = if (y > h.stairY2) GameConst.FLOOR_HEIGHT
                     else ((y - h.stairY1) / max(1f, h.stairY2 - h.stairY1)) * GameConst.FLOOR_HEIGHT
-                    val target = if (py >= GameConst.FLOOR_HEIGHT - 16f) GameConst.FLOOR_HEIGHT + sh else sh
+                    val target = base + if (py >= base + GameConst.FLOOR_HEIGHT - 16f) GameConst.FLOOR_HEIGHT + sh else sh
                     if (sh > 2f && py >= target - 24f) return target
                 }
-                if (py >= GameConst.ROOF_HEIGHT - 18f) return GameConst.ROOF_HEIGHT
-                if (py >= GameConst.FLOOR_HEIGHT - 18f) return GameConst.FLOOR_HEIGHT
-                return 0f
+                if (py >= base + GameConst.ROOF_HEIGHT - 18f) return base + GameConst.ROOF_HEIGHT
+                if (py >= base + GameConst.FLOOR_HEIGHT - 18f) return base + GameConst.FLOOR_HEIGHT
+                return base
             }
         }
-        return 0f
+        for (hut in huts) {
+            if (x >= hut.x && x <= hut.x + hut.w && y >= hut.y && y <= hut.y + hut.h) {
+                if (py >= hut.baseY + hut.height - 10f) return hut.baseY + hut.height
+                return hut.baseY + 2f
+            }
+        }
+        return terrainHeight(x, y)
     }
 
     private fun hitsSolid(x: Float, y: Float, z: Float): Boolean {
         for (t in towers) {
-            if (x > t.x && x < t.x + t.w && y > t.y && y < t.y + t.h && z < t.height) return true
+            if (x > t.x && x < t.x + t.w && y > t.y && y < t.y + t.h && z >= t.baseY - 24f && z < t.baseY + t.height) return true
         }
         for (c in containers) {
             if (x > c.x - c.w * 0.5f && x < c.x + c.w * 0.5f &&
-                y > c.y - c.h * 0.5f && y < c.y + c.h * 0.5f && z < c.height
+                y > c.y - c.h * 0.5f && y < c.y + c.h * 0.5f && z >= c.baseY - 8f && z < c.baseY + c.height
             ) return true
         }
         for (r in rocks) {
-            if (z < r.h && hypot(x - r.x, y - r.y) < r.r * 0.85f) return true
+            val gy = terrainHeight(r.x, r.y)
+            if (z >= gy - 8f && z < gy + r.h && hypot(x - r.x, y - r.y) < r.r * 0.85f) return true
         }
         for (h in houses) {
             if (x < h.x || x > h.x + h.w || y < h.y || y > h.y + h.h) continue
-            if (abs(z - GameConst.FLOOR_HEIGHT) < 4f || abs(z - GameConst.ROOF_HEIGHT) < 4f) return true
-            if (z < GameConst.ROOF_HEIGHT) {
+            val rz = z - h.baseY
+            if (rz < -4f) continue
+            if (abs(rz - GameConst.FLOOR_HEIGHT) < 4f || abs(rz - GameConst.ROOF_HEIGHT) < 4f) return true
+            if (rz < GameConst.ROOF_HEIGHT) {
                 val mx = h.x + h.w * 0.5f
                 val my = h.y + h.h * 0.5f
-                if (y < h.y + h.wallT && !(z < GameConst.FLOOR_HEIGHT * 0.88f && abs(x - mx) < h.doorW * 0.5f)) return true
+                if (y < h.y + h.wallT && !(rz < GameConst.FLOOR_HEIGHT * 0.88f && abs(x - mx) < h.doorW * 0.5f)) return true
                 if (y > h.y + h.h - h.wallT || x < h.x + h.wallT) return true
-                if (x > h.x + h.w - h.wallT && !(z < GameConst.FLOOR_HEIGHT * 0.88f && abs(y - my) < h.doorW * 0.45f)) return true
+                if (x > h.x + h.w - h.wallT && !(rz < GameConst.FLOOR_HEIGHT * 0.88f && abs(y - my) < h.doorW * 0.45f)) return true
             }
+        }
+        for (hut in huts) {
+            if (x < hut.x || x > hut.x + hut.w || y < hut.y || y > hut.y + hut.h) continue
+            val rz = z - hut.baseY
+            if (rz < -10f || rz > hut.height + 12f) continue
+            if (rz >= hut.height - 2f) return true
+            val mx = hut.x + hut.w * 0.5f
+            val my = hut.y + hut.h * 0.5f
+            // Front wall (doorway cutout)
+            if (y < hut.y + hut.wallT && !(rz < hut.height * 0.78f && abs(x - mx) < hut.doorW * 0.5f)) return true
+            // Back & right walls
+            if (y > hut.y + hut.h - hut.wallT || x > hut.x + hut.w - hut.wallT) return true
+            // Left wall (window cutout lets bullets pass through)
+            if (x < hut.x + hut.wallT && !(rz in 18f..40f && abs(y - my) < 18f)) return true
         }
         return false
     }
@@ -822,6 +934,9 @@ class GameEngine(
                 if (pushVehicleRect(v, pil.x, pil.y, pil.w, pil.h)) hit = true
             }
         }
+        for (hut in huts) {
+            if (pushVehicleRect(v, hut.x, hut.y, hut.w, hut.h)) hit = true
+        }
         for (f in fences) {
             if (pushVehicleRect(v, f.x, f.y, f.w, f.h)) hit = true
         }
@@ -855,10 +970,10 @@ class GameEngine(
         }
         for (t in towers) pushRect(p, t.x, t.y, t.w, t.h)
         for (ct in containers) {
-            if (p.py < ct.height - 6f) pushRect(p, ct.x - ct.w * 0.5f, ct.y - ct.h * 0.5f, ct.w, ct.h)
+            if (p.py < ct.baseY + ct.height - 6f) pushRect(p, ct.x - ct.w * 0.5f, ct.y - ct.h * 0.5f, ct.w, ct.h)
         }
         for (h in houses) {
-            if (p.py < GameConst.FLOOR_HEIGHT - 8f) {
+            if (p.py < h.baseY + GameConst.FLOOR_HEIGHT - 8f) {
                 val mx = h.x + h.w * 0.5f
                 val my = h.y + h.h * 0.5f
                 pushRect(p, h.x, h.y, mx - h.doorW * 0.5f - h.x, h.wallT)
@@ -870,8 +985,19 @@ class GameEngine(
                 for (pil in h.pillars) pushRect(p, pil.x, pil.y, pil.w, pil.h)
             }
         }
+        for (hut in huts) {
+            if (p.py < hut.baseY + hut.height - 8f) {
+                val mx = hut.x + hut.w * 0.5f
+                pushRect(p, hut.x, hut.y, mx - hut.doorW * 0.5f - hut.x, hut.wallT)
+                pushRect(p, mx + hut.doorW * 0.5f, hut.y, hut.x + hut.w - (mx + hut.doorW * 0.5f), hut.wallT)
+                pushRect(p, hut.x, hut.y + hut.h - hut.wallT, hut.w, hut.wallT)
+                pushRect(p, hut.x, hut.y, hut.wallT, hut.h)
+                pushRect(p, hut.x + hut.w - hut.wallT, hut.y, hut.wallT, hut.h)
+            }
+        }
         for (f in fences) {
-            if (p.py < f.tall - 6f) pushRect(p, f.x, f.y, f.w, f.h)
+            val fGy = terrainHeight(f.x + f.w * 0.5f, f.y + f.h * 0.5f)
+            if (p.py < fGy + f.tall - 6f) pushRect(p, f.x, f.y, f.w, f.h)
         }
         p.x = p.x.coerceIn(36f, GameConst.MAP - 36f)
         p.y = p.y.coerceIn(36f, GameConst.MAP - 36f)
@@ -1102,7 +1228,7 @@ class GameEngine(
             pt.vz -= pt.gravity * dt
             pt.x += pt.vx * dt
             pt.y += pt.vy * dt
-            pt.z = max(1f, pt.z + pt.vz * dt)
+            pt.z = max(terrainHeight(pt.x, pt.y) + 1f, pt.z + pt.vz * dt)
         }
 
         if (phase != GamePhase.PLAY || settingsOpen) return@synchronized
@@ -1185,9 +1311,10 @@ class GameEngine(
         for (sd in drops) {
             if (!sd.landed) {
                 sd.z -= 48f * dt
-                if (sd.z <= 0f) {
-                    sd.z = 0f; sd.landed = true
-                    burst(sd.x, sd.y, 12f, 14, 0.9f, 0.25f, 0.2f, 80f)
+                val sdGround = terrainHeight(sd.x, sd.y)
+                if (sd.z <= sdGround) {
+                    sd.z = sdGround; sd.landed = true
+                    burst(sd.x, sd.y, sdGround + 12f, 14, 0.9f, 0.25f, 0.2f, 80f)
                 }
             } else if (!sd.opened) {
                 sd.smokeTimer -= dt
@@ -1195,7 +1322,7 @@ class GameEngine(
                     sd.smokeTimer = 0.14f
                     particles.add(
                         Particle(
-                            x = sd.x + rnd(-4f, 4f), y = sd.y + rnd(-4f, 4f), z = 26f,
+                            x = sd.x + rnd(-4f, 4f), y = sd.y + rnd(-4f, 4f), z = sd.z + 26f,
                             vx = rnd(-7f, 7f), vy = rnd(-7f, 7f), vz = rnd(68f, 92f),
                             size = 11f, life = 2.2f, maxLife = 2.2f,
                             r = 0.98f, g = 0.22f, b = 0.18f, gravity = 0f,
@@ -1203,11 +1330,11 @@ class GameEngine(
                     )
                 }
                 for (q0 in players) {
-                    if (!q0.dead && !sd.opened && hypot(q0.x - sd.x, q0.y - sd.y) < 42f && q0.py < 24f) {
+                    if (!q0.dead && !sd.opened && hypot(q0.x - sd.x, q0.y - sd.y) < 42f && abs(q0.py - sd.z) < 28f) {
                         sd.opened = true
-                        pickups.add(Pickup(sd.x + 28f, sd.y, 4f, "w4", true))
-                        pickups.add(Pickup(sd.x - 28f, sd.y, 4f, "v3", true))
-                        pickups.add(Pickup(sd.x, sd.y + 28f, 4f, "h3", true))
+                        pickups.add(Pickup(sd.x + 28f, sd.y, terrainHeight(sd.x + 28f, sd.y) + 4f, "w4", true))
+                        pickups.add(Pickup(sd.x - 28f, sd.y, terrainHeight(sd.x - 28f, sd.y) + 4f, "v3", true))
+                        pickups.add(Pickup(sd.x, sd.y + 28f, terrainHeight(sd.x, sd.y + 28f) + 4f, "h3", true))
                         if (q0.isPlayer) {
                             soundEngine.playTone(620f, 980f, 0.1f, 0.12f)
                             showToast("SUPPLY DROP OPENED!")
@@ -1261,9 +1388,10 @@ class GameEngine(
                 v.wheelSpin += (v.speed * dt) / wheelRad
                 resolveVehicle(v)
                 if (abs(v.speed) > 130f && Random.nextFloat() < 0.45f) {
+                    val dustZ = terrainHeight(v.x - fx * 34f, v.y - fy * 34f) + 6f
                     particles.add(
                         Particle(
-                            x = v.x - fx * 34f, y = v.y - fy * 34f, z = 6f,
+                            x = v.x - fx * 34f, y = v.y - fy * 34f, z = dustZ,
                             vx = rnd(-14f, 14f), vy = rnd(-14f, 14f), vz = rnd(24f, 42f),
                             size = 10f, life = 0.65f, maxLife = 0.65f,
                             r = 0.72f, g = 0.62f, b = 0.48f, gravity = 0f,
@@ -1280,7 +1408,7 @@ class GameEngine(
                         }
                     }
                 }
-                p.x = v.x; p.y = v.y; p.py = 10f; p.ang = v.ang
+                p.x = v.x; p.y = v.y; p.py = terrainHeight(v.x, v.y) + 10f; p.ang = v.ang
             } else {
                 val ml = hypot(sx, sy)
                 if (ml > 1f) { sx /= ml; sy /= ml }
@@ -1298,7 +1426,9 @@ class GameEngine(
                 p.y += my * speed * dt
                 resolve(p)
                 val fl = floorAt(p.x, p.y, p.py)
-                if (p.py > fl || p.vy != 0f) {
+                if (p.vy == 0f && p.py > fl && p.py - fl < 18f) {
+                    p.py = fl
+                } else if (p.py > fl || p.vy != 0f) {
                     p.vy -= 620f * dt
                     p.py += p.vy * dt
                     if (p.py <= fl) { p.py = fl; p.vy = 0f }
@@ -1394,6 +1524,8 @@ class GameEngine(
             b.airBlend += (0f - b.airBlend) * min(1f, 10f * dt)
             b.stepPhase += bMove * dt * 8.2f
             resolve(b)
+            val bfl = floorAt(b.x, b.y, b.py)
+            if (b.py <= bfl + 14f) b.py = bfl else b.py = max(bfl, b.py - 320f * dt)
             if (bMove > 0.2f && !p.dead && botStepCd <= 0f) {
                 val bStep = (b.stepPhase / 3.14159f).toInt()
                 val dp = hypot(b.x - p.x, b.y - p.y)
@@ -1472,8 +1604,13 @@ class GameEngine(
             val dx = bu.vx * dt; val dy = bu.vy * dt; val dz = bu.vz * dt
             bu.x += dx; bu.y += dy; bu.z += dz
             bu.life -= hypot3(dx, dy, dz)
-            var gone = bu.life <= 0f || bu.z < 0f || bu.x < 0f || bu.y < 0f ||
+            val groundZ = terrainHeight(bu.x, bu.y)
+            val hitTerrain = bu.z < groundZ
+            var gone = bu.life <= 0f || hitTerrain || bu.x < 0f || bu.y < 0f ||
                 bu.x > GameConst.MAP || bu.y > GameConst.MAP || hitsSolid(bu.x, bu.y, bu.z)
+            if (hitTerrain) {
+                burst(bu.x, bu.y, groundZ + 2f, 3, 0.62f, 0.54f, 0.38f, 65f)
+            }
             if (!gone) {
                 for (t in players) {
                     if (t.dead || t === bu.owner) continue

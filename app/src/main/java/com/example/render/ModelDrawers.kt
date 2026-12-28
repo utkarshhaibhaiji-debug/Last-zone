@@ -3,8 +3,12 @@ package com.example.render
 import com.example.game.Combatant
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 internal class GpuMesh(val vbo: Int, val vertexCount: Int)
@@ -101,6 +105,9 @@ internal object ModelDrawers {
         tex: ProceduralTextures,
         q: Combatant,
         worldT: Float,
+        groundPitch: Float = 0f,
+        footOffsetL: Float = 0f,
+        footOffsetR: Float = 0f,
     ) {
         val fl = q.hitFlash > 0f
         val mv = q.moveBlend.coerceIn(0f, 1f)
@@ -145,13 +152,16 @@ internal object ModelDrawers {
         // === ROOT JOINT (world position + character heading) ===
         rig.resetRoot(q.x, q.py, q.y, q.ang)
 
-        // === PELVIS BONE (center of mass bob, crouch drop, jump lift, hip twist & sway) ===
+        // === PELVIS BONE (center of mass bob, crouch drop, jump lift, slope counter-drop, hip twist & sway) ===
+        val clampedFootL = footOffsetL.coerceIn(-6.5f, 6.5f)
+        val clampedFootR = footOffsetR.coerceIn(-6.5f, 6.5f)
+        val slopeDrop = max(0f, -min(clampedFootL, clampedFootR)) * 0.55f * (1f - air)
         val strideBob = abs(sinPh) * 1.85f * mv * (1f - air)
         val crouchDrop = crouch * 4.8f
-        val pelvisY = 20.6f + strideBob - crouchDrop + breath * 0.25f * (1f - mv)
+        val pelvisY = 20.6f + strideBob - crouchDrop - slopeDrop + breath * 0.25f * (1f - mv)
         val hipYaw = -sinPh * 0.16f * mv
         val hipRoll = cosPh * 0.06f * mv
-        val hipPitch = -0.06f * mv - 0.18f * crouch - 0.12f * air
+        val hipPitch = -0.06f * mv - 0.18f * crouch - 0.12f * air + groundPitch * 0.28f * (1f - air)
 
         rig.push()
         rig.translate(0f, pelvisY, 0f)
@@ -166,29 +176,40 @@ internal object ModelDrawers {
         drawPart(meshBox, 0f, 0.2f, -7.2f, 4.0f, 3.4f, 2.4f, cVestPouch, tex.camo, matFabric)
         drawPart(meshBox, 0f, -0.4f, 7.2f, 3.6f, 4.2f, 2.2f, cGunBlack, tex.stucco, matLeather)
 
-        // === LEFT & RIGHT LEG BONE CHAINS (Hip -> Thigh -> Knee -> Shin -> Ankle -> Boot) ===
-        fun drawLeg(side: Float, legPhase: Float) {
+        // === LEFT & RIGHT LEG BONE CHAINS (2-bone Law-of-Cosines IK planted on sloped terrain!) ===
+        fun drawLeg(side: Float, legPhase: Float, footGroundDy: Float) {
             val s = sin(legPhase)
             val c = cos(legPhase)
-            // Physiological gait: thigh swings ±0.72 rad, knee only bends BACKWARD (negative rotateZ!)
-            val walkHip = s * (0.68f * mv)
-            val walkKnee = -max(0f, c + 0.15f) * (0.95f * mv) - max(0f, -s) * (0.18f * mv)
-            val walkAnkle = -walkHip * 0.25f - walkKnee * 0.35f
+            val thighLen = 8.8f
+            val shinLen = 8.4f
 
-            val crouchHip = 0.88f * crouch
-            val crouchKnee = -1.42f * crouch
-            val crouchAnkle = 0.56f * crouch
+            // Grounded 2-bone analytical IK foot target relative to hip joint
+            val strideX = s * (8.4f * mv)
+            val strideLift = max(0f, c) * (4.6f * mv)
+            val hipToGround = (pelvisY - 1.5f) - 2.4f // boot sole rests 2.4 below ankle
+            val targetDy = (hipToGround - footGroundDy - strideLift).coerceIn(5.2f, thighLen + shinLen - 0.08f)
+            val reach = hypot(strideX, targetDy).coerceIn(abs(thighLen - shinLen) + 0.4f, thighLen + shinLen - 0.08f)
+            val cosKnee = ((thighLen * thighLen + shinLen * shinLen - reach * reach) /
+                (2f * thighLen * shinLen)).coerceIn(-1f, 1f)
+            val ikKnee = -(PI.toFloat() - acos(cosKnee))
+            val baseDir = atan2(strideX, targetDy)
+            val cosHip = ((thighLen * thighLen + reach * reach - shinLen * shinLen) /
+                (2f * thighLen * reach)).coerceIn(-1f, 1f)
+            val ikHip = baseDir + acos(cosHip)
+            val ikAnkle = -(ikHip + ikKnee) + groundPitch * (1f - max(0f, c) * 0.65f * mv)
 
             val jumpHip = (if (side < 0f) 0.58f else -0.18f) * air
             val jumpKnee = (if (side < 0f) -1.15f else -0.68f) * air
             val jumpAnkle = 0.38f * air
 
-            val hipAng = walkHip * (1f - air) + crouchHip + jumpHip - hipPitch * 0.45f
-            val kneeAng = walkKnee * (1f - air) + crouchKnee + jumpKnee
-            val ankleAng = walkAnkle * (1f - air) + crouchAnkle + jumpAnkle
+            val crouchBlend = crouch * (1f - mv * 0.35f) * (1f - air)
+            val crouchHip = 0.88f * crouchBlend
+            val crouchKnee = -1.42f * crouchBlend
+            val crouchAnkle = 0.56f * crouchBlend
 
-            val thighLen = 8.8f
-            val shinLen = 8.4f
+            val hipAng = ikHip * (1f - air) * (1f - crouchBlend) + crouchHip + jumpHip - hipPitch * 0.65f
+            val kneeAng = ikKnee * (1f - air) * (1f - crouchBlend) + crouchKnee + jumpKnee
+            val ankleAng = ikAnkle * (1f - air) * (1f - crouchBlend) + crouchAnkle + jumpAnkle
 
             rig.push()
             rig.translate(0f, -1.5f, side * 4.0f)
@@ -211,7 +232,7 @@ internal object ModelDrawers {
             // Shin cylinder
             drawPart(meshCylC, 0f, -shinLen * 0.5f, 0f, 4.8f, shinLen + 0.6f, 4.6f, cPants, tex.camo, matFabric)
 
-            // Ankle Joint -> Combat boot (sole rests flush on ground at standing rest!)
+            // Ankle Joint -> Combat boot (sole rests flush on sloped terrain!)
             rig.translate(0f, -shinLen, 0f)
             rig.rotateZ(ankleAng)
             drawPart(meshBox, 0.8f, -0.7f, 0f, 4.8f, 2.4f, 3.6f, cBoot, tex.stucco, matLeather)
@@ -220,8 +241,8 @@ internal object ModelDrawers {
             rig.pop()
         }
 
-        drawLeg(side = -1f, legPhase = ph)
-        drawLeg(side = 1f, legPhase = ph + PI.toFloat())
+        drawLeg(side = -1f, legPhase = ph, footGroundDy = clampedFootL)
+        drawLeg(side = 1f, legPhase = ph + PI.toFloat(), footGroundDy = clampedFootR)
 
         // === SPINE / TORSO BONE (counter-twists against hips, leans into run, recoils & flinches!) ===
         val spineYaw = -hipYaw * 1.15f // stabilizes weapon & chest toward aim direction!

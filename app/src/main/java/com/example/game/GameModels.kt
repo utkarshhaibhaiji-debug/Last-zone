@@ -24,8 +24,8 @@ object GameConst {
     const val ZONE_HOLD = 28f
     const val ZONE_SHRINK = 24f
     val ZONE_RADII = floatArrayOf(6800f, 4400f, 2600f, 1450f, 700f, 220f)
-    val TOWN_GORARI = TownDef("GORARI", ROAD_GORARI_X, ROAD_EW_Y, 1320f, 1320f, major = false)
-    val TOWN_BIKRAMGANJ = TownDef("BIKRAMGANJ", ROAD_BIKRAMGANJ_X, ROAD_EW_Y, 2580f, 2480f, major = true)
+    val TOWN_GORARI = TownDef("GORARI", ROAD_GORARI_X, ROAD_EW_Y, 1480f, 1460f, major = false)
+    val TOWN_BIKRAMGANJ = TownDef("BIKRAMGANJ", ROAD_BIKRAMGANJ_X, ROAD_EW_Y, 2640f, 2500f, major = true)
     val TOWNS = listOf(TOWN_GORARI, TOWN_BIKRAMGANJ)
     val BOT_NAMES = arrayOf(
         "Viper", "Arjun", "Riya", "Kabir", "Sable", "Meera", "Vikram", "Isha",
@@ -125,6 +125,19 @@ class House(
     val pillars: List<Pillar>,
     val wallColor: FloatArray,
     val roofColor: FloatArray,
+    val baseY: Float = 0f,
+)
+
+class Hut(
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    val wallT: Float,
+    val doorW: Float,
+    val height: Float,
+    val baseY: Float,
+    val style: Int,
 )
 
 class Tower(
@@ -134,6 +147,7 @@ class Tower(
     val h: Float,
     val height: Float,
     val color: FloatArray,
+    val baseY: Float = 0f,
 )
 
 class ShippingContainer(
@@ -143,6 +157,7 @@ class ShippingContainer(
     val h: Float,
     val height: Float,
     val color: FloatArray,
+    val baseY: Float = 0f,
 )
 
 class Tree(val x: Float, val y: Float, val r: Float, val pine: Boolean)
@@ -150,6 +165,42 @@ class Rock(val x: Float, val y: Float, val r: Float, val h: Float)
 class Bush(val x: Float, val y: Float, val r: Float)
 class Fence(val x: Float, val y: Float, val w: Float, val h: Float, val tall: Float)
 class Mountain(val x: Float, val y: Float, val rad: Float, val h: Float, val color: FloatArray)
+
+/**
+ * Shared deterministic island elevation used by both GameEngine physics and
+ * BattleGroundRenderer terrain mesh generation so hills, roads, town pads,
+ * players, vehicles, huts, trees, loot, and projectiles all stay grounded.
+ */
+private fun terrainSmooth(edge0: Float, edge1: Float, v: Float): Float {
+    val t = ((v - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+fun terrainHeight(x: Float, z: Float): Float {
+    val nx = x / GameConst.MAP
+    val nz = z / GameConst.MAP
+
+    // Organic domain warp curves valleys, saddles, and ridgelines across the whole island
+    val warpX = PerlinNoise.noise(nx * 2.2f + 3.7f, nz * 2.2f - 1.9f) * 0.22f
+    val warpZ = PerlinNoise.noise(nx * 2.2f - 5.1f, nz * 2.2f + 4.3f) * 0.22f
+    val wx = nx + warpX
+    val wz = nz + warpZ
+
+    // Multi-octave Perlin fBM rolling hills + ridged multifractal crests + micro-undulations
+    val hills = PerlinNoise.fbm(wx * 3.1f + 1.4f, wz * 3.1f + 2.8f, octaves = 5, lacunarity = 2.06f, gain = 0.50f) * 240f
+    val ridges = PerlinNoise.ridged(wx * 3.8f + 11.4f, wz * 3.8f + 5.2f, octaves = 3, lacunarity = 2.15f, gain = 0.46f) * 98f
+    val mounds = PerlinNoise.noise(nx * 8.6f - 2.7f, nz * 8.6f + 6.1f) * 34f
+    val detail = PerlinNoise.noise(nx * 17.5f + 4.2f, nz * 17.5f - 3.8f) * 14f
+
+    // Gentle drop right at the outer ocean rim while keeping inland valleys above sea level
+    val edgeDist = kotlin.math.min(
+        kotlin.math.min(x, GameConst.MAP - x),
+        kotlin.math.min(z, GameConst.MAP - z),
+    )
+    val edgeMask = terrainSmooth(0f, 440f, edgeDist)
+    val raw = (128f + hills + ridges + mounds + detail).coerceAtLeast(4f)
+    return raw * edgeMask
+}
 
 class Vehicle(
     val kind: VehicleKind,
