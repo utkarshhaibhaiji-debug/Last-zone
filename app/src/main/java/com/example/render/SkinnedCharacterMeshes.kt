@@ -6,7 +6,10 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -30,8 +33,8 @@ internal object SkinnedCharacterMeshes {
     )
 
     fun createAll(): LodSet = LodSet(
-        lod0 = buildLod(radSeg = 12, headSeg = 12, includeBootSculpt = true),
-        lod1 = buildLod(radSeg = 7, headSeg = 7, includeBootSculpt = false),
+        lod0 = buildLod(radSeg = 14, headSeg = 14, includeBootSculpt = true),
+        lod1 = buildLod(radSeg = 8, headSeg = 8, includeBootSculpt = false),
     )
 
     private data class RingSpec(
@@ -49,9 +52,9 @@ internal object SkinnedCharacterMeshes {
     )
 
     private fun buildLod(radSeg: Int, headSeg: Int, includeBootSculpt: Boolean): CharacterMeshLod {
-        val torsoVerts = ArrayList<Float>(8192)
-        val pantsVerts = ArrayList<Float>(8192)
-        val skinVerts = ArrayList<Float>(8192)
+        val torsoVerts = ArrayList<Float>(12288)
+        val pantsVerts = ArrayList<Float>(12288)
+        val skinVerts = ArrayList<Float>(10240)
 
         fun pushVert(
             out: ArrayList<Float>,
@@ -116,7 +119,6 @@ internal object SkinnedCharacterMeshes {
             for (ri in 0 until rings.lastIndex) {
                 val r0 = rings[ri]
                 val r1 = rings[ri + 1]
-                // Estimate longitudinal normal tilt between consecutive rings
                 val dCenter = if (axis == 0) r1.cy - r0.cy else r1.cx - r0.cx
                 val dirSign = if (dCenter >= 0f) 1f else -1f
                 val dRad = if (axis == 0) ((r1.rx + r1.rz) - (r0.rx + r0.rz)) * 0.5f else ((r1.ry + r1.rz) - (r0.ry + r0.rz)) * 0.5f
@@ -144,7 +146,6 @@ internal object SkinnedCharacterMeshes {
                         pushVert(out, p[0], p[1], p[2], nx / l, ny / l, nz / l, u, r.vCoord, r.b0, r.b1, r.w0, r.w1)
                     }
 
-                    // CCW outward winding regardless of ascending or descending ring order
                     val flipWind = (axis == 0) xor (dCenter < 0f)
                     if (flipWind) {
                         emit(p0, n0, u0, r0); emit(p2, n2, u0, r1); emit(p1, n1, u1, r0)
@@ -203,7 +204,7 @@ internal object SkinnedCharacterMeshes {
         }
 
         // =====================================================================
-        // 1. TORSO JACKET & UPPER SLEEVES (PELVIS -> SPINE -> CHEST -> ARMS)
+        // 1. ANATOMICAL BONE- & MUSCLE-SCULPTED UPPER BODY (CHEST, RIBS, ABS, BACK, ARMS)
         // =====================================================================
         val pel = SkeletonBones.PELVIS.toFloat()
         val spn = SkeletonBones.SPINE.toFloat()
@@ -214,42 +215,203 @@ internal object SkinnedCharacterMeshes {
         val rUa = SkeletonBones.R_UPPER_ARM.toFloat()
         val rFa = SkeletonBones.R_FOREARM.toFloat()
 
-        // Sculpted athletic jacket torso spanning Pelvis (20.6) -> Spine (22.2) -> Chest (28.0..34.4)
-        addLoftedTube(
-            torsoVerts,
-            listOf(
-                RingSpec(0f, 20.6f, 0f, 4.7f, 0f, 6.4f, 0.00f, pel, spn, 0.70f, 0.30f),
-                RingSpec(0f, 23.0f, 0f, 4.6f, 0f, 6.2f, 0.22f, spn, pel, 0.80f, 0.20f),
-                RingSpec(0f, 26.2f, 0f, 5.1f, 0f, 6.8f, 0.50f, spn, chs, 0.45f, 0.55f),
-                RingSpec(0f, 29.8f, 0f, 5.4f, 0f, 7.5f, 0.76f, chs, spn, 0.90f, 0.10f),
-                RingSpec(0f, 33.2f, 0f, 5.0f, 0f, 7.6f, 0.94f, chs, chs, 1.00f, 0.00f),
-                RingSpec(0f, 34.4f, 0f, 3.6f, 0f, 4.2f, 1.00f, chs, hed, 0.85f, 0.15f),
-            ),
-            seg = radSeg,
-            axis = 0,
-        )
+        fun gauss(v: Float, c: Float, w: Float): Float {
+            val d = (v - c) / w
+            return exp(-d * d)
+        }
 
-        // Left & Right Sleeves seamlessly weighted from Chest shoulder cap -> Upper Arm -> Elbow blend
-        fun buildSleeve(side: Float, shoulderX: Float, armLen: Float, upperB: Float, foreB: Float) {
+        fun smoothBand(v: Float, lo: Float, hi: Float, edge: Float): Float {
+            val t0 = ((v - (lo - edge)) / max(0.001f, edge * 2f)).coerceIn(0f, 1f)
+            val t1 = (((hi + edge) - v) / max(0.001f, edge * 2f)).coerceIn(0f, 1f)
+            val s0 = t0 * t0 * (3f - 2f * t0)
+            val s1 = t1 * t1 * (3f - 2f * t1)
+            return s0 * s1
+        }
+
+        fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+        // Sculpted muscular torso spanning pelvis (20.2) -> ribcage/abs -> pectorals/clavicles -> neck (34.4)
+        run {
+            val torsoRows = if (radSeg >= 12) 16 else 10
+            val torsoSeg = if (radSeg >= 12) 28 else 16
+            val yMin = 20.2f
+            val yMax = 34.4f
+
+            val pos = Array(torsoRows) { Array(torsoSeg) { FloatArray(3) } }
+            val nrm = Array(torsoRows) { Array(torsoSeg) { FloatArray(3) } }
+            val b0Arr = FloatArray(torsoRows)
+            val b1Arr = FloatArray(torsoRows)
+            val w0Arr = FloatArray(torsoRows)
+            val w1Arr = FloatArray(torsoRows)
+            val vArr = FloatArray(torsoRows)
+
+            val stopsT = floatArrayOf(0.00f, 0.25f, 0.54f, 0.78f, 0.90f, 1.00f)
+            val stopsRx = floatArrayOf(4.55f, 4.00f, 4.65f, 4.85f, 3.95f, 2.55f)
+            val stopsRz = floatArrayOf(6.10f, 5.35f, 6.85f, 7.65f, 6.50f, 2.55f)
+            val stopsCx = floatArrayOf(0.00f, 0.05f, 0.25f, 0.20f, 0.15f, 0.15f)
+
+            fun sampleProfile(t: Float, vals: FloatArray): Float {
+                for (k in 0 until stopsT.lastIndex) {
+                    if (t <= stopsT[k + 1] || k == stopsT.lastIndex - 1) {
+                        val lt = ((t - stopsT[k]) / max(0.0001f, stopsT[k + 1] - stopsT[k])).coerceIn(0f, 1f)
+                        return lerp(vals[k], vals[k + 1], lt)
+                    }
+                }
+                return vals.last()
+            }
+
+            for (ri in 0 until torsoRows) {
+                val t = ri.toFloat() / (torsoRows - 1)
+                val y = lerp(yMin, yMax, t)
+                vArr[ri] = t
+
+                // Smooth skeletal DQS bone weights across Pelvis -> Spine -> Chest -> Head
+                when {
+                    y <= 22.0f -> {
+                        val k = ((y - 20.2f) / 1.8f).coerceIn(0f, 1f)
+                        b0Arr[ri] = pel; b1Arr[ri] = spn
+                        w0Arr[ri] = lerp(0.84f, 0.45f, k); w1Arr[ri] = 1f - w0Arr[ri]
+                    }
+                    y <= 27.6f -> {
+                        val k = ((y - 22.0f) / 5.6f).coerceIn(0f, 1f)
+                        b0Arr[ri] = spn; b1Arr[ri] = chs
+                        w0Arr[ri] = lerp(0.88f, 0.20f, k); w1Arr[ri] = 1f - w0Arr[ri]
+                    }
+                    y <= 33.2f -> {
+                        val k = ((y - 27.6f) / 5.6f).coerceIn(0f, 1f)
+                        b0Arr[ri] = chs; b1Arr[ri] = spn
+                        w0Arr[ri] = lerp(0.82f, 1.00f, k); w1Arr[ri] = 1f - w0Arr[ri]
+                    }
+                    else -> {
+                        val k = ((y - 33.2f) / 1.2f).coerceIn(0f, 1f)
+                        b0Arr[ri] = chs; b1Arr[ri] = hed
+                        w0Arr[ri] = lerp(0.96f, 0.68f, k); w1Arr[ri] = 1f - w0Arr[ri]
+                    }
+                }
+
+                val rxB = sampleProfile(t, stopsRx)
+                val rzB = sampleProfile(t, stopsRz)
+                val cxB = sampleProfile(t, stopsCx)
+
+                for (ci in 0 until torsoSeg) {
+                    val a = (ci.toFloat() / torsoSeg) * (PI.toFloat() * 2f)
+                    val ca = cos(a)
+                    val sa = sin(a)
+                    val absSa = abs(sa)
+                    val front = max(0f, ca)
+                    val back = max(0f, -ca)
+                    var disp = 0f
+
+                    if (front > 0.01f) {
+                        // Twin Pectoralis Major chest plates + sharp central sternum cleft + sub-pec crease
+                        val pecPlate = gauss(y, 30.2f, 2.0f) * smoothBand(absSa, 0.14f, 0.78f, 0.12f)
+                        val sternumCleft = -0.82f * gauss(sa, 0f, 0.095f) * smoothBand(y, 27.5f, 32.8f, 0.6f)
+                        val subPecCrease = -0.44f * gauss(y, 27.3f, 0.45f) * smoothBand(absSa, 0.08f, 0.72f, 0.12f)
+                        // Clavicle / collarbone ridges + suprasternal notch
+                        val clavY = 32.65f + absSa * 0.85f
+                        val clavicle = 0.52f * gauss(y, clavY, 0.34f) * smoothBand(absSa, 0.09f, 0.68f, 0.08f)
+                        val supraHollow = -0.36f * gauss(y, clavY + 0.68f, 0.42f) * smoothBand(absSa, 0.0f, 0.58f, 0.12f)
+                        // Costal ribcage arch + serratus anterior rib ridges
+                        val costalArch = 0.38f * gauss(y, 26.4f, 1.0f) * gauss(absSa, 0.30f, 0.22f)
+                        val serratusRibs = 0.28f * gauss(absSa, 0.68f, 0.15f) * smoothBand(y, 24.4f, 27.5f, 0.5f) *
+                            (0.5f + 0.5f * cos((y - 25.0f) * 4.6f))
+                        // Sculpted 6-pack Rectus Abdominis + Linea Alba center furrow + oblique V-taper
+                        val absRowPulse = 0.45f + 0.55f * abs(sin((y - 21.1f) * (PI.toFloat() / 1.85f)))
+                        val rectusAbs = 0.64f * gauss(absSa, 0.19f, 0.105f) * smoothBand(y, 21.3f, 26.7f, 0.6f) * absRowPulse
+                        val lineaAlba = -0.42f * gauss(sa, 0f, 0.075f) * smoothBand(y, 21.0f, 27.2f, 0.6f)
+                        val obliques = 0.46f * gauss(y, 23.1f, 1.6f) * gauss(absSa, 0.78f, 0.17f)
+
+                        disp += front * (1.22f * pecPlate + sternumCleft + subPecCrease + clavicle + supraHollow +
+                            costalArch + serratusRibs + rectusAbs + lineaAlba + obliques)
+                    }
+
+                    if (back > 0.01f) {
+                        // Central spinal furrow + subtle vertebral ridge
+                        val spinalFurrow = (-0.72f * gauss(sa, 0f, 0.11f) + 0.20f * gauss(sa, 0f, 0.032f)) *
+                            smoothBand(y, 20.6f, 33.4f, 0.5f)
+                        // Erector spinae lower back muscle columns
+                        val erectors = 0.62f * gauss(absSa, 0.23f, 0.13f) * smoothBand(y, 20.8f, 27.4f, 0.7f)
+                        // Scapulae (shoulder blades) ridges
+                        val scapulae = 0.74f * gauss(y, 30.8f, 1.35f) * gauss(absSa, 0.42f, 0.17f)
+                        // Latissimus dorsi V-taper wings & trapezius neck yoke
+                        val lats = 0.85f * gauss(y, 28.5f, 2.2f) * gauss(absSa, 0.74f, 0.20f)
+                        val traps = 0.72f * gauss(y, 33.1f, 0.85f) * smoothBand(absSa, 0.12f, 0.72f, 0.12f)
+
+                        disp += back * (spinalFurrow + erectors + scapulae + lats + traps)
+                    }
+
+                    val px = cxB + ca * (rxB + disp)
+                    val pz = sa * (rzB + disp * 0.82f)
+                    pos[ri][ci][0] = px
+                    pos[ri][ci][1] = y
+                    pos[ri][ci][2] = pz
+                }
+            }
+
+            // Compute smooth vertex normals from finite-difference surface tangents
+            for (ri in 0 until torsoRows) {
+                val rPrev = max(0, ri - 1)
+                val rNext = min(torsoRows - 1, ri + 1)
+                for (ci in 0 until torsoSeg) {
+                    val cPrev = (ci - 1 + torsoSeg) % torsoSeg
+                    val cNext = (ci + 1) % torsoSeg
+                    val tyx = pos[rNext][ci][0] - pos[rPrev][ci][0]
+                    val tyy = pos[rNext][ci][1] - pos[rPrev][ci][1]
+                    val tyz = pos[rNext][ci][2] - pos[rPrev][ci][2]
+                    val tax = pos[ri][cNext][0] - pos[ri][cPrev][0]
+                    val tay = pos[ri][cNext][1] - pos[ri][cPrev][1]
+                    val taz = pos[ri][cNext][2] - pos[ri][cPrev][2]
+                    var nx = tyy * taz - tyz * tay
+                    var ny = tyz * tax - tyx * taz
+                    var nz = tyx * tay - tyy * tax
+                    val nl = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(0.0001f)
+                    nx /= nl; ny /= nl; nz /= nl
+                    nrm[ri][ci][0] = nx
+                    nrm[ri][ci][1] = ny
+                    nrm[ri][ci][2] = nz
+                }
+            }
+
+            for (ri in 0 until torsoRows - 1) {
+                for (ci in 0 until torsoSeg) {
+                    val cj = (ci + 1) % torsoSeg
+                    val u0 = ci.toFloat() / torsoSeg
+                    val u1 = (ci + 1).toFloat() / torsoSeg
+
+                    fun emitTorso(r: Int, c: Int, u: Float) {
+                        val p = pos[r][c]
+                        val n = nrm[r][c]
+                        pushVert(skinVerts, p[0], p[1], p[2], n[0], n[1], n[2], u, vArr[r], b0Arr[r], b1Arr[r], w0Arr[r], w1Arr[r])
+                    }
+
+                    emitTorso(ri, ci, u0); emitTorso(ri + 1, ci, u0); emitTorso(ri, cj, u1)
+                    emitTorso(ri, cj, u1); emitTorso(ri + 1, ci, u0); emitTorso(ri + 1, cj, u1)
+                }
+            }
+        }
+
+        // Sculpted Muscular Deltoid + Bicep/Tricep Upper Arms in skinParts connecting cleanly to Forearms
+        fun buildMuscularUpperArm(side: Float, shoulderX: Float, armLen: Float, upperB: Float, foreB: Float) {
             val zOff = side * 7.6f
             addLoftedTube(
-                torsoVerts,
+                skinVerts,
                 listOf(
-                    RingSpec(shoulderX - 1.2f, 32.6f, zOff * 0.86f, 0f, 2.7f, 2.7f, 0.00f, chs, upperB, 0.68f, 0.32f),
-                    RingSpec(shoulderX + 0.4f, 32.8f, zOff, 0f, 2.55f, 2.55f, 0.22f, upperB, chs, 0.72f, 0.28f),
-                    RingSpec(shoulderX + armLen * 0.52f, 32.8f, zOff, 0f, 2.15f, 2.15f, 0.62f, upperB, upperB, 1.00f, 0.00f),
-                    RingSpec(shoulderX + armLen * 0.88f, 32.8f, zOff, 0f, 1.90f, 1.90f, 0.88f, upperB, foreB, 0.78f, 0.22f),
-                    RingSpec(shoulderX + armLen, 32.8f, zOff, 0f, 1.78f, 1.78f, 1.00f, upperB, foreB, 0.50f, 0.50f),
+                    RingSpec(shoulderX - 1.5f, 32.6f, zOff * 0.80f, 0f, 3.05f, 2.85f, 0.00f, chs, upperB, 0.68f, 0.32f),
+                    RingSpec(shoulderX + 0.4f, 32.95f, zOff, 0f, 2.88f, 2.72f, 0.18f, upperB, chs, 0.72f, 0.28f),
+                    RingSpec(shoulderX + armLen * 0.32f, 32.70f, zOff, 0f, 2.18f, 2.02f, 0.40f, upperB, upperB, 1.00f, 0.00f),
+                    RingSpec(shoulderX + armLen * 0.60f, 32.95f, zOff, 0f, 2.38f, 2.12f, 0.62f, upperB, upperB, 1.00f, 0.00f),
+                    RingSpec(shoulderX + armLen * 0.86f, 32.82f, zOff, 0f, 1.88f, 1.80f, 0.86f, upperB, foreB, 0.74f, 0.26f),
+                    RingSpec(shoulderX + armLen, 32.80f, zOff, 0f, 1.66f, 1.66f, 1.00f, upperB, foreB, 0.54f, 0.46f),
                 ),
                 seg = radSeg,
                 axis = 1,
             )
         }
-        buildSleeve(side = -1f, shoulderX = 0.8f, armLen = 8.2f, upperB = lUa, foreB = lFa)
-        buildSleeve(side = 1f, shoulderX = 0.6f, armLen = 7.0f, upperB = rUa, foreB = rFa)
+        buildMuscularUpperArm(side = -1f, shoulderX = 0.8f, armLen = 8.2f, upperB = lUa, foreB = lFa)
+        buildMuscularUpperArm(side = 1f, shoulderX = 0.6f, armLen = 7.0f, upperB = rUa, foreB = rFa)
 
         // =====================================================================
-        // 2. PELVIS, PANTS & ARTICULATED LEGS + BOOTS
+        // 2. PELVIS, CARGO PANTS & ARTICULATED LEGS + COMBAT BOOTS
         // =====================================================================
         val lTh = SkeletonBones.L_THIGH.toFloat()
         val lSh = SkeletonBones.L_SHIN.toFloat()
@@ -258,13 +420,12 @@ internal object SkinnedCharacterMeshes {
         val rSh = SkeletonBones.R_SHIN.toFloat()
         val rFt = SkeletonBones.R_FOOT.toFloat()
 
-        // Sculpted tactical hip/pelvis block
         addLoftedTube(
             pantsVerts,
             listOf(
-                RingSpec(0f, 18.2f, 0f, 4.4f, 0f, 6.2f, 0.0f, pel, pel, 1.0f, 0.0f),
-                RingSpec(0f, 20.4f, 0f, 4.9f, 0f, 6.6f, 0.5f, pel, pel, 1.0f, 0.0f),
-                RingSpec(0f, 22.3f, 0f, 4.8f, 0f, 6.5f, 1.0f, pel, spn, 0.82f, 0.18f),
+                RingSpec(0f, 18.0f, 0f, 4.45f, 0f, 6.25f, 0.0f, pel, pel, 1.0f, 0.0f),
+                RingSpec(0f, 20.4f, 0f, 4.95f, 0f, 6.65f, 0.5f, pel, pel, 1.0f, 0.0f),
+                RingSpec(0f, 22.4f, 0f, 4.80f, 0f, 6.50f, 1.0f, pel, spn, 0.82f, 0.18f),
             ),
             seg = radSeg,
             axis = 0,
@@ -272,35 +433,34 @@ internal object SkinnedCharacterMeshes {
 
         fun buildLeg(side: Float, th: Float, sh: Float, ft: Float) {
             val lz = side * 4.0f
-            // Thigh -> Knee -> Shin -> Ankle seamless dual-quaternion leg mesh
             addLoftedTube(
                 pantsVerts,
                 listOf(
-                    RingSpec(0f, 19.8f, lz * 0.92f, 3.2f, 0f, 3.0f, 0.00f, pel, th, 0.52f, 0.48f),
-                    RingSpec(0f, 17.5f, lz, 3.1f, 0f, 2.95f, 0.16f, th, pel, 0.86f, 0.14f),
-                    RingSpec(0f, 14.0f, lz, 2.85f, 0f, 2.75f, 0.36f, th, th, 1.00f, 0.00f),
-                    // Smooth 3-ring knee blend so squats & sprints never collapse or gap
-                    RingSpec(0.15f, 11.4f, lz, 2.55f, 0f, 2.50f, 0.48f, th, sh, 0.72f, 0.28f),
-                    RingSpec(0.25f, 10.3f, lz, 2.50f, 0f, 2.45f, 0.54f, th, sh, 0.50f, 0.50f),
-                    RingSpec(0.10f, 9.1f, lz, 2.52f, 0f, 2.48f, 0.60f, sh, th, 0.72f, 0.28f),
-                    // Sculpted calf muscle bulge & taper down to ankle cuff
-                    RingSpec(-0.20f, 6.2f, lz, 2.55f, 0f, 2.45f, 0.76f, sh, sh, 1.00f, 0.00f),
-                    RingSpec(0f, 2.8f, lz, 2.05f, 0f, 2.00f, 0.94f, sh, ft, 0.65f, 0.35f),
-                    RingSpec(0.2f, 1.4f, lz, 2.25f, 0f, 2.05f, 1.00f, ft, sh, 0.82f, 0.18f),
+                    RingSpec(0f, 19.8f, lz * 0.92f, 3.28f, 0f, 3.08f, 0.00f, pel, th, 0.52f, 0.48f),
+                    RingSpec(0.10f, 17.5f, lz, 3.20f, 0f, 3.05f, 0.16f, th, pel, 0.86f, 0.14f),
+                    RingSpec(0.10f, 14.0f, lz, 2.95f, 0f, 2.90f, 0.36f, th, th, 1.00f, 0.00f),
+                    // Smooth 3-ring knee blend so crouching & running maintain leg volume
+                    RingSpec(0.22f, 11.4f, lz, 2.58f, 0f, 2.52f, 0.48f, th, sh, 0.72f, 0.28f),
+                    RingSpec(0.32f, 10.3f, lz, 2.52f, 0f, 2.48f, 0.54f, th, sh, 0.50f, 0.50f),
+                    RingSpec(0.15f, 9.1f, lz, 2.55f, 0f, 2.50f, 0.60f, sh, th, 0.72f, 0.28f),
+                    // Sculpted gastrocnemius calf bulge & ankle boot cuff lip
+                    RingSpec(-0.30f, 6.4f, lz, 2.66f, 0f, 2.52f, 0.75f, sh, sh, 1.00f, 0.00f),
+                    RingSpec(0f, 3.4f, lz, 2.28f, 0f, 2.20f, 0.90f, sh, ft, 0.72f, 0.28f),
+                    RingSpec(0.15f, 2.4f, lz, 2.38f, 0f, 2.28f, 0.95f, sh, ft, 0.55f, 0.45f),
+                    RingSpec(0.25f, 1.2f, lz, 2.32f, 0f, 2.10f, 1.00f, ft, sh, 0.85f, 0.15f),
                 ),
                 seg = radSeg,
                 axis = 0,
             )
 
-            // Sculpted ankle & forefoot combat boot bound cleanly to Foot bone
             if (includeBootSculpt) {
                 addLoftedTube(
                     pantsVerts,
                     listOf(
-                        RingSpec(-1.4f, 1.0f, lz, 0f, 1.45f, 1.85f, 0.0f, ft, ft, 1f, 0f),
-                        RingSpec(0.8f, 0.95f, lz, 0f, 1.50f, 1.90f, 0.45f, ft, ft, 1f, 0f),
-                        RingSpec(3.2f, 0.68f, lz, 0f, 1.15f, 1.85f, 0.82f, ft, ft, 1f, 0f),
-                        RingSpec(4.5f, 0.52f, lz, 0f, 0.78f, 1.45f, 1.0f, ft, ft, 1f, 0f),
+                        RingSpec(-1.55f, 1.02f, lz, 0f, 1.50f, 1.92f, 0.0f, ft, ft, 1f, 0f),
+                        RingSpec(0.85f, 0.96f, lz, 0f, 1.55f, 1.96f, 0.45f, ft, ft, 1f, 0f),
+                        RingSpec(3.35f, 0.70f, lz, 0f, 1.20f, 1.90f, 0.80f, ft, ft, 1f, 0f),
+                        RingSpec(4.65f, 0.52f, lz, 0f, 0.78f, 1.48f, 1.0f, ft, ft, 1f, 0f),
                     ),
                     seg = maxOf(6, radSeg - 2),
                     axis = 1,
@@ -321,32 +481,33 @@ internal object SkinnedCharacterMeshes {
         buildLeg(side = 1f, th = rTh, sh = rSh, ft = rFt)
 
         // =====================================================================
-        // 3. TRANSLUCENT SSS SKIN PARTS (NECK, SCULPTED HEAD, FOREARMS & WRISTS)
+        // 3. TRANSLUCENT SSS SKIN PARTS (NECK, SCULPTED CRANIUM/JAW, FOREARMS)
         // =====================================================================
-        // Continuous Neck -> Jaw -> Face -> Cranium lofted onto CHEST + HEAD bones
+        // Sculpted neck -> chin/jawline -> brow -> cranium dome
         addLoftedTube(
             skinVerts,
             listOf(
-                RingSpec(0.15f, 33.8f, 0f, 2.5f, 0f, 2.4f, 0.00f, chs, hed, 0.55f, 0.45f),
-                RingSpec(0.20f, 35.6f, 0f, 2.4f, 0f, 2.3f, 0.16f, hed, chs, 0.82f, 0.18f),
-                RingSpec(0.35f, 37.0f, 0f, 3.6f, 0f, 3.4f, 0.34f, hed, hed, 1.00f, 0.00f),
-                RingSpec(0.45f, 39.2f, 0f, 4.35f, 0f, 4.10f, 0.58f, hed, hed, 1.00f, 0.00f),
-                RingSpec(0.20f, 42.2f, 0f, 4.25f, 0f, 4.00f, 0.82f, hed, hed, 1.00f, 0.00f),
-                RingSpec(-0.1f, 43.8f, 0f, 3.10f, 0f, 2.95f, 1.00f, hed, hed, 1.00f, 0.00f),
+                RingSpec(0.15f, 33.8f, 0f, 2.45f, 0f, 2.35f, 0.00f, chs, hed, 0.55f, 0.45f),
+                RingSpec(0.30f, 35.4f, 0f, 2.25f, 0f, 2.15f, 0.14f, hed, chs, 0.82f, 0.18f),
+                RingSpec(0.85f, 36.8f, 0f, 3.65f, 0f, 3.15f, 0.30f, hed, hed, 1.00f, 0.00f),
+                RingSpec(0.95f, 38.8f, 0f, 4.30f, 0f, 3.85f, 0.52f, hed, hed, 1.00f, 0.00f),
+                RingSpec(0.45f, 41.2f, 0f, 4.35f, 0f, 4.05f, 0.74f, hed, hed, 1.00f, 0.00f),
+                RingSpec(-0.05f, 43.0f, 0f, 3.65f, 0f, 3.45f, 0.90f, hed, hed, 1.00f, 0.00f),
+                RingSpec(-0.20f, 44.0f, 0f, 2.20f, 0f, 2.10f, 1.00f, hed, hed, 1.00f, 0.00f),
             ),
             seg = headSeg,
             axis = 0,
         )
 
-        // Sculpted forearm + wrist bound cleanly across Elbow -> Forearm
+        // Muscular forearm -> tapered wrist bound cleanly across Elbow -> Forearm
         fun buildForearmSkin(side: Float, elbowX: Float, foreLen: Float, upperB: Float, foreB: Float) {
             val zOff = side * 7.6f
             addLoftedTube(
                 skinVerts,
                 listOf(
-                    RingSpec(elbowX - 0.6f, 32.8f, zOff, 0f, 1.65f, 1.65f, 0.00f, upperB, foreB, 0.58f, 0.42f),
-                    RingSpec(elbowX + 0.8f, 32.8f, zOff, 0f, 1.68f, 1.68f, 0.16f, foreB, upperB, 0.82f, 0.18f),
-                    RingSpec(elbowX + foreLen * 0.45f, 32.8f, zOff, 0f, 1.58f, 1.52f, 0.52f, foreB, foreB, 1.00f, 0.00f),
+                    RingSpec(elbowX - 0.6f, 32.8f, zOff, 0f, 1.66f, 1.66f, 0.00f, upperB, foreB, 0.58f, 0.42f),
+                    RingSpec(elbowX + 1.1f, 32.8f, zOff, 0f, 1.78f, 1.74f, 0.20f, foreB, upperB, 0.85f, 0.15f),
+                    RingSpec(elbowX + foreLen * 0.50f, 32.8f, zOff, 0f, 1.62f, 1.54f, 0.55f, foreB, foreB, 1.00f, 0.00f),
                     RingSpec(elbowX + foreLen, 32.8f, zOff, 0f, 1.32f, 1.28f, 1.00f, foreB, foreB, 1.00f, 0.00f),
                 ),
                 seg = radSeg,
@@ -364,6 +525,7 @@ internal object SkinnedCharacterMeshes {
     }
 
     private fun uploadSkinnedMesh(data: FloatArray): SkinnedMesh {
+        if (data.isEmpty()) return SkinnedMesh(0, 0)
         val bb = ByteBuffer
             .allocateDirect(data.size * 4)
             .order(ByteOrder.nativeOrder())

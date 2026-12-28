@@ -73,6 +73,23 @@ class GameEngine(
         private set
     var settingsOpen: Boolean = false
         private set
+    @Volatile
+    var devMapOpen: Boolean = false
+        private set
+    @Volatile
+    var freeCamEnabled: Boolean = false
+        private set
+    var freeCamX: Float = GameConst.HALF_MAP
+    var freeCamY: Float = 220f
+    var freeCamZ: Float = GameConst.HALF_MAP
+    var freeCamAng: Float = 0f
+    var freeCamPitch: Float = -0.18f
+    var freeCamSpeedIdx: Int = 1
+        private set
+    private var freeCamVx: Float = 0f
+    private var freeCamVy: Float = 0f
+    private var freeCamVz: Float = 0f
+    private var freeCamAltInput: Float = 0f
     var showTutorial: Boolean = !preferences.isTutorialSeen()
         private set
     var lastResult: MatchResult? = null
@@ -373,7 +390,9 @@ class GameEngine(
             val fx = rnd(600f, map - 600f)
             val fy = rnd(600f, map - 600f)
             if (isRoad(fx, fy, 70f) || blocked(fx, fy, 50f)) continue
-            fences.add(Fence(fx, fy, if (i % 2 == 1) 16f else 150f, if (i % 2 == 1) 150f else 16f, 30f))
+            val fw = if (i % 2 == 1) 16f else 150f
+            val fh = if (i % 2 == 1) 150f else 16f
+            fences.add(Fence(fx, fy, fw, fh, 30f, terrainHeight(fx + fw * 0.5f, fy + fh * 0.5f)))
         }
 
         val marutiColors = arrayOf(
@@ -434,21 +453,21 @@ class GameEngine(
             val tx = rnd(320f, map - 320f)
             val ty = rnd(320f, map - 320f)
             if (!isRoad(tx, ty, 38f) && !blocked(tx, ty, 52f)) {
-                trees.add(Tree(tx, ty, rnd(18f, 34f), Random.nextFloat() < 0.62f))
+                trees.add(Tree(tx, ty, rnd(18f, 34f), Random.nextFloat() < 0.62f, terrainHeight(tx, ty)))
             }
         }
         for (i in 0 until 125) {
             val rx = rnd(400f, map - 400f)
             val ry = rnd(400f, map - 400f)
             if (!isRoad(rx, ry, 55f) && !blocked(rx, ry, 50f)) {
-                rocks.add(Rock(rx, ry, rnd(20f, 44f), rnd(18f, 46f)))
+                rocks.add(Rock(rx, ry, rnd(20f, 44f), rnd(18f, 46f), terrainHeight(rx, ry)))
             }
         }
         for (i in 0 until 420) {
             val bx = rnd(260f, map - 260f)
             val by = rnd(260f, map - 260f)
             if (!isRoad(bx, by, 24f) && !blocked(bx, by, 26f)) {
-                bushes.add(Bush(bx, by, rnd(10f, 22f)))
+                bushes.add(Bush(bx, by, rnd(10f, 22f), terrainHeight(bx, by)))
             }
         }
         for (i in 0 until 280) {
@@ -521,7 +540,10 @@ class GameEngine(
         feed.clear(); damageNumbers.clear()
         plane.active = false
         scoped = false; crouch = false; sprinting = false; firing = false
-        bagOpen = false; settingsOpen = false; moveX = 0f; moveY = 0f; joyActive = false
+        bagOpen = false; settingsOpen = false; devMapOpen = false
+        freeCamEnabled = false; freeCamAltInput = 0f
+        freeCamVx = 0f; freeCamVy = 0f; freeCamVz = 0f
+        moveX = 0f; moveY = 0f; joyActive = false
         lastResult = null
         zone.x = GameConst.HALF_MAP
         zone.y = GameConst.HALF_MAP
@@ -548,6 +570,8 @@ class GameEngine(
     fun goLobby() = synchronized(lock) {
         phase = GamePhase.LOBBY
         firing = false; scoped = false; bagOpen = false; settingsOpen = false
+        devMapOpen = false; freeCamEnabled = false; freeCamAltInput = 0f
+        freeCamVx = 0f; freeCamVy = 0f; freeCamVz = 0f
         moveX = 0f; moveY = 0f; joyActive = false
         damageNumbers.clear()
         bannerText = null; toastText = null
@@ -609,6 +633,157 @@ class GameEngine(
     fun setBagOpen(open: Boolean) = synchronized(lock) {
         bagOpen = open
         if (open) firing = false
+    }
+
+    fun setDevMapOpen(open: Boolean) = synchronized(lock) {
+        devMapOpen = open
+        if (open) {
+            firing = false
+            freeCamAltInput = 0f
+            joyActive = false
+            moveX = 0f
+            moveY = 0f
+        }
+    }
+
+    private fun freeCamSpeedMul(): Float = when (freeCamSpeedIdx) {
+        0 -> 1f
+        1 -> 3f
+        else -> 8f
+    }
+
+    private fun freeCamSpeedLabel(): String = when (freeCamSpeedIdx) {
+        0 -> "1X"
+        1 -> "3X"
+        else -> "8X"
+    }
+
+    fun toggleFreeCam() = synchronized(lock) {
+        if (phase != GamePhase.PLAY && phase != GamePhase.PAUSE) return@synchronized
+        freeCamEnabled = !freeCamEnabled
+        firing = false
+        scoped = false
+        freeCamAltInput = 0f
+        freeCamVx = 0f
+        freeCamVy = 0f
+        freeCamVz = 0f
+        if (freeCamEnabled) {
+            val p = player
+            if (p != null) {
+                freeCamAng = p.ang
+                freeCamPitch = p.pitch.coerceIn(-1.42f, 1.42f)
+                freeCamX = (p.x - cos(p.ang) * 110f).coerceIn(0f, GameConst.MAP)
+                freeCamZ = (p.y - sin(p.ang) * 110f).coerceIn(0f, GameConst.MAP)
+                freeCamY = max(p.py + 82f, terrainHeight(freeCamX, freeCamZ) + 28f)
+            }
+            showToast("FREE-CAM ON · ${freeCamSpeedLabel()}")
+        } else {
+            showToast("FREE-CAM OFF")
+        }
+    }
+
+    fun cycleFreeCamSpeed() = synchronized(lock) {
+        freeCamSpeedIdx = (freeCamSpeedIdx + 1) % 3
+        showToast("CAM SPEED · ${freeCamSpeedLabel()}")
+    }
+
+    fun setFreeCamAltitudeInput(dir: Float) = synchronized(lock) {
+        freeCamAltInput = dir.coerceIn(-1f, 1f)
+    }
+
+    fun teleportTo(
+        x: Float,
+        z: Float,
+        alt: Float? = null,
+        movePlayer: Boolean = true,
+        flyCamHere: Boolean = false,
+    ) = synchronized(lock) {
+        val cx = x.coerceIn(24f, GameConst.MAP - 24f)
+        val cz = z.coerceIn(24f, GameConst.MAP - 24f)
+        val groundY = terrainHeight(cx, cz)
+        val p = player
+
+        if (movePlayer && p != null && !p.dead) {
+            val currentV = p.vehicle
+            if (currentV != null) {
+                currentV.driver = null
+                currentV.speed = 0f; currentV.vx = 0f; currentV.vy = 0f
+                p.vehicle = null
+            }
+            p.x = cx
+            p.y = cz
+            p.vy = 0f
+            p.emoteTimer = 0f
+            if (alt != null) {
+                val targetY = max(groundY, alt.coerceIn(groundY, 3600f))
+                p.py = targetY
+                if (targetY <= groundY + 12f) resolve(p)
+            } else {
+                p.py = floorAt(cx, cz, groundY + 8f)
+                resolve(p)
+                p.py = floorAt(p.x, p.y, p.py + 6f)
+            }
+        }
+
+        if (flyCamHere) {
+            freeCamEnabled = true
+            firing = false
+            scoped = false
+        }
+
+        if (freeCamEnabled || flyCamHere) {
+            freeCamX = cx
+            freeCamZ = cz
+            val camAlt = if (alt != null) {
+                max(groundY + 6f, alt.coerceIn(6f, 3800f))
+            } else {
+                max(groundY + 115f, (p?.py ?: groundY) + 115f)
+            }
+            freeCamY = camAlt
+            if (flyCamHere && alt == null) {
+                freeCamPitch = -0.35f
+            }
+            freeCamVx = 0f
+            freeCamVy = 0f
+            freeCamVz = 0f
+        }
+
+        devMapOpen = false
+        val targetTag = if (flyCamHere) "CAM" else "TP"
+        showToast("$targetTag · ${cx.roundToInt()}, ${cz.roundToInt()}")
+    }
+
+    fun dropPlayerAtCam() = synchronized(lock) {
+        val p = player ?: return@synchronized
+        val cx = freeCamX.coerceIn(24f, GameConst.MAP - 24f)
+        val cz = freeCamZ.coerceIn(24f, GameConst.MAP - 24f)
+        val groundY = terrainHeight(cx, cz)
+        val currentV = p.vehicle
+        if (currentV != null) {
+            currentV.driver = null
+            currentV.speed = 0f; currentV.vx = 0f; currentV.vy = 0f
+            p.vehicle = null
+        }
+        p.x = cx
+        p.y = cz
+        p.ang = freeCamAng
+        p.pitch = freeCamPitch.coerceIn(-0.78f, 0.68f)
+        p.vy = 0f
+        p.emoteTimer = 0f
+        val snapY = if (freeCamY - groundY > 180f) {
+            floorAt(cx, cz, groundY + 12f)
+        } else {
+            max(groundY, floorAt(cx, cz, freeCamY))
+        }
+        p.py = snapY
+        if (snapY <= groundY + 12f) {
+            resolve(p)
+            p.py = floorAt(p.x, p.y, p.py + 6f)
+        }
+        freeCamEnabled = false
+        freeCamAltInput = 0f
+        freeCamVx = 0f; freeCamVy = 0f; freeCamVz = 0f
+        showToast("DROPPED · ${cx.roundToInt()}, ${cz.roundToInt()}")
     }
 
     fun dismissTutorial() = synchronized(lock) {
@@ -760,7 +935,13 @@ class GameEngine(
     }
 
     fun addLookDelta(dx: Float, dy: Float) = synchronized(lock) {
-        if (phase != GamePhase.PLAY || settingsOpen || bagOpen) return@synchronized
+        if (phase != GamePhase.PLAY || settingsOpen || bagOpen || devMapOpen) return@synchronized
+        if (freeCamEnabled) {
+            val mult = config.sens
+            freeCamAng += dx * 0.0058f * mult
+            freeCamPitch = (freeCamPitch - dy * 0.0044f * mult).coerceIn(-1.45f, 1.45f)
+            return@synchronized
+        }
         val p = player ?: return@synchronized
         val scopeScale = if (scoped) {
             if (p.currentWeapon().id == 4) 0.28f else 0.48f
@@ -853,8 +1034,8 @@ class GameEngine(
             ) return true
         }
         for (r in rocks) {
-            val gy = terrainHeight(r.x, r.y)
-            if (z >= gy - 8f && z < gy + r.h && hypot(x - r.x, y - r.y) < r.r * 0.85f) return true
+            val gy = r.baseY
+            if (z >= gy - 8f && z < gy + r.h && abs(x - r.x) < r.r && abs(y - r.y) < r.r && hypot(x - r.x, y - r.y) < r.r * 0.85f) return true
         }
         for (h in houses) {
             if (x < h.x || x > h.x + h.w || y < h.y || y > h.y + h.h) continue
@@ -1003,22 +1184,44 @@ class GameEngine(
     private fun resolve(p: Combatant) {
         val fl = floorAt(p.x, p.y, p.py)
         if (p.py < fl) { p.py = fl; p.vy = 0f }
+        val pr = p.r
         for (t in trees) {
-            val dx = p.x - t.x; val dy = p.y - t.y
-            val d = hypot(dx, dy); val m = p.r + t.r * 0.48f
+            val m = pr + t.r * 0.48f
+            val dx = p.x - t.x
+            if (abs(dx) >= m) continue
+            val dy = p.y - t.y
+            if (abs(dy) >= m) continue
+            val d = hypot(dx, dy)
             if (d < m && d > 0f) { p.x = t.x + dx / d * m; p.y = t.y + dy / d * m }
         }
         for (r in rocks) {
-            val rx = p.x - r.x; val ry = p.y - r.y
-            val rd = hypot(rx, ry); val rm = p.r + r.r * 0.85f
+            val rm = pr + r.r * 0.85f
+            val rx = p.x - r.x
+            if (abs(rx) >= rm) continue
+            val ry = p.y - r.y
+            if (abs(ry) >= rm) continue
+            val rd = hypot(rx, ry)
             if (rd < rm && rd > 0f) { p.x = r.x + rx / rd * rm; p.y = r.y + ry / rd * rm }
         }
-        for (t in towers) pushRect(p, t.x, t.y, t.w, t.h)
+        for (t in towers) {
+            if (p.x + pr > t.x && p.x - pr < t.x + t.w && p.y + pr > t.y && p.y - pr < t.y + t.h) {
+                pushRect(p, t.x, t.y, t.w, t.h)
+            }
+        }
         for (ct in containers) {
-            if (p.py < ct.baseY + ct.height - 6f) pushRect(p, ct.x - ct.w * 0.5f, ct.y - ct.h * 0.5f, ct.w, ct.h)
+            val hw = ct.w * 0.5f; val hh = ct.h * 0.5f
+            if (p.py < ct.baseY + ct.height - 6f &&
+                p.x + pr > ct.x - hw && p.x - pr < ct.x + hw &&
+                p.y + pr > ct.y - hh && p.y - pr < ct.y + hh
+            ) {
+                pushRect(p, ct.x - hw, ct.y - hh, ct.w, ct.h)
+            }
         }
         for (h in houses) {
-            if (p.py < h.baseY + GameConst.FLOOR_HEIGHT - 8f) {
+            if (p.py < h.baseY + GameConst.FLOOR_HEIGHT - 8f &&
+                p.x + pr > h.x && p.x - pr < h.x + h.w &&
+                p.y + pr > h.y && p.y - pr < h.y + h.h
+            ) {
                 val mx = h.x + h.w * 0.5f
                 val my = h.y + h.h * 0.5f
                 pushRect(p, h.x, h.y, mx - h.doorW * 0.5f - h.x, h.wallT)
@@ -1031,7 +1234,10 @@ class GameEngine(
             }
         }
         for (hut in huts) {
-            if (p.py < hut.baseY + hut.height - 8f) {
+            if (p.py < hut.baseY + hut.height - 8f &&
+                p.x + pr > hut.x && p.x - pr < hut.x + hut.w &&
+                p.y + pr > hut.y && p.y - pr < hut.y + hut.h
+            ) {
                 val mx = hut.x + hut.w * 0.5f
                 pushRect(p, hut.x, hut.y, mx - hut.doorW * 0.5f - hut.x, hut.wallT)
                 pushRect(p, mx + hut.doorW * 0.5f, hut.y, hut.x + hut.w - (mx + hut.doorW * 0.5f), hut.wallT)
@@ -1041,8 +1247,12 @@ class GameEngine(
             }
         }
         for (f in fences) {
-            val fGy = terrainHeight(f.x + f.w * 0.5f, f.y + f.h * 0.5f)
-            if (p.py < fGy + f.tall - 6f) pushRect(p, f.x, f.y, f.w, f.h)
+            if (p.py < f.baseY + f.tall - 6f &&
+                p.x + pr > f.x && p.x - pr < f.x + f.w &&
+                p.y + pr > f.y && p.y - pr < f.y + f.h
+            ) {
+                pushRect(p, f.x, f.y, f.w, f.h)
+            }
         }
         p.x = p.x.coerceIn(36f, GameConst.MAP - 36f)
         p.y = p.y.coerceIn(36f, GameConst.MAP - 36f)
@@ -1396,8 +1606,58 @@ class GameEngine(
             }
         }
 
-        // Player movement & vehicle driving
-        if (!p.dead && !bagOpen) {
+        // Developer Free-Cam flight OR Player movement & vehicle driving
+        if (freeCamEnabled) {
+            firing = false
+            p.moveBlend += (0f - p.moveBlend) * min(1f, 10f * dt)
+            if (!bagOpen && !devMapOpen) {
+                var sx = moveX
+                var sy = moveY
+                if (keyA) sx -= 1f
+                if (keyD) sx += 1f
+                if (keyW) sy -= 1f
+                if (keyS) sy += 1f
+                val ml = hypot(sx, sy)
+                if (ml > 1f) { sx /= ml; sy /= ml }
+                if (keyLeft) freeCamAng -= 2.2f * dt
+                if (keyRight) freeCamAng += 2.2f * dt
+                if (keyUp) freeCamPitch = (freeCamPitch + 1.4f * dt).coerceIn(-1.45f, 1.45f)
+                if (keyDown) freeCamPitch = (freeCamPitch - 1.4f * dt).coerceIn(-1.45f, 1.45f)
+
+                var altIn = freeCamAltInput
+                if (keySpace) altIn += 1f
+                altIn = altIn.coerceIn(-1f, 1f)
+
+                val cosP = cos(freeCamPitch)
+                val fx = cos(freeCamAng) * cosP
+                val fy = sin(freeCamPitch)
+                val fz = sin(freeCamAng) * cosP
+                val rx = -sin(freeCamAng)
+                val rz = cos(freeCamAng)
+
+                val fwd = -sy
+                val maxSpd = 260f * freeCamSpeedMul()
+                val tvx = (fx * fwd + rx * sx) * maxSpd
+                val tvy = (fy * fwd + altIn) * maxSpd
+                val tvz = (fz * fwd + rz * sx) * maxSpd
+
+                val accel = min(1f, 9.5f * dt)
+                freeCamVx += (tvx - freeCamVx) * accel
+                freeCamVy += (tvy - freeCamVy) * accel
+                freeCamVz += (tvz - freeCamVz) * accel
+
+                freeCamX = (freeCamX + freeCamVx * dt).coerceIn(-400f, GameConst.MAP + 400f)
+                freeCamZ = (freeCamZ + freeCamVz * dt).coerceIn(-400f, GameConst.MAP + 400f)
+                val groundBelow = terrainHeight(
+                    freeCamX.coerceIn(0f, GameConst.MAP),
+                    freeCamZ.coerceIn(0f, GameConst.MAP),
+                )
+                freeCamY = (freeCamY + freeCamVy * dt).coerceIn(groundBelow + 5f, 3800f)
+            } else {
+                val damp = max(0f, 1f - min(1f, 10f * dt))
+                freeCamVx *= damp; freeCamVy *= damp; freeCamVz *= damp
+            }
+        } else if (!p.dead && !bagOpen && !devMapOpen) {
             val ox = p.x; val oy = p.y
             var sx = moveX; var sy = moveY
             if (keyA) sx -= 1f
@@ -1737,8 +1997,11 @@ class GameEngine(
         val left = max(0, kotlin.math.ceil((if (zone.shrinking) GameConst.ZONE_SHRINK else GameConst.ZONE_HOLD) - zone.timer).toInt())
         val outZ = !p.dead && hypot(p.x - zone.x, p.y - zone.y) > zone.r
         val nv = if (p.vehicle == null) nearestVehicle(p, 118f) else null
-        val heading = ((p.ang * 57.2958f) + 360f) % 360f
-        val safeBearing = ((atan2(zone.nextY - p.y, zone.nextX - p.x) * 57.2958f) + 360f) % 360f
+        val activeAng = if (freeCamEnabled) freeCamAng else p.ang
+        val activeX = if (freeCamEnabled) freeCamX else p.x
+        val activeY = if (freeCamEnabled) freeCamZ else p.y
+        val heading = ((activeAng * 57.2958f) + 360f) % 360f
+        val safeBearing = ((atan2(zone.nextY - activeY, zone.nextX - activeX) * 57.2958f) + 360f) % 360f
 
         val projectedDmg = if (phase == GamePhase.PLAY) {
             val m = lastVp
@@ -1827,6 +2090,12 @@ class GameEngine(
             joystickOriginY = joyOriginY,
             joystickKnobX = joyKnobX,
             joystickKnobY = joyKnobY,
+            freeCamEnabled = freeCamEnabled,
+            freeCamX = freeCamX,
+            freeCamY = freeCamY,
+            freeCamZ = freeCamZ,
+            freeCamAng = freeCamAng,
+            freeCamSpeedIdx = freeCamSpeedIdx,
             result = lastResult,
             showTutorial = showTutorial,
         )

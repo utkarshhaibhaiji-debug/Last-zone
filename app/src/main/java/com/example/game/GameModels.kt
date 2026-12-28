@@ -160,10 +160,10 @@ class ShippingContainer(
     val baseY: Float = 0f,
 )
 
-class Tree(val x: Float, val y: Float, val r: Float, val pine: Boolean)
-class Rock(val x: Float, val y: Float, val r: Float, val h: Float)
-class Bush(val x: Float, val y: Float, val r: Float)
-class Fence(val x: Float, val y: Float, val w: Float, val h: Float, val tall: Float)
+class Tree(val x: Float, val y: Float, val r: Float, val pine: Boolean, val baseY: Float = 0f)
+class Rock(val x: Float, val y: Float, val r: Float, val h: Float, val baseY: Float = 0f)
+class Bush(val x: Float, val y: Float, val r: Float, val baseY: Float = 0f)
+class Fence(val x: Float, val y: Float, val w: Float, val h: Float, val tall: Float, val baseY: Float = 0f)
 class Mountain(val x: Float, val y: Float, val rad: Float, val h: Float, val color: FloatArray)
 
 /**
@@ -454,6 +454,12 @@ data class GameHudSnapshot(
     val joystickOriginY: Float = 0f,
     val joystickKnobX: Float = 0f,
     val joystickKnobY: Float = 0f,
+    val freeCamEnabled: Boolean = false,
+    val freeCamX: Float = GameConst.HALF_MAP,
+    val freeCamY: Float = 220f,
+    val freeCamZ: Float = GameConst.HALF_MAP,
+    val freeCamAng: Float = 0f,
+    val freeCamSpeedIdx: Int = 1,
     val result: MatchResult? = null,
     val showTutorial: Boolean = false,
 )

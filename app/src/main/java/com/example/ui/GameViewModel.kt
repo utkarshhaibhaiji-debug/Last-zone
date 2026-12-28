@@ -37,6 +37,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _settingsOpen = MutableStateFlow(false)
     val settingsOpen: StateFlow<Boolean> = _settingsOpen.asStateFlow()
 
+    private val _devMapOpen = MutableStateFlow(false)
+    val devMapOpen: StateFlow<Boolean> = _devMapOpen.asStateFlow()
+
     init {
         engine.onConfigChanged = { _config.value = it }
         engine.onStatsChanged = { _stats.value = it }
@@ -46,6 +49,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 _hud.value = engine.snapshot()
                 _bagOpen.value = engine.bagOpen
                 _settingsOpen.value = engine.settingsOpen
+                _devMapOpen.value = engine.devMapOpen
                 delay(45L)
             }
         }
@@ -55,6 +59,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.startMatch()
         _bagOpen.value = false
         _settingsOpen.value = false
+        _devMapOpen.value = false
         _hud.value = engine.snapshot()
     }
 
@@ -62,6 +67,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.goLobby()
         _bagOpen.value = false
         _settingsOpen.value = false
+        _devMapOpen.value = false
         _hud.value = engine.snapshot()
     }
 
@@ -150,6 +156,42 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissTutorial() {
         engine.dismissTutorial()
+        _hud.value = engine.snapshot()
+    }
+
+    fun toggleFreeCam() {
+        engine.toggleFreeCam()
+        _hud.value = engine.snapshot()
+    }
+
+    fun cycleFreeCamSpeed() {
+        engine.cycleFreeCamSpeed()
+        _hud.value = engine.snapshot()
+    }
+
+    fun setFreeCamAltitudeInput(dir: Float) {
+        engine.setFreeCamAltitudeInput(dir)
+    }
+
+    fun openDevMap() {
+        engine.setDevMapOpen(true)
+        _devMapOpen.value = true
+        _hud.value = engine.snapshot()
+    }
+
+    fun closeDevMap() {
+        engine.setDevMapOpen(false)
+        _devMapOpen.value = false
+    }
+
+    fun teleportTo(x: Float, z: Float, alt: Float?, movePlayer: Boolean, flyCamHere: Boolean) {
+        engine.teleportTo(x = x, z = z, alt = alt, movePlayer = movePlayer, flyCamHere = flyCamHere)
+        _devMapOpen.value = false
+        _hud.value = engine.snapshot()
+    }
+
+    fun dropPlayerAtCam() {
+        engine.dropPlayerAtCam()
         _hud.value = engine.snapshot()
     }
 

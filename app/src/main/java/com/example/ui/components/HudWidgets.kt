@@ -469,23 +469,30 @@ fun MinimapCard(hud: GameHudSnapshot, modifier: Modifier = Modifier) {
                 nc.drawText(town.name, clampedLx, clampedLy, labelStroke)
                 nc.drawText(town.name, clampedLx, clampedLy, labelFill)
             }
-            // Player FOV cone
+            // Active viewer FOV cone (Free-Cam or Player)
+            val viewX = if (hud.freeCamEnabled) hud.freeCamX else hud.playerX
+            val viewY = if (hud.freeCamEnabled) hud.freeCamZ else hud.playerY
+            val viewAng = if (hud.freeCamEnabled) hud.freeCamAng else hud.playerAng
             val cone = Path().apply {
-                moveTo(hud.playerX * sc, hud.playerY * sc)
+                moveTo(viewX * sc, viewY * sc)
                 lineTo(
-                    (hud.playerX + cos(hud.playerAng - 0.42f) * 1560f) * sc,
-                    (hud.playerY + sin(hud.playerAng - 0.42f) * 1560f) * sc,
+                    (viewX + cos(viewAng - 0.42f) * 1560f) * sc,
+                    (viewY + sin(viewAng - 0.42f) * 1560f) * sc,
                 )
                 lineTo(
-                    (hud.playerX + cos(hud.playerAng + 0.42f) * 1560f) * sc,
-                    (hud.playerY + sin(hud.playerAng + 0.42f) * 1560f) * sc,
+                    (viewX + cos(viewAng + 0.42f) * 1560f) * sc,
+                    (viewY + sin(viewAng + 0.42f) * 1560f) * sc,
                 )
                 close()
             }
-            drawPath(cone, Cyan.copy(alpha = 0.36f))
+            drawPath(cone, (if (hud.freeCamEnabled) Amber else Cyan).copy(alpha = 0.36f))
             // Player marker
             drawCircle(Color.White, radius = 3.8f * density, center = Offset(hud.playerX * sc, hud.playerY * sc))
             drawCircle(Cyan, radius = 2.2f * density, center = Offset(hud.playerX * sc, hud.playerY * sc))
+            if (hud.freeCamEnabled) {
+                drawCircle(Color.White, radius = 3.6f * density, center = Offset(hud.freeCamX * sc, hud.freeCamZ * sc))
+                drawCircle(Amber, radius = 2.2f * density, center = Offset(hud.freeCamX * sc, hud.freeCamZ * sc))
+            }
         }
     }
 }

@@ -83,6 +83,7 @@ import com.example.ui.theme.TacticalGlassStrong
 import com.example.ui.theme.TacticalRed
 import com.example.ui.theme.TacticalRedDark
 import com.example.ui.theme.TacticalRedLight
+import kotlin.math.roundToInt
 
 @Composable
 fun HudOverlay(
@@ -102,13 +103,20 @@ fun HudOverlay(
     onEmote: () -> Unit,
     onSetFiring: (Boolean) -> Unit,
     onDismissTutorial: () -> Unit,
+    onToggleFreeCam: () -> Unit,
+    onCycleFreeCamSpeed: () -> Unit,
+    onSetFreeCamAlt: (Float) -> Unit,
+    onOpenDevMap: () -> Unit,
+    onDropPlayerAtCam: () -> Unit,
 ) {
     // Fullscreen un-padded combat feedback layers
-    ScopeOverlay(visible = hud.scoped, label = hud.scopeLabel)
-    CrosshairOverlay(spread = hud.spread, visible = !hud.scoped)
-    HitMarkerOverlay(kind = hud.hitMarker, alpha = hud.hitMarkerAlpha)
-    HurtArcOverlay(alpha = hud.hurtAlpha, angleDeg = hud.hurtAngleDeg)
-    DamageNumbersLayer(hud = hud)
+    if (!hud.freeCamEnabled) {
+        ScopeOverlay(visible = hud.scoped, label = hud.scopeLabel)
+        CrosshairOverlay(spread = hud.spread, visible = !hud.scoped)
+        HitMarkerOverlay(kind = hud.hitMarker, alpha = hud.hitMarkerAlpha)
+        HurtArcOverlay(alpha = hud.hurtAlpha, angleDeg = hud.hurtAngleDeg)
+        DamageNumbersLayer(hud = hud)
+    }
     VirtualJoystickOverlay(hud = hud)
 
     // Safe-area HUD chrome
@@ -141,6 +149,25 @@ fun HudOverlay(
                 borderColor = if (hud.zoneShrinking) Color.White.copy(alpha = 0.6f) else Cyan.copy(alpha = 0.55f),
                 backgroundColor = if (hud.zoneShrinking) TacticalRed.copy(alpha = 0.85f) else TacticalGlass,
             )
+            // Developer Free-Cam & Teleport triggers
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DevHudPill(
+                    label = stringResource(if (hud.freeCamEnabled) R.string.dev_exit_cam else R.string.dev_free_cam),
+                    active = hud.freeCamEnabled,
+                    activeColor = Cyan,
+                    contentDesc = stringResource(R.string.cd_dev_free_cam),
+                    testTag = "btn_dev_freecam",
+                    onClick = onToggleFreeCam,
+                )
+                DevHudPill(
+                    label = stringResource(R.string.dev_tp_map),
+                    active = false,
+                    activeColor = Amber,
+                    contentDesc = stringResource(R.string.cd_dev_tp_map),
+                    testTag = "btn_dev_teleport",
+                    onClick = onOpenDevMap,
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 hud.feed.forEach { entry ->
                     Surface(
@@ -179,13 +206,25 @@ fun HudOverlay(
             }
         }
 
-        // Top-Center: Compass, Banner, Toast
+        // Top-Center: Compass, Free-Cam Telemetry, Banner, Toast
         Column(
             modifier = Modifier.align(Alignment.TopCenter),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             CompassBar(headingDeg = hud.headingDeg, safeZoneBearingDeg = hud.safeZoneBearingDeg)
+            if (hud.freeCamEnabled) {
+                val spdTxt = when (hud.freeCamSpeedIdx) {
+                    0 -> "1X"
+                    1 -> "3X"
+                    else -> "8X"
+                }
+                TacticalChip(
+                    text = "CAM X:${hud.freeCamX.roundToInt()} Y:${hud.freeCamY.roundToInt()} Z:${hud.freeCamZ.roundToInt()} · $spdTxt",
+                    textColor = Cyan,
+                    borderColor = Cyan.copy(alpha = 0.7f),
+                )
+            }
             hud.banner?.let { msg ->
                 Surface(
                     color = Amber.copy(alpha = 0.94f),
@@ -221,13 +260,20 @@ fun HudOverlay(
             }
         }
 
-        // Top-Right: Minimap + Settings / Pause
+        // Top-Right: Minimap (tap to open Teleport Map) + Settings / Pause
         Column(
             modifier = Modifier.align(Alignment.TopEnd),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            MinimapCard(hud = hud)
+            val cdTpMap = stringResource(R.string.cd_dev_tp_map)
+            MinimapCard(
+                hud = hud,
+                modifier = Modifier
+                    .clickable(onClick = onOpenDevMap)
+                    .semantics { contentDescription = cdTpMap }
+                    .testTag("hud_minimap_tp"),
+            )
             val cdSettings = stringResource(R.string.cd_settings)
             val cdPause = stringResource(R.string.cd_pause)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -274,14 +320,88 @@ fun HudOverlay(
             }
         }
 
-        // Bottom-Left: Utility circle buttons
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (hud.freeCamEnabled) {
+            // Bottom-Center: Free-Cam Speed / Drop Player / Teleport Map controls
+            val spdLabel = when (hud.freeCamSpeedIdx) {
+                0 -> "SPD 1X"
+                1 -> "SPD 3X"
+                else -> "SPD 8X"
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.dev_fly_hint),
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontFamily = RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.8.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DevHudPill(
+                        label = spdLabel,
+                        active = true,
+                        activeColor = Cyan,
+                        contentDesc = stringResource(R.string.cd_dev_speed),
+                        testTag = "btn_dev_speed",
+                        onClick = onCycleFreeCamSpeed,
+                    )
+                    DevHudPill(
+                        label = stringResource(R.string.dev_drop_here),
+                        active = true,
+                        activeColor = Amber,
+                        contentDesc = stringResource(R.string.cd_dev_drop_here),
+                        testTag = "btn_dev_drop_here",
+                        onClick = onDropPlayerAtCam,
+                    )
+                    DevHudPill(
+                        label = stringResource(R.string.dev_tp_map),
+                        active = false,
+                        activeColor = Amber,
+                        contentDesc = stringResource(R.string.cd_dev_tp_map),
+                        testTag = "btn_dev_teleport_bottom",
+                        onClick = onOpenDevMap,
+                    )
+                }
+            }
+
+            // Bottom-Right: Multi-touch Hold-to-Ascend / Hold-to-Descend controls
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                AltitudeHoldButton(
+                    label = stringResource(R.string.dev_alt_up),
+                    accentColor = Cyan,
+                    contentDesc = stringResource(R.string.cd_dev_alt_up),
+                    testTag = "btn_dev_alt_up",
+                    onHold = { held -> onSetFreeCamAlt(if (held) 1f else 0f) },
+                )
+                AltitudeHoldButton(
+                    label = stringResource(R.string.dev_alt_down),
+                    accentColor = Amber,
+                    contentDesc = stringResource(R.string.cd_dev_alt_down),
+                    testTag = "btn_dev_alt_down",
+                    onHold = { held -> onSetFreeCamAlt(if (held) -1f else 0f) },
+                )
+            }
+        } else {
+            // Bottom-Left: Utility circle buttons
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             CircleHudButton(
                 label = stringResource(R.string.hud_bag),
                 size = 50.dp,
@@ -532,8 +652,10 @@ fun HudOverlay(
             }
         }
 
+        } // End normal HUD vs Free-Cam controls
+
         // First-match quick control hints
-        if (hud.showTutorial && !hud.inVehicle) {
+        if (hud.showTutorial && !hud.inVehicle && !hud.freeCamEnabled) {
             FirstMatchTutorialCard(
                 onDismiss = onDismissTutorial,
                 modifier = Modifier
@@ -746,6 +868,83 @@ private fun FireHoldButton(
             fontWeight = FontWeight.Bold,
             fontSize = 15.sp,
             letterSpacing = 1.sp,
+        )
+    }
+}
+
+@Composable
+private fun DevHudPill(
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    contentDesc: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = if (active) activeColor.copy(alpha = 0.88f) else TacticalGlass,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.2.dp, if (active) Color.White else activeColor.copy(alpha = 0.72f)),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = contentDesc }
+            .testTag(testTag),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                color = if (active) OnAmber else Color.White,
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                letterSpacing = 0.7.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AltitudeHoldButton(
+    label: String,
+    accentColor: Color,
+    contentDesc: String,
+    testTag: String,
+    onHold: (Boolean) -> Unit,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(64.dp)
+            .scale(if (pressed) 0.93f else 1f)
+            .clip(CircleShape)
+            .background(if (pressed) accentColor.copy(alpha = 0.92f) else TacticalGlassStrong)
+            .border(2.5.dp, if (pressed) Color.White else accentColor.copy(alpha = 0.88f), CircleShape)
+            .semantics { contentDescription = contentDesc }
+            .testTag(testTag)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    onHold(true)
+                    waitForUpOrCancellation()
+                    pressed = false
+                    onHold(false)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (pressed) OnAmber else Color.White,
+            fontFamily = RajdhaniFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            letterSpacing = 0.6.sp,
         )
     }
 }

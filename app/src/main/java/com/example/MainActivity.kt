@@ -27,6 +27,7 @@ import com.example.render.GameSurfaceView
 import com.example.ui.GameViewModel
 import com.example.ui.components.VignetteAndDangerOverlay
 import com.example.ui.screens.BagModal
+import com.example.ui.screens.DevTeleportModal
 import com.example.ui.screens.HudOverlay
 import com.example.ui.screens.LobbyOverlay
 import com.example.ui.screens.PauseModal
@@ -70,6 +71,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val bagOpen by viewModel.bagOpen.collectAsStateWithLifecycle()
     val settingsOpen by viewModel.settingsOpen.collectAsStateWithLifecycle()
+    val devMapOpen by viewModel.devMapOpen.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val surfaceHolder = remember { arrayOfNulls<GameSurfaceView>(1) }
@@ -80,6 +82,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                 Lifecycle.Event.ON_RESUME -> surfaceHolder[0]?.onResume()
                 Lifecycle.Event.ON_PAUSE -> {
                     viewModel.setFiring(false)
+                    viewModel.setFreeCamAltitudeInput(0f)
                     surfaceHolder[0]?.onPause()
                 }
                 else -> Unit
@@ -89,7 +92,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    BackHandler(enabled = hud.phase == GamePhase.PLAY && !bagOpen && !settingsOpen) {
+    BackHandler(enabled = hud.phase == GamePhase.PLAY && !bagOpen && !settingsOpen && !devMapOpen) {
         viewModel.pauseMatch()
     }
 
@@ -141,6 +144,11 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                     onEmote = viewModel::emote,
                     onSetFiring = viewModel::setFiring,
                     onDismissTutorial = viewModel::dismissTutorial,
+                    onToggleFreeCam = viewModel::toggleFreeCam,
+                    onCycleFreeCamSpeed = viewModel::cycleFreeCamSpeed,
+                    onSetFreeCamAlt = viewModel::setFreeCamAltitudeInput,
+                    onOpenDevMap = viewModel::openDevMap,
+                    onDropPlayerAtCam = viewModel::dropPlayerAtCam,
                 )
             }
 
@@ -156,6 +164,13 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
         }
 
         // Secondary modals
+        if (devMapOpen && hud.phase == GamePhase.PLAY) {
+            DevTeleportModal(
+                hud = hud,
+                onTeleport = viewModel::teleportTo,
+                onClose = viewModel::closeDevMap,
+            )
+        }
         if (bagOpen && hud.phase == GamePhase.PLAY) {
             BagModal(
                 hud = hud,

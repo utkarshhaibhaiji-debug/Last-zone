@@ -7,6 +7,13 @@ import kotlin.math.sin
 
 internal class GpuMesh(val vbo: Int, val vertexCount: Int)
 
+internal class CharacterPropMeshes(
+    val chamferBox: GpuMesh,
+    val sphere: GpuMesh,
+    val dome: GpuMesh,
+    val capsule: GpuMesh,
+)
+
 internal interface SceneDrawOps {
     fun draw(
         mesh: GpuMesh,
@@ -96,10 +103,10 @@ internal object ModelDrawers {
 
     /**
      * Renders a fully articulated combatant across 3 LOD tiers:
-     * - LOD0 (< 540): Dual-Quaternion Skinned body, SSS skin, Anisotropic fabric, Fresnel rim,
-     *                 full tactical gear, and Verlet Cloth (cape + vest hem + neck scarf).
-     * - LOD1 (< 1150): Medium Dual-Quaternion Skinned body + core gear + light cloth cape.
-     * - LOD2 (>= 1150): Ultra-fast rigid BoneRig silhouette proxy (zero DQS or cloth overhead).
+     * - LOD0 (< 540): Dual-Quaternion Skinned muscular anatomy, SSS skin, Anisotropic fabric,
+     *                 Fresnel rim, and tactical belt/head/weapon gear.
+     * - LOD1 (< 1150): Medium Dual-Quaternion Skinned body + core gear.
+     * - LOD2 (>= 1150): Ultra-fast rigid BoneRig silhouette proxy (zero DQS overhead).
      */
     fun drawCombatantLod(
         lodLevel: Int,
@@ -108,16 +115,15 @@ internal object ModelDrawers {
         skel: DualQuatSkeleton,
         pose: CharacterPose,
         lods: SkinnedCharacterMeshes.LodSet,
-        clothSim: ClothSimulator,
         meshBox: GpuMesh,
         meshCylC: GpuMesh,
         meshCylBase: GpuMesh,
+        props: CharacterPropMeshes,
         tex: ProceduralTextures,
         q: Combatant,
         worldT: Float,
         dt: Float,
         drawSkinnedLod: (CharacterMeshLod, FloatArray, FloatArray, FloatArray, PbrMat, PbrMat, PbrMat) -> Unit,
-        drawClothBatch: (Int, Int, FloatArray, Int, PbrMat) -> Unit,
     ) {
         val fl = q.hitFlash > 0f
 
@@ -139,7 +145,7 @@ internal object ModelDrawers {
             )
         }
 
-        // === LOD 2: FAST DISTANT SILHOUETTE PROXY ===
+        // === LOD 2: FAST DISTANT SILHOUETTE PROXY WITH SCULPTED PROPS ===
         if (lodLevel >= 2) {
             rig.resetRoot(q.x, q.py, q.y, q.ang)
             rig.push()
@@ -152,24 +158,25 @@ internal object ModelDrawers {
                 rig.push()
                 rig.translate(0f, -1.5f, side * 4.0f)
                 rig.rotateZ(hipA)
-                drawPart(meshBox, 0f, -4.4f, 0f, 4.4f, 8.8f, 4.4f, cPants, tex.camo, matPantsMat)
+                drawPart(props.capsule, 0f, -4.4f, 0f, 4.6f, 8.8f, 4.6f, cPants, tex.camo, matPantsMat)
                 rig.translate(0f, -8.8f, 0f)
                 rig.rotateZ(kneeA)
-                drawPart(meshBox, 0f, -4.4f, 0f, 3.8f, 8.8f, 3.8f, cBoot, tex.stucco, matLeather)
+                drawPart(props.capsule, 0f, -4.4f, 0f, 4.0f, 8.8f, 4.0f, cBoot, tex.stucco, matLeather)
                 rig.pop()
             }
             proxyLeg(-1f, pose.lHipPitch, pose.lKneePitch)
             proxyLeg(1f, pose.rHipPitch, pose.rKneePitch)
 
-            // Torso + Head + Gun
+            // Contoured muscular Torso + Head + Gun (capsule chest instead of square box)
             rig.push()
             rig.translate(0f, 1.6f, 0f)
             rig.rotateY(pose.spineYaw + pose.chestYaw)
             rig.rotateZ(pose.spinePitch + pose.chestPitch)
-            drawPart(meshBox, 0f, 6.2f, 0f, 9.6f, 12.2f, 14.0f, q.bodyColor, tex.camo, matFabric)
-            drawPart(meshBox, 0.2f, 17.5f, 0f, 8.6f, 8.2f, 8.8f, q.helmetColor, tex.stucco, matHelmet)
+            drawPart(props.capsule, 0.2f, 6.4f, 0f, 8.8f, 13.0f, 13.4f, cSkin, tex.stucco, matSkin)
+            drawPart(props.sphere, 0.2f, 16.0f, 0f, 7.6f, 8.2f, 7.4f, cSkin, tex.stucco, matSkin)
+            drawPart(props.dome, -0.1f, 18.8f, 0f, 9.6f, 5.4f, 9.8f, q.helmetColor, tex.stucco, matHelmet)
             if (pose.showWeaponInRightHand) {
-                drawPart(meshBox, 10.5f, 8.2f, 3.5f, 18.0f, 2.8f, 2.4f, cGunBlack, tex.stucco, matGunBlack)
+                drawPart(props.chamferBox, 10.5f, 8.2f, 3.5f, 18.0f, 2.8f, 2.4f, cGunBlack, tex.stucco, matGunBlack)
             }
             rig.pop()
             rig.pop()
@@ -199,27 +206,31 @@ internal object ModelDrawers {
         rig.rotateZ(pose.hipPitch)
 
         if (lodLevel == 0) {
-            drawPart(meshBox, 0.2f, 0.7f, 0f, 10.4f, 2.1f, 13.8f, cBelt, tex.stucco, matLeather)
-            drawPart(meshBox, 5.2f, 0.7f, 0f, 1.3f, 2.3f, 3.0f, cGunSteel, tex.brushedMetal, matGunSteel)
-            drawPart(meshBox, 0f, 0.2f, -7.2f, 4.0f, 3.4f, 2.4f, cVestPouch, tex.camo, matFabric)
-            drawPart(meshBox, 0f, -0.4f, 7.2f, 3.6f, 4.2f, 2.2f, cGunBlack, tex.stucco, matLeather)
+            drawPart(props.chamferBox, 0.2f, 0.7f, 0f, 10.6f, 2.1f, 14.0f, cBelt, tex.stucco, matLeather)
+            drawPart(props.chamferBox, 5.2f, 0.7f, 0f, 1.4f, 2.3f, 3.1f, cGunSteel, tex.brushedMetal, matGunSteel)
+            drawPart(props.chamferBox, 0f, 0.2f, -7.2f, 4.1f, 3.5f, 2.5f, cVestPouch, tex.camo, matFabric)
+            drawPart(props.chamferBox, 0f, -0.4f, 7.2f, 3.7f, 4.3f, 2.3f, cGunBlack, tex.stucco, matLeather)
 
-            // Knee pads & drop-leg pouch on thighs/shins
+            // Contoured dome knee pads, beveled drop-leg pouch, and textured boot soles
             fun drawLegGear(side: Float, hipAbduct: Float, hipAng: Float, kneeAng: Float, ankleRoll: Float, anklePitch: Float) {
                 rig.push()
                 rig.translate(0f, -1.5f, side * 4.0f)
                 rig.rotateX(hipAbduct)
                 rig.rotateZ(hipAng)
                 if (side > 0f) {
-                    drawPart(meshBox, 0.2f, -4.0f, 3.1f, 3.4f, 4.0f, 1.4f, cVestPouch, tex.camo, matFabric)
+                    drawPart(props.chamferBox, 0.2f, -4.0f, 3.2f, 3.5f, 4.1f, 1.5f, cVestPouch, tex.camo, matFabric)
                 }
                 rig.translate(0f, -8.8f, 0f)
                 rig.rotateZ(kneeAng)
-                drawPart(meshBox, 2.5f, 0.2f, 0f, 2.2f, 3.4f, 3.6f, cKneePad, tex.stucco, matLeather)
+                rig.push()
+                rig.translate(2.55f, 0.2f, 0f)
+                rig.rotateZ(-PI.toFloat() * 0.5f)
+                drawPart(props.dome, 0f, 0f, 0f, 3.8f, 2.2f, 3.8f, cKneePad, tex.stucco, matLeather)
+                rig.pop()
                 rig.translate(0f, -8.4f, 0f)
                 rig.rotateX(ankleRoll)
                 rig.rotateZ(anklePitch)
-                drawPart(meshBox, 1.5f, -2.0f, 0f, 6.4f, 0.8f, 3.8f, cBootSole, tex.asphalt, matFabricSolid)
+                drawPart(props.chamferBox, 1.6f, -2.0f, 0f, 6.6f, 0.9f, 3.9f, cBootSole, tex.asphalt, matFabricSolid)
                 rig.pop()
             }
             drawLegGear(-1f, pose.lHipAbduct, pose.lHipPitch, pose.lKneePitch, pose.lAnkleRoll, pose.lAnklePitch)
@@ -239,47 +250,18 @@ internal object ModelDrawers {
         rig.rotateX(pose.chestRoll)
         rig.rotateZ(pose.chestPitch)
 
-        // Ballistic Vest Plate Carrier & Mag Pouches (aligned around Chest/Spine)
-        val hasVest = q.vestTier > 0 || q.armor > 1f
-        if (hasVest) {
-            drawPart(meshBox, 0.5f, 0.6f, 0f, 11.2f * pose.breathScale, 9.8f, 13.4f, cVest, tex.container, matVestPlate)
-            if (lodLevel == 0) {
-                drawPart(meshBox, 6.2f * pose.breathScale, -1.2f, -3.2f, 1.8f, 4.0f, 2.6f, cVestPouch, tex.camo, matFabric)
-                drawPart(meshBox, 6.2f * pose.breathScale, -1.2f, 0f, 1.8f, 4.0f, 2.6f, cVestPouch, tex.camo, matFabric)
-                drawPart(meshBox, 6.2f * pose.breathScale, -1.2f, 3.2f, 1.8f, 4.0f, 2.6f, cVestPouch, tex.camo, matFabric)
-                drawPart(meshBox, 0.2f, 6.1f, -4.6f, 8.8f, 2.0f, 2.6f, cVest, tex.stucco, matVestPlate)
-                drawPart(meshBox, 0.2f, 6.1f, 4.6f, 8.8f, 2.0f, 2.6f, cVest, tex.stucco, matVestPlate)
-            }
-        }
-
-        // Slung unequipped secondary gun on backpack when carrying two weapons
+        // Slung unequipped secondary gun on muscular back when carrying two weapons
         if (q.slot1 >= 0 && lodLevel <= 1) {
             val slungId = if (q.activeSlot == 1) q.slot0 else q.slot1
             rig.push()
-            rig.translate(-10.4f, 0.4f, 0.4f)
+            rig.translate(-6.2f, 0.4f, 0.4f)
             rig.rotateY(PI.toFloat() * 0.5f)
             rig.rotateZ(0.84f)
-            drawWeaponInRig(rig, meshBox, tex, slungId, 0.72f, muzzleFlash = false, hitFlash = fl)
+            drawWeaponInRig(rig, props, tex, slungId, 0.72f, muzzleFlash = false, hitFlash = fl)
             rig.pop()
         }
 
-        // Backpack anchored to Chest/Back
-        rig.push()
-        rig.translate(-5.8f, 0.4f, 0f)
-        rig.rotateZ(pose.backpackBob)
-        drawPart(meshBox, -1.6f, 0f, 0f, 5.2f, 11.0f, 10.2f, cPack, tex.camo, matFabric)
-        if (lodLevel == 0) {
-            drawPart(meshBox, -2.0f, 4.2f, 0f, 5.6f, 3.2f, 10.6f, cPackDark, tex.camo, matFabric)
-            rig.push()
-            rig.translate(-1.6f, 6.8f, 0f)
-            rig.rotateX(PI.toFloat() * 0.5f)
-            drawPart(meshCylC, 0f, 0f, 0f, 3.2f, 9.4f, 3.2f, cBedroll, tex.camo, matClothCape)
-            rig.pop()
-            drawPart(meshBox, -2.2f, -1.4f, -5.8f, 3.0f, 5.0f, 2.0f, cVestPouch, tex.camo, matFabric)
-        }
-        rig.pop()
-
-        // Head gear (Helmet, Hair, Reflective Visor, Comms / Level-3 Ballistic Shield)
+        // Head gear (Contoured Dome Helmet, Sculpted Hair, Curved Visor, Comms / Level-3 Spetsnaz Shield)
         rig.push()
         rig.translate(0.2f, 6.8f, 0f)
         rig.rotateY(pose.headYaw)
@@ -292,20 +274,19 @@ internal object ModelDrawers {
             q.helmetTier == 2 -> cHelmetT2
             else -> q.helmetColor
         }
-        drawPart(meshBox, -0.2f, 8.6f, 0f, 10.6f, 4.4f, 10.8f, hColor, tex.stucco, matHelmet)
-        drawPart(meshBox, -0.2f, 11.2f, 0f, 8.8f, 2.2f, 8.8f, hColor, tex.stucco, matHelmet)
+        drawPart(props.dome, -0.2f, 9.2f, 0f, 10.8f, 6.2f, 10.6f, hColor, tex.stucco, matHelmet)
         if (lodLevel == 0) {
-            drawPart(meshBox, -0.8f, 5.2f, 0f, 7.6f, 4.8f, 7.9f, cHair, tex.stucco, matFabricSolid)
-            drawPart(meshBox, 4.2f, 6.2f, 0f, 1.6f, 1.9f, 6.8f, cVisor, tex.stucco, matVisor)
-            drawPart(meshBox, 4.5f, 4.9f, 0f, 1.2f, 1.6f, 1.3f, cSkinDark, tex.stucco, matSkin)
-            drawPart(meshBox, -4.4f, 7.2f, 0f, 2.4f, 2.8f, 9.8f, hColor, tex.stucco, matHelmet)
-            drawPart(meshBox, 5.0f, 8.8f, 0f, 1.4f, 2.0f, 2.6f, cGunBlack, tex.stucco, matGunBlack)
+            drawPart(props.sphere, -0.8f, 5.4f, 0f, 7.6f, 4.6f, 7.8f, cHair, tex.stucco, matFabricSolid)
+            drawPart(props.capsule, 4.15f, 6.3f, 0f, 1.8f, 1.8f, 6.6f, cVisor, tex.stucco, matVisor)
+            drawPart(props.sphere, 4.6f, 5.0f, 0f, 1.4f, 1.6f, 1.4f, cSkinDark, tex.stucco, matSkin)
+            drawPart(props.chamferBox, -4.3f, 7.1f, 0f, 2.4f, 2.8f, 9.6f, hColor, tex.stucco, matHelmet)
+            drawPart(props.chamferBox, 4.8f, 9.2f, 0f, 1.6f, 1.9f, 2.6f, cGunBlack, tex.stucco, matGunBlack)
             if (q.helmetTier >= 3) {
-                drawPart(meshBox, 4.8f, 6.0f, 0f, 2.0f, 6.8f, 9.2f, cHelmetT3, tex.stucco, matHelmet)
-                drawPart(meshBox, 5.5f, 6.5f, 0f, 1.0f, 1.8f, 6.8f, cVisor, tex.stucco, matVisor)
+                drawPart(props.chamferBox, 4.8f, 6.1f, 0f, 2.1f, 6.4f, 9.0f, cHelmetT3, tex.stucco, matHelmet)
+                drawPart(props.chamferBox, 5.6f, 6.5f, 0f, 0.9f, 1.7f, 6.6f, cVisor, tex.stucco, matVisor)
             } else if (q.helmetTier == 2) {
-                drawPart(meshBox, 0.2f, 5.8f, -5.0f, 3.0f, 3.2f, 1.8f, cGunBlack, tex.stucco, matGunBlack)
-                drawPart(meshBox, 0.2f, 5.8f, 5.0f, 3.0f, 3.2f, 1.8f, cGunBlack, tex.stucco, matGunBlack)
+                drawPart(props.capsule, 0.2f, 5.8f, -5.0f, 2.8f, 3.2f, 1.8f, cGunBlack, tex.stucco, matGunBlack)
+                drawPart(props.capsule, 0.2f, 5.8f, 5.0f, 2.8f, 3.2f, 1.8f, cGunBlack, tex.stucco, matGunBlack)
             }
         }
         rig.pop()
@@ -322,7 +303,7 @@ internal object ModelDrawers {
         rig.translate(6.4f, 0f, 0f)
         drawArticulatedHand(
             rig = rig,
-            meshBox = meshBox,
+            props = props,
             tex = tex,
             isRight = true,
             lodLevel = lodLevel,
@@ -341,7 +322,7 @@ internal object ModelDrawers {
             rig.rotateY(pose.weaponYawOffset)
             rig.rotateZ(pose.weaponPitchOffset + q.recoilAnim * 0.08f)
             rig.rotateX(pose.reloadCurve * 0.48f)
-            drawWeaponInRig(rig, meshBox, tex, q.currentWeapon().id, 1.0f, q.muzzleFlash > 0f, fl)
+            drawWeaponInRig(rig, props, tex, q.currentWeapon().id, 1.0f, q.muzzleFlash > 0f, fl)
             rig.pop()
         }
         rig.pop()
@@ -358,7 +339,7 @@ internal object ModelDrawers {
         rig.translate(7.6f, 0f, 0f)
         drawArticulatedHand(
             rig = rig,
-            meshBox = meshBox,
+            props = props,
             tex = tex,
             isRight = false,
             lodLevel = lodLevel,
@@ -376,22 +357,6 @@ internal object ModelDrawers {
         rig.pop()
         rig.pop()
         rig.pop()
-
-        // === DYNAMIC VERTEX-BASED VERLET CLOTH PHYSICS (CAPE, VEST HEM, NECK SCARF) ===
-        val fullCloth = lodLevel == 0
-        clothSim.stepForCombatant(q, skel, worldT, dt, fullDetail = fullCloth)
-        val capeVerts = clothSim.uploadCapeAndHem(q.id, includeHem = fullCloth)
-        if (capeVerts > 0) {
-            val capeCol = if (fl) cWhite else if (q.isPlayer) cCapePlayer else cCapeBot
-            drawClothBatch(clothSim.dynamicVbo, capeVerts, capeCol, tex.camo, if (fl) matHitFlash else matClothCape)
-        }
-        if (fullCloth) {
-            val scarfVerts = clothSim.uploadScarfRibbons(q.id)
-            if (scarfVerts > 0) {
-                val scarfCol = if (fl) cWhite else if (q.isPlayer) cScarfPlayer else cScarfBot
-                drawClothBatch(clothSim.dynamicVbo, scarfVerts, scarfCol, tex.stucco, if (fl) matHitFlash else matClothScarf)
-            }
-        }
     }
 
     /**
@@ -399,7 +364,7 @@ internal object ModelDrawers {
      */
     private fun drawWeaponInRig(
         rig: BoneRig,
-        meshBox: GpuMesh,
+        props: CharacterPropMeshes,
         tex: ProceduralTextures,
         weaponId: Int,
         scale: Float,
@@ -412,15 +377,37 @@ internal object ModelDrawers {
             col: FloatArray,
             mat: PbrMat = matGunBlack,
             tx: Int = tex.stucco,
+            mesh: GpuMesh = props.chamferBox,
         ) {
             rig.draw(
-                meshBox,
+                mesh,
                 f * scale, y * scale, r * scale,
                 sx * scale, sy * scale, sz * scale,
                 if (hitFlash) cWhite else col,
                 tx,
                 if (hitFlash) matHitFlash else mat,
             )
+        }
+
+        fun wpBarrel(
+            f: Float, r: Float, y: Float,
+            len: Float, diam: Float,
+            col: FloatArray,
+            mat: PbrMat = matGunSteel,
+            tx: Int = tex.brushedMetal,
+        ) {
+            rig.push()
+            rig.translate(f * scale, y * scale, r * scale)
+            rig.rotateZ(PI.toFloat() * 0.5f)
+            rig.draw(
+                props.capsule,
+                0f, 0f, 0f,
+                diam * scale, len * scale, diam * scale,
+                if (hitFlash) cWhite else col,
+                tx,
+                if (hitFlash) matHitFlash else mat,
+            )
+            rig.pop()
         }
 
         val muzzleF: Float
@@ -431,7 +418,7 @@ internal object ModelDrawers {
                 wp(0.3f, 0f, -4.6f, 3.4f, 1.0f, 2.2f, cGunSteel, matGunSteel, tex.brushedMetal)
                 wp(3.2f, 0f, -0.1f, 9.2f, 2.0f, 2.1f, cGunBlack, matGunBlack)
                 wp(3.6f, 0f, 1.4f, 9.8f, 2.2f, 2.2f, cGunSteel, matGunSteel, tex.brushedMetal)
-                wp(9.2f, 0f, 1.3f, 3.2f, 1.3f, 1.3f, cGunChrome, matGunChrome, tex.brushedMetal)
+                wpBarrel(9.2f, 0f, 1.3f, 3.4f, 1.4f, cGunChrome, matGunChrome, tex.brushedMetal)
                 wp(7.6f, 0f, 2.7f, 1.0f, 0.8f, 0.8f, cGunBlack, matGunBlack)
                 wp(-0.4f, 0f, 2.7f, 1.2f, 0.9f, 1.4f, cGunBlack, matGunBlack)
                 muzzleF = 12.2f
@@ -447,7 +434,7 @@ internal object ModelDrawers {
                 wp(1.8f, 0f, 3.8f, 3.4f, 2.0f, 1.8f, cGunBlack, matGunBlack)
                 wp(5.8f, 0f, -3.6f, 2.3f, 6.2f, 1.7f, cGunSteel, matGunSteel, tex.brushedMetal)
                 wp(10.6f, 0f, 0.2f, 8.6f, 2.8f, 2.6f, cGunBlack, matVestPlate, tex.container)
-                wp(16.6f, 0f, 0.5f, 4.6f, 1.4f, 1.4f, cGunSteel, matGunSteel, tex.brushedMetal)
+                wpBarrel(16.6f, 0f, 0.5f, 4.8f, 1.5f, cGunSteel, matGunSteel, tex.brushedMetal)
                 wp(15.2f, 0f, 2.0f, 1.4f, 2.2f, 1.0f, cGunBlack, matGunBlack)
                 muzzleF = 20.5f
             }
@@ -458,10 +445,10 @@ internal object ModelDrawers {
                 wp(-13.6f, 0f, -1.0f, 1.6f, 4.6f, 2.4f, cGunBlack, matLeather)
                 wp(1.8f, 0f, 0.6f, 10.6f, 3.6f, 2.7f, cGunSteel, matGunSteel, tex.brushedMetal)
                 wp(2.2f, 1.45f, 0.8f, 4.2f, 1.5f, 0.4f, cGunChrome, matGunChrome, tex.brushedMetal)
-                wp(11.6f, 0f, -0.5f, 9.6f, 2.8f, 2.8f, cGunWoodDark, matGunWood, tex.bark)
-                wp(16.0f, 0f, 1.4f, 20.5f, 1.8f, 1.8f, cGunBlack, matGunSteel, tex.brushedMetal)
-                wp(16.0f, 0f, -0.6f, 19.0f, 1.4f, 1.4f, cGunSteel, matGunSteel, tex.brushedMetal)
-                wp(25.2f, 0f, 2.6f, 1.0f, 1.0f, 1.0f, cBrass, matGunChrome)
+                wpBarrel(11.6f, 0f, -0.5f, 9.6f, 2.8f, cGunWoodDark, matGunWood, tex.bark)
+                wpBarrel(16.0f, 0f, 1.4f, 20.5f, 1.8f, cGunBlack, matGunSteel, tex.brushedMetal)
+                wpBarrel(16.0f, 0f, -0.6f, 19.0f, 1.4f, cGunSteel, matGunSteel, tex.brushedMetal)
+                wp(25.2f, 0f, 2.6f, 1.0f, 1.0f, 1.0f, cBrass, matGunChrome, mesh = props.sphere)
                 muzzleF = 27.6f
             }
 
@@ -477,10 +464,10 @@ internal object ModelDrawers {
                 wp(7.2f, 0f, -6.8f, 3.2f, 4.2f, 1.8f, cBakelite, matLeather)
                 wp(12.2f, 0f, 0.0f, 8.8f, 2.4f, 2.5f, cGunWood, matGunWood, tex.bark)
                 wp(12.0f, 0f, 1.8f, 8.2f, 1.4f, 2.1f, cGunWoodDark, matGunWood, tex.bark)
-                wp(18.6f, 0f, 1.8f, 7.2f, 1.2f, 1.2f, cGunSteel, matGunSteel, tex.brushedMetal)
-                wp(21.2f, 0f, 0.5f, 15.5f, 1.5f, 1.5f, cGunBlack, matGunSteel, tex.brushedMetal)
+                wpBarrel(18.6f, 0f, 1.8f, 7.2f, 1.3f, cGunSteel, matGunSteel, tex.brushedMetal)
+                wpBarrel(21.2f, 0f, 0.5f, 15.5f, 1.5f, cGunBlack, matGunSteel, tex.brushedMetal)
                 wp(25.4f, 0f, 2.4f, 1.8f, 3.2f, 1.0f, cGunBlack, matGunBlack)
-                wp(29.2f, 0f, 0.5f, 3.0f, 2.1f, 2.0f, cGunSteel, matGunSteel, tex.brushedMetal)
+                wpBarrel(29.2f, 0f, 0.5f, 3.2f, 2.1f, cGunSteel, matGunSteel, tex.brushedMetal)
                 muzzleF = 32.0f
             }
 
@@ -494,24 +481,24 @@ internal object ModelDrawers {
                 wp(4.0f, 0f, 1.8f, 12.2f, 2.0f, 2.3f, cGunBlack, matGunBlack)
                 wp(2.2f, 2.1f, 1.8f, 1.4f, 1.2f, 2.4f, cGunChrome, matGunChrome, tex.brushedMetal)
                 wp(6.2f, 0f, -2.6f, 4.0f, 4.0f, 1.9f, cGunSteel, matGunSteel, tex.brushedMetal)
-                wp(24.0f, 0f, 1.3f, 24.5f, 1.7f, 1.7f, cGunBlack, matGunSteel, tex.brushedMetal)
-                wp(36.8f, 0f, 1.3f, 4.4f, 2.8f, 2.8f, cGunSteel, matGunSteel, tex.brushedMetal)
+                wpBarrel(24.0f, 0f, 1.3f, 24.5f, 1.8f, cGunBlack, matGunSteel, tex.brushedMetal)
+                wpBarrel(36.8f, 0f, 1.3f, 4.6f, 2.8f, cGunSteel, matGunSteel, tex.brushedMetal)
                 wp(15.2f, -1.6f, -1.6f, 8.8f, 1.1f, 1.1f, cGunBlack, matGunBlack)
                 wp(15.2f, 1.6f, -1.6f, 8.8f, 1.1f, 1.1f, cGunBlack, matGunBlack)
                 wp(1.8f, 0f, 3.4f, 1.6f, 2.0f, 1.8f, cGunSteel, matGunSteel, tex.brushedMetal)
                 wp(8.2f, 0f, 3.4f, 1.6f, 2.0f, 1.8f, cGunSteel, matGunSteel, tex.brushedMetal)
-                wp(5.0f, 0f, 5.2f, 13.8f, 2.4f, 2.4f, cGunBlack, matGunBlack)
-                wp(12.2f, 0f, 5.2f, 3.8f, 3.4f, 3.4f, cGunBlack, matGunBlack)
-                wp(14.2f, 0f, 5.2f, 0.8f, 2.8f, 2.8f, cScopeGlass, matVisor)
-                wp(-2.2f, 0f, 5.2f, 2.6f, 3.0f, 3.0f, cGunBlack, matGunBlack)
+                wpBarrel(5.0f, 0f, 5.2f, 13.8f, 2.4f, cGunBlack, matGunBlack)
+                wpBarrel(12.2f, 0f, 5.2f, 3.8f, 3.4f, cGunBlack, matGunBlack)
+                wp(14.2f, 0f, 5.2f, 0.8f, 2.8f, 2.8f, cScopeGlass, matVisor, mesh = props.sphere)
+                wpBarrel(-2.2f, 0f, 5.2f, 2.6f, 3.0f, cGunBlack, matGunBlack)
                 muzzleF = 40.2f
             }
         }
 
         if (muzzleFlash) {
-            wp(muzzleF, 0f, 0.8f, 9.5f, 6.8f, 6.8f, cMuzzleA, matFlash)
-            wp(muzzleF + 3.2f, 0f, 0.8f, 12.0f, 2.8f, 2.8f, cMuzzleB, matFlash)
-            wp(muzzleF + 1.0f, 0f, 0.8f, 3.2f, 10.5f, 2.8f, cMuzzleA, matFlash)
+            wp(muzzleF, 0f, 0.8f, 9.5f, 6.8f, 6.8f, cMuzzleA, matFlash, mesh = props.sphere)
+            wp(muzzleF + 3.2f, 0f, 0.8f, 12.0f, 2.8f, 2.8f, cMuzzleB, matFlash, mesh = props.sphere)
+            wp(muzzleF + 1.0f, 0f, 0.8f, 3.2f, 10.5f, 2.8f, cMuzzleA, matFlash, mesh = props.sphere)
         }
     }
 
@@ -626,12 +613,12 @@ internal object ModelDrawers {
     }
 
     /**
-     * Renders an articulated wrist, palm, thumb, trigger/index finger, and curled finger block
-     * inside the active BoneRig wrist frame. Shared by both 3rd-person LODs and FPP viewmodel.
+     * Renders an articulated wrist, sculpted palm, thumb, trigger/index finger, and curled finger cluster
+     * inside the active BoneRig wrist frame using rounded capsule phalanges.
      */
     private fun drawArticulatedHand(
         rig: BoneRig,
-        meshBox: GpuMesh,
+        props: CharacterPropMeshes,
         tex: ProceduralTextures,
         isRight: Boolean,
         lodLevel: Int,
@@ -652,57 +639,65 @@ internal object ModelDrawers {
         val knuckleCol = if (hitFlash) cWhite else cVestPouch
         val skinCol = if (hitFlash) cWhite else cSkin
 
+        fun drawSegment(ox: Float, oy: Float, oz: Float, lenX: Float, thickY: Float, thickZ: Float, col: FloatArray, mat: PbrMat) {
+            rig.push()
+            rig.translate(ox, oy, oz)
+            rig.rotateZ(PI.toFloat() * 0.5f)
+            rig.draw(props.capsule, 0f, 0f, 0f, thickY, lenX, thickZ, col, tex.stucco, mat)
+            rig.pop()
+        }
+
         rig.push()
         rig.rotateY(wristYaw)
         rig.rotateX(wristRoll)
         rig.rotateZ(wristPitch)
 
-        // Wrist strap & sculpted glove palm
-        rig.draw(meshBox, 0.25f * scale, 0f, 0f, 1.15f * scale, 1.95f * scale, 2.25f * scale, gloveCol, tex.stucco, gloveMat)
-        rig.draw(meshBox, 1.50f * scale, 0f, 0f, 2.05f * scale, 1.50f * scale, 2.38f * scale, gloveCol, tex.stucco, gloveMat)
+        // Wrist cuff & sculpted chamfered glove palm
+        rig.draw(props.capsule, 0.20f * scale, 0f, 0f, 1.35f * scale, 2.00f * scale, 2.25f * scale, gloveCol, tex.stucco, gloveMat)
+        rig.draw(props.chamferBox, 1.50f * scale, 0f, 0f, 2.05f * scale, 1.50f * scale, 2.38f * scale, gloveCol, tex.stucco, gloveMat)
 
         if (lodLevel >= 1) {
             rig.push()
             rig.translate(2.45f * scale, 0f, 0f)
             rig.rotateZ(-fingerCurl * 0.85f)
-            rig.draw(meshBox, 0.70f * scale, 0f, 0f, 1.45f * scale, 1.05f * scale, 2.20f * scale, gloveCol, tex.stucco, gloveMat)
+            drawSegment(0.70f * scale, 0f, 0f, 1.50f * scale, 1.05f * scale, 2.20f * scale, gloveCol, gloveMat)
             rig.pop()
             rig.pop()
             return
         }
 
         // Reinforced knuckle armor bar across back of palm
-        rig.draw(meshBox, 2.15f * scale, 0.65f * scale, 0f, 0.70f * scale, 0.45f * scale, 2.30f * scale, knuckleCol, tex.camo, knuckleMat)
+        rig.draw(props.capsule, 2.15f * scale, 0.65f * scale, 0f, 0.72f * scale, 0.52f * scale, 2.32f * scale, knuckleCol, tex.camo, knuckleMat)
 
         // Articulated Thumb (inward edge of palm with SSS skin fingertip)
         rig.push()
         rig.translate(1.35f * scale, 0.25f * scale, -sideSign * 1.15f * scale)
         rig.rotateY(sideSign * (0.42f + thumbSpread * 0.55f))
         rig.rotateZ(0.18f - fingerCurl * 0.22f)
-        rig.draw(meshBox, 0.52f * scale, 0f, 0f, 1.05f * scale, 0.72f * scale, 0.72f * scale, gloveCol, tex.stucco, gloveMat)
+        drawSegment(0.52f * scale, 0f, 0f, 1.10f * scale, 0.72f * scale, 0.72f * scale, gloveCol, gloveMat)
         rig.translate(0.95f * scale, 0f, 0f)
         rig.rotateZ(-fingerCurl * 0.34f)
-        rig.draw(meshBox, 0.38f * scale, 0f, 0f, 0.78f * scale, 0.60f * scale, 0.62f * scale, skinCol, tex.stucco, skinMat)
+        drawSegment(0.38f * scale, 0f, 0f, 0.82f * scale, 0.60f * scale, 0.62f * scale, skinCol, skinMat)
         rig.pop()
 
-        // Independent Index / Trigger Finger (smooth trigger curl on fire, flat blade on salute)
+        // Independent Index / Trigger Finger
         rig.push()
         rig.translate(2.45f * scale, 0.14f * scale, -sideSign * 0.80f * scale)
         rig.rotateZ(-indexCurl * 0.76f)
-        rig.draw(meshBox, 0.55f * scale, 0f, 0f, 1.05f * scale, 0.62f * scale, 0.58f * scale, gloveCol, tex.stucco, gloveMat)
+        drawSegment(0.55f * scale, 0f, 0f, 1.10f * scale, 0.64f * scale, 0.60f * scale, gloveCol, gloveMat)
         rig.translate(0.98f * scale, 0f, 0f)
         rig.rotateZ(-indexCurl * 0.70f)
-        rig.draw(meshBox, 0.42f * scale, 0f, 0f, 0.85f * scale, 0.54f * scale, 0.52f * scale, skinCol, tex.stucco, skinMat)
+        drawSegment(0.42f * scale, 0f, 0f, 0.88f * scale, 0.54f * scale, 0.52f * scale, skinCol, skinMat)
         rig.pop()
 
         // 2-Joint Middle, Ring & Pinky Finger Cluster
         rig.push()
         rig.translate(2.48f * scale, 0.04f * scale, sideSign * 0.36f * scale)
         rig.rotateZ(-fingerCurl * 0.82f)
-        rig.draw(meshBox, 0.58f * scale, 0f, 0f, 1.12f * scale, 0.74f * scale, 1.56f * scale, gloveCol, tex.stucco, gloveMat)
+        drawSegment(0.58f * scale, 0f, 0f, 1.18f * scale, 0.74f * scale, 1.56f * scale, gloveCol, gloveMat)
         rig.translate(1.02f * scale, 0f, 0f)
         rig.rotateZ(-fingerCurl * 0.80f)
-        rig.draw(meshBox, 0.44f * scale, 0f, 0f, 0.88f * scale, 0.64f * scale, 1.46f * scale, skinCol, tex.stucco, skinMat)
+        drawSegment(0.44f * scale, 0f, 0f, 0.92f * scale, 0.64f * scale, 1.46f * scale, skinCol, skinMat)
         rig.pop()
 
         rig.pop()
@@ -715,7 +710,7 @@ internal object ModelDrawers {
     fun drawFppViewmodel(
         ops: SceneDrawOps,
         rig: BoneRig,
-        meshBox: GpuMesh,
+        props: CharacterPropMeshes,
         tex: ProceduralTextures,
         eyeX: Float,
         eyeY: Float,
@@ -745,18 +740,26 @@ internal object ModelDrawers {
         rig.rotateX(reloadCurve * 0.42f)
 
         // Active 3D weapon
-        drawWeaponInRig(rig, meshBox, tex, weaponId, 0.72f, muzzleFlash, false)
+        drawWeaponInRig(rig, props, tex, weaponId, 0.72f, muzzleFlash, false)
 
-        // Right sleeve + SSS forearm + articulated trigger hand seated on pistol grip
+        // Right sculpted sleeve + SSS forearm + articulated trigger hand seated on pistol grip
         rig.push()
         rig.translate(-1.4f, -2.0f, 0.2f)
         rig.rotateY(0.24f)
         rig.rotateZ(0.22f)
-        rig.draw(meshBox, -6.4f, -0.4f, 0.6f, 5.2f, 2.7f, 2.7f, bodyColor, tex.camo, matFabric)
-        rig.draw(meshBox, -2.2f, -0.1f, 0.2f, 4.4f, 2.3f, 2.3f, cSkinDark, tex.stucco, matSkin)
+        rig.push()
+        rig.translate(-6.4f, -0.4f, 0.6f)
+        rig.rotateZ(PI.toFloat() * 0.5f)
+        rig.draw(props.capsule, 0f, 0f, 0f, 2.75f, 5.4f, 2.75f, bodyColor, tex.camo, matFabric)
+        rig.pop()
+        rig.push()
+        rig.translate(-2.2f, -0.1f, 0.2f)
+        rig.rotateZ(PI.toFloat() * 0.5f)
+        rig.draw(props.capsule, 0f, 0f, 0f, 2.35f, 4.6f, 2.35f, cSkinDark, tex.stucco, matSkin)
+        rig.pop()
         drawArticulatedHand(
             rig = rig,
-            meshBox = meshBox,
+            props = props,
             tex = tex,
             isRight = true,
             lodLevel = 0,
@@ -771,7 +774,7 @@ internal object ModelDrawers {
         )
         rig.pop()
 
-        // Left sleeve + SSS forearm + articulated support hand gripping foregrip / swapping mag
+        // Left sculpted sleeve + SSS forearm + articulated support hand gripping foregrip / swapping mag
         val supportF = if (isPistol) -0.4f else 7.6f
         val supportY = (if (isPistol) -2.1f else -1.2f) - reloadCurve * 4.8f
         val supportR = if (isPistol) -0.5f else -0.2f
@@ -779,11 +782,19 @@ internal object ModelDrawers {
         rig.translate(supportF, supportY, supportR)
         rig.rotateY(-0.56f + reloadCurve * 0.22f)
         rig.rotateZ(0.28f - reloadCurve * 0.45f)
-        rig.draw(meshBox, -6.8f, -0.5f, -0.5f, 5.4f, 2.6f, 2.6f, bodyColor, tex.camo, matFabric)
-        rig.draw(meshBox, -2.3f, -0.1f, -0.2f, 4.6f, 2.2f, 2.2f, cSkinDark, tex.stucco, matSkin)
+        rig.push()
+        rig.translate(-6.8f, -0.5f, -0.5f)
+        rig.rotateZ(PI.toFloat() * 0.5f)
+        rig.draw(props.capsule, 0f, 0f, 0f, 2.65f, 5.6f, 2.65f, bodyColor, tex.camo, matFabric)
+        rig.pop()
+        rig.push()
+        rig.translate(-2.3f, -0.1f, -0.2f)
+        rig.rotateZ(PI.toFloat() * 0.5f)
+        rig.draw(props.capsule, 0f, 0f, 0f, 2.25f, 4.8f, 2.25f, cSkinDark, tex.stucco, matSkin)
+        rig.pop()
         drawArticulatedHand(
             rig = rig,
-            meshBox = meshBox,
+            props = props,
             tex = tex,
             isRight = false,
             lodLevel = 0,

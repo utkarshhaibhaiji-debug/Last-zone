@@ -95,7 +95,7 @@ class GameSurfaceView(
         val density = resources.displayMetrics.density
         val maxJoyRadius = 48f * density
 
-        if (engine.phase != GamePhase.PLAY || engine.settingsOpen || engine.bagOpen) {
+        if (engine.phase != GamePhase.PLAY || engine.settingsOpen || engine.bagOpen || engine.devMapOpen) {
             if (joyPointerId != MotionEvent.INVALID_POINTER_ID) {
                 joyPointerId = MotionEvent.INVALID_POINTER_ID
                 engine.updateJoystick(false, 0f, 0f, 0f, 0f, 0f, 0f)
@@ -168,7 +168,7 @@ class GameSurfaceView(
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (engine.phase != GamePhase.PLAY || engine.settingsOpen) return super.onKeyDown(keyCode, event)
+        if (engine.phase != GamePhase.PLAY || engine.settingsOpen || engine.devMapOpen) return super.onKeyDown(keyCode, event)
         if (event.repeatCount == 0) {
             when (keyCode) {
                 KeyEvent.KEYCODE_J -> { engine.doJump(); return true }
@@ -182,6 +182,8 @@ class GameSurfaceView(
                 KeyEvent.KEYCODE_2 -> { engine.selectSlot(1); return true }
                 KeyEvent.KEYCODE_B -> { engine.setBagOpen(!engine.bagOpen); return true }
                 KeyEvent.KEYCODE_V -> { engine.toggleFpp(); return true }
+                KeyEvent.KEYCODE_F -> { engine.toggleFreeCam(); return true }
+                KeyEvent.KEYCODE_M -> { engine.setDevMapOpen(!engine.devMapOpen); return true }
             }
         }
         when (keyCode) {
