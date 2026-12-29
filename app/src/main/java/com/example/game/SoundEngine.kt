@@ -194,7 +194,127 @@ class SoundEngine(context: Context) {
         }
     }
 
+    @Volatile
+    private var engineActive: Boolean = false
+    @Volatile
+    private var engineSpeedRatio: Float = 0f
+    @Volatile
+    private var engineKind: Int = 0 // 0=Maruti, 1=Buggy, 2=XL100 moped
+    @Volatile
+    private var released: Boolean = false
+    private var engineThread: Thread? = null
+
+    fun updateEngineSound(active: Boolean, speedRatio: Float, kindIndex: Int) {
+        engineActive = active && enabled && !released
+        engineSpeedRatio = speedRatio.coerceIn(0f, 1.25f)
+        engineKind = kindIndex
+        if (engineActive && engineThread == null) {
+            startEngineLoop()
+        }
+    }
+
+    @Synchronized
+    private fun startEngineLoop() {
+        if (engineThread != null || released) return
+        val thread = Thread({
+            var track: AudioTrack? = null
+            val bufSamples = 1024
+            val pcm = ShortArray(bufSamples)
+            var phase1 = 0.0
+            var phase2 = 0.0
+            var lpf = 0.0
+            while (!released) {
+                if (!engineActive || !enabled) {
+                    if (track != null) {
+                        runCatching {
+                            track?.pause()
+                            track?.flush()
+                        }
+                    }
+                    try {
+                        Thread.sleep(60L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    continue
+                }
+                if (track == null) {
+                    track = runCatching {
+                        val minBuf = AudioTrack.getMinBufferSize(
+                            sampleRate,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                        ).coerceAtLeast(bufSamples * 4)
+                        AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_GAME)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(sampleRate)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(minBuf)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+                            .also { it.play() }
+                    }.getOrNull()
+                    if (track == null) {
+                        try { Thread.sleep(150L) } catch (_: InterruptedException) { break }
+                        continue
+                    }
+                } else if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    runCatching { track?.play() }
+                }
+
+                val sr = engineSpeedRatio
+                val baseHz = when (engineKind) {
+                    2 -> 56.0 + sr * 112.0  // lighter higher-pitched moped
+                    1 -> 44.0 + sr * 98.0   // punchy buggy boxer rumble
+                    else -> 40.0 + sr * 82.0 // hatchback 4-cylinder hum
+                }
+                val cutoff = when (engineKind) {
+                    2 -> 420.0 + sr * 480.0
+                    1 -> 340.0 + sr * 420.0
+                    else -> 280.0 + sr * 340.0
+                }
+                val alpha = (1.0 / sampleRate) / ((1.0 / (2.0 * PI * cutoff)) + (1.0 / sampleRate))
+                val vol = (0.045 + sr * 0.055).coerceAtMost(0.11)
+                for (i in 0 until bufSamples) {
+                    phase1 += (2.0 * PI * baseHz) / sampleRate
+                    phase2 += (2.0 * PI * baseHz * 1.98) / sampleRate
+                    if (phase1 > 2.0 * PI) phase1 -= 2.0 * PI
+                    if (phase2 > 2.0 * PI) phase2 -= 2.0 * PI
+                    val pulse = sin(phase1) * 0.65 + sin(phase2) * 0.35
+                    val rasp = (Random.nextFloat() * 2f - 1f) * 0.22
+                    val raw = pulse + rasp
+                    lpf += alpha * (raw - lpf)
+                    val s = (lpf * vol * 32767.0).toInt().coerceIn(-32767, 32767)
+                    pcm[i] = s.toShort()
+                }
+                runCatching { track?.write(pcm, 0, bufSamples) }
+            }
+            runCatching {
+                track?.stop()
+                track?.release()
+            }
+        }, "BgEngineAudio").apply {
+            isDaemon = true
+            start()
+        }
+        engineThread = thread
+    }
+
     fun release() {
+        released = true
+        engineActive = false
+        engineThread?.interrupt()
+        engineThread = null
         executor.shutdownNow()
     }
 }

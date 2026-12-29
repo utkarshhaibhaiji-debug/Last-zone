@@ -84,5 +84,26 @@ class ExampleRobolectricTest {
         val (tFsVectors, tFsNames) = parseVaryings(BattleGroundRenderer.TERRAIN_FS)
         assertEquals("Terrain vertex and fragment varyings must match", tVsNames, tFsNames)
         assertTrue("Expected <= 6 terrain varying vectors for ES 2.0 safety, got $tVsVectors", tVsVectors <= 6)
+
+        val (rVsVectors, rVsNames) = parseVaryings(BattleGroundRenderer.ROAD_VS)
+        val (rFsVectors, rFsNames) = parseVaryings(BattleGroundRenderer.ROAD_FS)
+        assertEquals("Road vertex and fragment varyings must match", rVsNames, rFsNames)
+        assertTrue("Expected <= 6 road varying vectors for ES 2.0 safety, got $rVsVectors", rVsVectors <= 6)
+
+        val (sVsVectors, sVsNames) = parseVaryings(com.example.render.ShadowCascadeSystem.SHADOW_VS)
+        val (sFsVectors, sFsNames) = parseVaryings(com.example.render.ShadowCascadeSystem.SHADOW_FS)
+        assertEquals("Shadow vertex and fragment varyings must match", sVsNames, sFsNames)
+        assertTrue("Expected <= 6 shadow varying vectors, got $sVsVectors", sVsVectors <= 6)
+
+        val (gVsVectors, gVsNames) = parseVaryings(com.example.render.BattleEffects.GODRAY_VS)
+        val (gFsVectors, gFsNames) = parseVaryings(com.example.render.BattleEffects.GODRAY_FS)
+        assertEquals("Godray vertex and fragment varyings must match", gVsNames, gFsNames)
+        assertTrue("Expected <= 6 godray varying vectors, got $gVsVectors", gVsVectors <= 6)
+
+        assertEquals(
+            "Default graphics quality should be MEDIUM",
+            com.example.game.GraphicsQuality.MEDIUM,
+            com.example.game.GraphicsQuality.fromKey(null),
+        )
     }
 }

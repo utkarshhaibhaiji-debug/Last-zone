@@ -14,7 +14,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-internal class FloatBuf(initialCapacity: Int = 512) {
+internal class FloatBuf(initialCapacity: Int = 128) {
     var data: FloatArray = FloatArray(initialCapacity.coerceAtLeast(16))
         private set
     var size: Int = 0
@@ -26,9 +26,14 @@ internal class FloatBuf(initialCapacity: Int = 512) {
     private fun ensure(extra: Int) {
         val need = size + extra
         if (need <= data.size) return
-        var cap = data.size * 2
+        var cap = data.size + (data.size ushr 1) + 64
         if (cap < need) cap = need
         data = data.copyOf(cap)
+    }
+
+    fun release() {
+        data = FloatArray(0)
+        size = 0
     }
 
     fun add(v: Float) {
@@ -71,9 +76,12 @@ internal enum class StaticBucket(
     val coat: Float,
     val alpha: Float,
 ) {
-    STUCCO(metal = 0f, rough = 0.78f, coat = 0f, alpha = 1f),
+    STUCCO(metal = 0f, rough = 0.80f, coat = 0f, alpha = 1f),
+    CONCRETE(metal = 0f, rough = 0.86f, coat = 0f, alpha = 1f),
+    BRICK(metal = 0f, rough = 0.88f, coat = 0f, alpha = 1f),
     WOOD(metal = 0f, rough = 0.80f, coat = 0f, alpha = 1f),
-    METAL_RUST(metal = 0.45f, rough = 0.44f, coat = 0.08f, alpha = 1f),
+    CRATE(metal = 0f, rough = 0.82f, coat = 0f, alpha = 1f),
+    METAL_RUST(metal = 0.48f, rough = 0.50f, coat = 0.06f, alpha = 1f),
     IRON_GLASS(metal = 0.48f, rough = 0.24f, coat = 0.34f, alpha = 1f),
     FOLIAGE(metal = 0f, rough = 0.84f, coat = 0f, alpha = 1f),
     SHADOW(metal = 0f, rough = 0.90f, coat = 0f, alpha = 0.32f),
@@ -81,8 +89,11 @@ internal enum class StaticBucket(
 
     fun textureId(tex: ProceduralTextures): Int = when (this) {
         STUCCO, IRON_GLASS, SHADOW -> tex.stucco
+        CONCRETE -> tex.concrete
+        BRICK -> tex.brick
         WOOD -> tex.bark
-        METAL_RUST -> tex.container
+        CRATE -> tex.crateWood
+        METAL_RUST -> tex.corrugatedMetal
         FOLIAGE -> tex.foliage
     }
 }
@@ -117,10 +128,20 @@ internal object StaticWorldBatcher {
     private val cStair = floatArrayOf(0.50f, 0.36f, 0.22f)
     private val cShadow = floatArrayOf(0.05f, 0.08f, 0.06f)
     private val cRock = floatArrayOf(0.46f, 0.47f, 0.45f)
-    private val cTrunk = floatArrayOf(0.40f, 0.27f, 0.16f)
-    private val cPine1 = floatArrayOf(0.13f, 0.42f, 0.21f)
-    private val cPine2 = floatArrayOf(0.18f, 0.52f, 0.26f)
-    private val cOak = floatArrayOf(0.22f, 0.52f, 0.21f)
+    private val cTrunk = floatArrayOf(0.38f, 0.25f, 0.15f)
+    private val cTrunkBirch = floatArrayOf(0.62f, 0.58f, 0.50f)
+    private val cTrunkDead = floatArrayOf(0.36f, 0.33f, 0.28f)
+    private val cPine1 = floatArrayOf(0.11f, 0.36f, 0.18f)
+    private val cPine2 = floatArrayOf(0.17f, 0.48f, 0.23f)
+    private val cPineTop = floatArrayOf(0.24f, 0.56f, 0.27f)
+    private val cOak = floatArrayOf(0.21f, 0.50f, 0.20f)
+    private val cOakDark = floatArrayOf(0.12f, 0.34f, 0.14f)
+    private val cOakSun = floatArrayOf(0.30f, 0.58f, 0.22f)
+    private val cAutumn1 = floatArrayOf(0.48f, 0.44f, 0.19f)
+    private val cAutumn2 = floatArrayOf(0.58f, 0.42f, 0.18f)
+    private val cBushDark = floatArrayOf(0.11f, 0.34f, 0.16f)
+    private val cBushOlive = floatArrayOf(0.27f, 0.46f, 0.18f)
+    private val cBushFlower = floatArrayOf(0.92f, 0.78f, 0.28f)
 
     private val cErangelCream = floatArrayOf(0.76f, 0.70f, 0.58f)
     private val cErangelOlive = floatArrayOf(0.46f, 0.49f, 0.37f)
@@ -144,8 +165,14 @@ internal object StaticWorldBatcher {
     private val cHutRoofTin = floatArrayOf(0.40f, 0.41f, 0.39f)
     private val cHutPad = floatArrayOf(0.38f, 0.35f, 0.29f)
 
-    private class BatchBuilder {
-        val lists = Array(StaticBucket.entries.size) { FloatBuf(512) }
+    private val cBrickBase = floatArrayOf(0.56f, 0.34f, 0.27f)
+    private val cBrickDark = floatArrayOf(0.45f, 0.27f, 0.22f)
+    private val cStainDark = floatArrayOf(0.24f, 0.23f, 0.20f)
+    private val cDoorWood = floatArrayOf(0.36f, 0.25f, 0.16f)
+    private val cAcBody = floatArrayOf(0.62f, 0.62f, 0.60f)
+
+    internal class BatchBuilder {
+        val lists = Array(StaticBucket.entries.size) { FloatBuf(128) }
 
         fun isEmpty(): Boolean = lists.all { it.isEmpty() }
 
@@ -242,6 +269,7 @@ internal object StaticWorldBatcher {
                     GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, count * 4, bb, GLES20.GL_STATIC_DRAW)
                     vboCollector.add(vbos[0])
                     arr[bi] = GpuMesh(vbos[0], count / 12, hasVertColor = true)
+                    buf.release()
                 }
             }
             return StaticMeshSet(arr)
@@ -251,9 +279,11 @@ internal object StaticWorldBatcher {
     fun build(engine: GameEngine, sig: Long): StaticWorldCache {
         val box = buildBoxData(1f)
         val cyl = buildCylData(seg = 10, rb = 1f, rt = 1f, caps = true, uRep = 1f, centered = false)
+        val shadowDisc = buildDiscData(seg = 8)
         val boulder = buildBoulderData()
-        val trunk = buildTrunkData(seg = 7)
-        val pineCrown = buildPineCrownData(seg = 9)
+        val trunk = buildTrunkData(seg = 6)
+        val branch = buildBranchData(seg = 5)
+        val pineBough = buildPineBoughData(seg = 6)
         val canopy = buildCanopyData()
 
         val vboCollector = ArrayList<Int>(512)
@@ -285,20 +315,48 @@ internal object StaticWorldBatcher {
             val cx = t.x + t.w * 0.5f; val cz = t.y + t.h * 0.5f
             val sink = kotlin.math.max(28f, t.baseY - t.minGroundY + 24f)
             val totalH = t.height + sink
-            tb.emit(StaticBucket.STUCCO, box, cx, t.baseY - sink + totalH * 0.5f, cz, t.w, totalH, t.h, 0f, t.color, 0.45f)
-            tb.emit(StaticBucket.STUCCO, box, cx, t.baseY + t.height + 6f, cz, t.w + 18f, 12f, t.h + 18f, 0f, cWood, 0.25f)
-            tb.emit(StaticBucket.METAL_RUST, box, cx, t.baseY + t.height + 16f, cz, t.w + 6f, 8f, t.h + 6f, 0f, cGoldTrim, 0.2f)
+            val deckY = t.baseY + t.height
+            // Poured concrete tower shaft with brick lower base skirt
+            tb.emit(StaticBucket.CONCRETE, box, cx, t.baseY - sink + totalH * 0.5f, cz, t.w, totalH, t.h, 0f, t.color, 0.58f)
+            tb.emit(StaticBucket.BRICK, box, cx, t.baseY + 18f, cz, t.w + 3f, 36f, t.h + 3f, 0f, cBrickBase, 0.72f)
+            // Concrete deck slab & corbels
+            tb.emit(StaticBucket.CONCRETE, box, cx, deckY + 6f, cz, t.w + 22f, 12f, t.h + 22f, 0f, cErangelTrim, 0.65f)
+            // Rusted railing perimeter & 4 steel canopy posts
+            val rx = t.w * 0.5f + 8f
+            val rz = t.h * 0.5f + 8f
+            tb.emit(StaticBucket.METAL_RUST, box, cx, deckY + 24f, cz + rz, t.w + 18f, 3.2f, 3.2f, 0f, cErangelRust, 0.75f)
+            tb.emit(StaticBucket.METAL_RUST, box, cx, deckY + 24f, cz - rz, t.w + 18f, 3.2f, 3.2f, 0f, cErangelRust, 0.75f)
+            tb.emit(StaticBucket.METAL_RUST, box, cx + rx, deckY + 24f, cz, 3.2f, 3.2f, t.h + 18f, 0f, cErangelRust, 0.75f)
+            tb.emit(StaticBucket.METAL_RUST, box, cx - rx, deckY + 24f, cz, 3.2f, 3.2f, t.h + 18f, 0f, cErangelRust, 0.75f)
+            tb.emit(StaticBucket.IRON_GLASS, box, cx, deckY + 16f, cz, t.w + 8f, 7f, t.h + 8f, 0f, cGoldTrim, 0.2f)
+            for (sx in erangelSides) {
+                for (sz in erangelSides) {
+                    tb.emit(StaticBucket.IRON_GLASS, box, cx + sx * rx, deckY + 46f, cz + sz * rz, 4.2f, 68f, 4.2f, 0f, cErangelIron, 0.25f)
+                }
+            }
+            // Sloped corrugated rusted metal roof canopy
+            tb.emit(StaticBucket.METAL_RUST, box, cx, deckY + 81f, cz, t.w + 34f, 4.0f, t.h + 34f, 0f, cErangelRust, 0.85f, pitchZ = 0.08f)
+            // Vertical steel access ladder along the front face
+            val ladZ = t.y - 3.5f
+            tb.emit(StaticBucket.IRON_GLASS, box, cx - 10f, t.baseY + t.height * 0.5f, ladZ, 2.4f, t.height, 2.4f, 0f, cErangelIron, 0.25f)
+            tb.emit(StaticBucket.IRON_GLASS, box, cx + 10f, t.baseY + t.height * 0.5f, ladZ, 2.4f, t.height, 2.4f, 0f, cErangelIron, 0.25f)
+            var ryPos = t.baseY + 16f
+            while (ryPos < deckY + 8f) {
+                tb.emit(StaticBucket.IRON_GLASS, box, cx, ryPos, ladZ, 20f, 1.8f, 2.0f, 0f, cErangelIron, 0.25f)
+                ryPos += 18f
+            }
             towerBatches.add(tb.upload(vboCollector))
         }
 
         // 4. Spatial 8x8 grid for containers, fences, rocks, trees, and bushes
         val propGrid = 8
         val propChunkSpan = GameConst.MAP / propGrid
-        val builders = Array(propGrid * propGrid) { BatchBuilder() }
+        val builders = arrayOfNulls<BatchBuilder>(propGrid * propGrid)
         fun cellFor(x: Float, z: Float): BatchBuilder {
             val cx = (x / propChunkSpan).toInt().coerceIn(0, propGrid - 1)
             val cz = (z / propChunkSpan).toInt().coerceIn(0, propGrid - 1)
-            return builders[cz * propGrid + cx]
+            val idx = cz * propGrid + cx
+            return builders[idx] ?: BatchBuilder().also { builders[idx] = it }
         }
 
         for (ct in engine.containers) {
@@ -317,44 +375,151 @@ internal object StaticWorldBatcher {
             b.emit(StaticBucket.WOOD, box, fcx, gy + f.tall * 0.42f, fcz, f.w, 5f, f.h, 0f, cStair, 0.55f)
             b.emit(StaticBucket.WOOD, box, fcx, gy + f.tall * 0.85f, fcz, f.w, 5f, f.h, 0f, cStair, 0.55f)
             if (f.w > f.h) {
-                b.emit(StaticBucket.WOOD, box, f.x + 8f, gy + f.tall * 0.35f, fcz, 7f, f.tall + 12f, 7f, 0f, cWood, 0.55f)
-                b.emit(StaticBucket.WOOD, box, f.x + f.w - 8f, gy + f.tall * 0.35f, fcz, 7f, f.tall + 12f, 7f, 0f, cWood, 0.55f)
+                b.emit(StaticBucket.CONCRETE, box, f.x + 8f, gy + f.tall * 0.35f, fcz, 8f, f.tall + 14f, 8f, 0f, cErangelTrim, 0.65f)
+                b.emit(StaticBucket.CONCRETE, box, f.x + f.w - 8f, gy + f.tall * 0.35f, fcz, 8f, f.tall + 14f, 8f, 0f, cErangelTrim, 0.65f)
+                b.emit(StaticBucket.METAL_RUST, box, f.x + 8f, gy + f.tall + 8f, fcz, 9.2f, 2.2f, 9.2f, 0f, cErangelRust, 0.72f)
+                b.emit(StaticBucket.METAL_RUST, box, f.x + f.w - 8f, gy + f.tall + 8f, fcz, 9.2f, 2.2f, 9.2f, 0f, cErangelRust, 0.72f)
             } else {
-                b.emit(StaticBucket.WOOD, box, fcx, gy + f.tall * 0.35f, f.y + 8f, 7f, f.tall + 12f, 7f, 0f, cWood, 0.55f)
-                b.emit(StaticBucket.WOOD, box, fcx, gy + f.tall * 0.35f, f.y + f.h - 8f, 7f, f.tall + 12f, 7f, 0f, cWood, 0.55f)
+                b.emit(StaticBucket.CONCRETE, box, fcx, gy + f.tall * 0.35f, f.y + 8f, 8f, f.tall + 14f, 8f, 0f, cErangelTrim, 0.65f)
+                b.emit(StaticBucket.CONCRETE, box, fcx, gy + f.tall * 0.35f, f.y + f.h - 8f, 8f, f.tall + 14f, 8f, 0f, cErangelTrim, 0.65f)
+                b.emit(StaticBucket.METAL_RUST, box, fcx, gy + f.tall + 8f, f.y + 8f, 9.2f, 2.2f, 9.2f, 0f, cErangelRust, 0.72f)
+                b.emit(StaticBucket.METAL_RUST, box, fcx, gy + f.tall + 8f, f.y + f.h - 8f, 9.2f, 2.2f, 9.2f, 0f, cErangelRust, 0.72f)
             }
         }
         for (r in engine.rocks) {
             val b = cellFor(r.x, r.y)
             val gy = r.baseY
-            b.emit(StaticBucket.SHADOW, cyl, r.x, gy + 0.2f, r.y, r.r * 1.15f, 0.7f, r.r * 1.15f, 0f, cShadow, 0f)
+            b.emit(StaticBucket.SHADOW, shadowDisc, r.x, gy + 0.55f, r.y, r.r * 1.15f, 1f, r.r * 1.15f, 0f, cShadow, 0f)
             b.emit(StaticBucket.STUCCO, boulder, r.x, gy - 6f, r.y, r.r * 1.05f, r.h + 8f, r.r * 0.94f, r.x * 0.03f, cRock, 0.62f)
+        }
+        val tmpCol = FloatArray(3)
+        fun vary(base: FloatArray, seed: Float, spread: Float): FloatArray {
+            val s1 = sin(seed * 12.9898f)
+            val s2 = cos(seed * 7.233f)
+            tmpCol[0] = (base[0] + s1 * spread).coerceIn(0.05f, 1f)
+            tmpCol[1] = (base[1] + s2 * spread * 0.85f).coerceIn(0.05f, 1f)
+            tmpCol[2] = (base[2] - s1 * spread * 0.4f).coerceIn(0.05f, 1f)
+            return tmpCol
         }
         for (tr in engine.trees) {
             val b = cellFor(tr.x, tr.y)
             val gy = tr.baseY
-            b.emit(StaticBucket.SHADOW, cyl, tr.x, gy + 0.35f, tr.y, tr.r * 1.15f, 0.6f, tr.r * 1.15f, 0f, cShadow, 0f)
-            b.emit(StaticBucket.WOOD, trunk, tr.x, gy - 8f, tr.y, tr.r * 0.32f, tr.r * 1.55f + 8f, tr.r * 0.32f, tr.x * 0.02f, cTrunk, 0.70f)
-            if (tr.pine) {
-                b.emit(StaticBucket.FOLIAGE, pineCrown, tr.x, gy + tr.r * 0.95f, tr.y, tr.r * 1.36f, tr.r * 3.1f, tr.r * 1.36f, tr.x * 0.02f, cPine1, 0.58f)
-                b.emit(StaticBucket.FOLIAGE, pineCrown, tr.x, gy + tr.r * 2.15f, tr.y, tr.r * 0.94f, tr.r * 2.1f, tr.r * 0.94f, tr.x * 0.02f + 0.52f, cPine2, 0.58f)
-            } else {
-                b.emit(StaticBucket.FOLIAGE, canopy, tr.x, gy + tr.r * 2.05f, tr.y, tr.r * 2.35f, tr.r * 1.65f, tr.r * 2.35f, tr.x * 0.03f, cOak, 0.64f)
+            val ang = tr.leanAng
+            val ca = cos(ang); val sa = sin(ang)
+            val hs = tr.heightScale
+            val r = tr.r
+            val bendTop = tr.lean * r * 1.45f
+            val tipX = tr.x + ca * bendTop
+            val tipZ = tr.y - sa * bendTop
+            val seed = tr.x * 0.017f + tr.y * 0.023f
+
+            b.emit(StaticBucket.SHADOW, shadowDisc, tr.x, gy + 0.6f, tr.y, r * (if (tr.kind == 2) 0.72f else 1.28f), 1f, r * (if (tr.kind == 2) 0.72f else 1.28f), 0f, cShadow, 0f)
+            when (tr.kind) {
+                1 -> {
+                    // Tall pine: bowed bark trunk + 4 tiered jagged layered bough cones
+                    val trH = r * 2.55f * hs + 10f
+                    b.emit(StaticBucket.WOOD, trunk, tr.x, gy - 10f, tr.y, r * 0.24f, trH, r * 0.24f, ang, vary(cTrunk, seed, 0.04f), 0.86f)
+                    val crownBase = gy + r * 0.85f * hs
+                    val crownSpan = r * 2.75f * hs
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.35f, crownBase, tr.y - sa * bendTop * 0.35f, r * 1.45f, crownSpan * 0.56f, r * 1.45f, ang, vary(cPine1, seed + 1f, 0.035f), 0.70f)
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.58f, crownBase + crownSpan * 0.32f, tr.y - sa * bendTop * 0.58f, r * 1.18f, crownSpan * 0.50f, r * 1.18f, ang + 0.68f, vary(cPine2, seed + 2f, 0.04f), 0.70f)
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.82f, crownBase + crownSpan * 0.62f, tr.y - sa * bendTop * 0.82f, r * 0.86f, crownSpan * 0.44f, r * 0.86f, ang + 1.35f, vary(cPine2, seed + 3f, 0.04f), 0.68f)
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tipX, crownBase + crownSpan * 0.88f, tipZ, r * 0.54f, crownSpan * 0.38f, r * 0.54f, ang + 2.1f, vary(cPineTop, seed + 4f, 0.045f), 0.64f)
+                }
+                2 -> {
+                    // Dead weathered gnarled tree: bare bent trunk + crooked forked dead limbs & snapped stubs
+                    val trH = r * 2.45f * hs + 10f
+                    b.emit(StaticBucket.WOOD, trunk, tr.x, gy - 10f, tr.y, r * 0.28f, trH, r * 0.28f, ang, vary(cTrunkDead, seed, 0.04f), 0.92f)
+                    val forkY = gy + trH * 0.50f
+                    val forkX = tr.x + ca * bendTop * 0.55f
+                    val forkZ = tr.y - sa * bendTop * 0.55f
+                    // Primary crooked limb branches
+                    b.emit(StaticBucket.WOOD, branch, forkX, forkY, forkZ, r * 0.14f, r * 1.65f, r * 0.14f, ang + 0.5f, cTrunkDead, 0.90f, pitchZ = 0.64f)
+                    b.emit(StaticBucket.WOOD, branch, forkX, forkY + r * 0.32f, forkZ, r * 0.12f, r * 1.38f, r * 0.12f, ang + 2.4f, cTrunkDead, 0.90f, pitchZ = -0.58f)
+                    b.emit(StaticBucket.WOOD, branch, tipX, gy + trH * 0.72f, tipZ, r * 0.10f, r * 1.05f, r * 0.10f, ang + 1.4f, cTrunkDead, 0.90f, pitchZ = 0.72f)
+                    b.emit(StaticBucket.WOOD, branch, forkX, forkY + r * 0.14f, forkZ, r * 0.09f, r * 0.85f, r * 0.09f, ang + 4.1f, cTrunkDead, 0.90f, pitchZ = -0.78f)
+                }
+                else -> {
+                    // Broadleaf oak (0) or warm olive/autumn birch (3): bent trunk + forked branches + layered foliage crown
+                    val isBirch = tr.kind == 3
+                    val trunkCol = if (isBirch) cTrunkBirch else cTrunk
+                    val lowCol = if (isBirch) cBushOlive else cOakDark
+                    val midCol = if (isBirch) cAutumn1 else cOak
+                    val topCol = if (isBirch) cAutumn2 else cOakSun
+                    val trH = r * (if (isBirch) 2.25f else 1.88f) * hs + 10f
+                    b.emit(StaticBucket.WOOD, trunk, tr.x, gy - 10f, tr.y, r * (if (isBirch) 0.22f else 0.30f), trH, r * (if (isBirch) 0.22f else 0.30f), ang, vary(trunkCol, seed, 0.035f), 0.88f)
+                    val forkY = gy + trH * 0.56f
+                    val midX = tr.x + ca * bendTop * 0.65f
+                    val midZ = tr.y - sa * bendTop * 0.65f
+                    // Forked angled branches reaching into canopy clusters
+                    b.emit(StaticBucket.WOOD, branch, midX, forkY, midZ, r * 0.13f, r * 1.15f, r * 0.13f, ang + 0.4f, trunkCol, 0.85f, pitchZ = 0.58f)
+                    b.emit(StaticBucket.WOOD, branch, midX, forkY + r * 0.15f, midZ, r * 0.12f, r * 1.05f, r * 0.12f, ang + 2.8f, trunkCol, 0.85f, pitchZ = -0.52f)
+                    // Layered asymmetric leaf clusters (darker shaded base, rich mid, warm sunlit top)
+                    val cY = gy + trH * 0.86f
+                    b.emit(StaticBucket.FOLIAGE, canopy, midX, cY - r * 0.20f, midZ, r * 2.15f, r * 1.10f, r * 2.05f, ang, vary(lowCol, seed + 1f, 0.045f), 0.72f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX + ca * r * 0.65f, cY + r * 0.16f, tipZ - sa * r * 0.55f, r * 1.72f, r * 1.12f, r * 1.65f, ang + 0.9f, vary(midCol, seed + 2f, 0.055f), 0.72f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX - ca * r * 0.62f, cY + r * 0.24f, tipZ + sa * r * 0.58f, r * 1.65f, r * 1.08f, r * 1.68f, ang + 2.2f, vary(midCol, seed + 3f, 0.055f), 0.72f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX - sa * r * 0.58f, cY + r * 0.10f, tipZ - ca * r * 0.52f, r * 1.52f, r * 1.02f, r * 1.56f, ang + 3.4f, vary(lowCol, seed + 4f, 0.045f), 0.72f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX + sa * r * 0.24f, cY + r * 0.72f, tipZ + ca * r * 0.18f, r * 1.62f, r * 1.18f, r * 1.58f, ang + 1.5f, vary(topCol, seed + 5f, 0.06f), 0.68f)
+                }
             }
         }
-        for (bsh in engine.bushes) {
-            cellFor(bsh.x, bsh.y).emit(
+        for (bi in engine.bushes.indices) {
+            val bsh = engine.bushes[bi]
+            val cell = cellFor(bsh.x, bsh.y)
+            val ang = bsh.x * 0.05f + bsh.y * 0.03f
+            val ca = cos(ang); val sa = sin(ang)
+            val r = bsh.r
+            val gy = bsh.baseY
+            val bSeed = bsh.x * 0.021f + bsh.y * 0.019f
+            cell.emit(StaticBucket.SHADOW, shadowDisc, bsh.x, gy + 0.5f, bsh.y, r * 1.42f, 1f, r * 1.42f, 0f, cShadow, 0f)
+            // Dense dark base shrub body grounded into terrain
+            cell.emit(
                 StaticBucket.FOLIAGE, canopy,
-                bsh.x, bsh.baseY + bsh.r * 0.42f, bsh.y,
-                bsh.r * 2.4f, bsh.r * 1.35f, bsh.r * 2.4f, bsh.x * 0.05f, cPine1, 0.60f,
+                bsh.x, gy + r * 0.30f, bsh.y,
+                r * 2.55f, r * 1.28f, r * 2.45f, ang, vary(cBushDark, bSeed, 0.035f), 0.66f,
             )
+            // Offset secondary crown lobe for organic asymmetric silhouette
+            val topCol = when (bi % 3) {
+                0 -> cPine2
+                1 -> cOak
+                else -> cBushOlive
+            }
+            cell.emit(
+                StaticBucket.FOLIAGE, canopy,
+                bsh.x + ca * r * 0.42f, gy + r * 0.66f, bsh.y + sa * r * 0.42f,
+                r * 1.85f, r * 1.15f, r * 1.78f, ang + 1.1f, vary(topCol, bSeed + 1f, 0.045f), 0.68f,
+            )
+            cell.emit(
+                StaticBucket.FOLIAGE, canopy,
+                bsh.x - ca * r * 0.38f, gy + r * 0.48f, bsh.y - sa * r * 0.32f,
+                r * 1.55f, r * 0.96f, r * 1.60f, ang + 2.3f, cPine1, 0.60f,
+            )
+            // Subtle warm blossom accents on selected wild shrubs
+            if (bi % 5 == 0) {
+                cell.emit(
+                    StaticBucket.STUCCO, box,
+                    bsh.x + ca * r * 0.55f, gy + r * 0.92f, bsh.y + sa * r * 0.50f,
+                    2.8f, 2.2f, 2.8f, ang, cBushFlower, 0.12f,
+                )
+                cell.emit(
+                    StaticBucket.STUCCO, box,
+                    bsh.x - ca * r * 0.30f, gy + r * 0.80f, bsh.y + sa * r * 0.55f,
+                    2.4f, 2.0f, 2.4f, ang + 0.8f, cBushFlower, 0.12f,
+                )
+            }
         }
+
+        // Scatter crates, oil barrels, wrecked cars, and highway electric utility poles
+        StaticPropsEmitter.emitAmbientProps(engine, ::cellFor, box, cyl)
 
         val propChunks = arrayOfNulls<StaticMeshSet>(propGrid * propGrid)
         for (ci in builders.indices) {
-            if (!builders[ci].isEmpty()) {
-                propChunks[ci] = builders[ci].upload(vboCollector)
+            val cb = builders[ci]
+            if (cb != null && !cb.isEmpty()) {
+                propChunks[ci] = cb.upload(vboCollector)
             }
+            builders[ci] = null
         }
 
         return StaticWorldCache(
@@ -375,27 +540,41 @@ internal object StaticWorldBatcher {
         cx: Float, cy: Float, cz: Float,
         width: Float, height: Float,
         alongX: Boolean, outDir: Float,
+        securityBars: Boolean = false,
     ) {
         if (alongX) {
             b.emit(StaticBucket.IRON_GLASS, box, cx, cy, cz + outDir * 0.8f, width, height, 1.4f, 0f, cErangelGlass, 0f)
-            b.emit(StaticBucket.WOOD, box, cx, cy + height * 0.5f, cz + outDir * 1.4f, width + 3.4f, 2.2f, 2.2f, 0f, cErangelIron, 0.25f)
-            b.emit(StaticBucket.WOOD, box, cx, cy - height * 0.5f, cz + outDir * 1.4f, width + 3.4f, 2.2f, 2.2f, 0f, cErangelIron, 0.25f)
-            b.emit(StaticBucket.WOOD, box, cx - width * 0.5f, cy, cz + outDir * 1.4f, 2.2f, height + 2.2f, 2.2f, 0f, cErangelIron, 0.25f)
-            b.emit(StaticBucket.WOOD, box, cx + width * 0.5f, cy, cz + outDir * 1.4f, 2.2f, height + 2.2f, 2.2f, 0f, cErangelIron, 0.25f)
-            b.emit(StaticBucket.STUCCO, box, cx, cy, cz + outDir * 1.7f, 1.6f, height, 1.4f, 0f, cErangelIron, 0.1f)
-            b.emit(StaticBucket.STUCCO, box, cx, cy, cz + outDir * 1.7f, width, 1.5f, 1.4f, 0f, cErangelIron, 0.1f)
-            b.emit(StaticBucket.STUCCO, box, cx, cy - height * 0.5f - 2.0f, cz + outDir * 3.0f, width + 7f, 3.0f, 5.4f, 0f, cErangelTrim, 0.45f)
-            b.emit(StaticBucket.STUCCO, box, cx, cy + height * 0.5f + 1.9f, cz + outDir * 2.2f, width + 6f, 2.4f, 3.6f, 0f, cErangelTrim, 0.45f)
+            b.emit(StaticBucket.WOOD, box, cx, cy + height * 0.5f, cz + outDir * 1.4f, width + 3.8f, 2.5f, 2.6f, 0f, cErangelIron, 0.28f)
+            b.emit(StaticBucket.WOOD, box, cx, cy - height * 0.5f, cz + outDir * 1.4f, width + 3.8f, 2.5f, 2.6f, 0f, cErangelIron, 0.28f)
+            b.emit(StaticBucket.WOOD, box, cx - width * 0.5f, cy, cz + outDir * 1.4f, 2.5f, height + 2.5f, 2.6f, 0f, cErangelIron, 0.28f)
+            b.emit(StaticBucket.WOOD, box, cx + width * 0.5f, cy, cz + outDir * 1.4f, 2.5f, height + 2.5f, 2.6f, 0f, cErangelIron, 0.28f)
+            b.emit(StaticBucket.METAL_RUST, box, cx, cy, cz + outDir * 1.7f, 1.6f, height, 1.4f, 0f, cErangelIron, 0.25f)
+            b.emit(StaticBucket.METAL_RUST, box, cx, cy, cz + outDir * 1.7f, width, 1.5f, 1.4f, 0f, cErangelIron, 0.25f)
+            if (securityBars) {
+                for (bxOff in floatArrayOf(-0.30f, 0.30f)) {
+                    b.emit(StaticBucket.IRON_GLASS, box, cx + width * bxOff, cy, cz + outDir * 2.5f, 1.2f, height, 1.2f, 0f, cErangelRust, 0.35f)
+                }
+            }
+            b.emit(StaticBucket.CONCRETE, box, cx, cy - height * 0.5f - 2.0f, cz + outDir * 3.2f, width + 8f, 3.4f, 6.0f, 0f, cErangelTrim, 0.68f)
+            b.emit(StaticBucket.CONCRETE, box, cx, cy + height * 0.5f + 2.0f, cz + outDir * 2.4f, width + 7f, 2.8f, 4.2f, 0f, cErangelTrim, 0.68f)
+            // Vertical rain drip stain streak under window sill
+            b.emit(StaticBucket.STUCCO, box, cx, cy - height * 0.5f - 10.5f, cz + outDir * 0.45f, width * 0.88f, 14f, 0.5f, 0f, cStainDark, 0.55f)
         } else {
             b.emit(StaticBucket.IRON_GLASS, box, cx + outDir * 0.8f, cy, cz, 1.4f, height, width, 0f, cErangelGlass, 0f)
-            b.emit(StaticBucket.WOOD, box, cx + outDir * 1.4f, cy + height * 0.5f, cz, 2.2f, 2.2f, width + 3.4f, 0f, cErangelIron, 0.25f)
-            b.emit(StaticBucket.WOOD, box, cx + outDir * 1.4f, cy - height * 0.5f, cz, 2.2f, 2.2f, width + 3.4f, 0f, cErangelIron, 0.25f)
-            b.emit(StaticBucket.WOOD, box, cx + outDir * 1.4f, cy, cz - width * 0.5f, 2.2f, height + 2.2f, 2.2f, 0f, cErangelIron, 0.25f)
-            b.emit(StaticBucket.WOOD, box, cx + outDir * 1.4f, cy, cz + width * 0.5f, 2.2f, height + 2.2f, 2.2f, 0f, cErangelIron, 0.25f)
-            b.emit(StaticBucket.STUCCO, box, cx + outDir * 1.7f, cy, cz, 1.4f, height, 1.6f, 0f, cErangelIron, 0.1f)
-            b.emit(StaticBucket.STUCCO, box, cx + outDir * 1.7f, cy, cz, 1.4f, 1.5f, width, 0f, cErangelIron, 0.1f)
-            b.emit(StaticBucket.STUCCO, box, cx + outDir * 3.0f, cy - height * 0.5f - 2.0f, cz, 5.4f, 3.0f, width + 7f, 0f, cErangelTrim, 0.45f)
-            b.emit(StaticBucket.STUCCO, box, cx + outDir * 2.2f, cy + height * 0.5f + 1.9f, cz, 3.6f, 2.4f, width + 6f, 0f, cErangelTrim, 0.45f)
+            b.emit(StaticBucket.WOOD, box, cx + outDir * 1.4f, cy + height * 0.5f, cz, 2.6f, 2.5f, width + 3.8f, 0f, cErangelIron, 0.28f)
+            b.emit(StaticBucket.WOOD, box, cx + outDir * 1.4f, cy - height * 0.5f, cz, 2.6f, 2.5f, width + 3.8f, 0f, cErangelIron, 0.28f)
+            b.emit(StaticBucket.WOOD, box, cx + outDir * 1.4f, cy, cz - width * 0.5f, 2.6f, height + 2.5f, 2.5f, 0f, cErangelIron, 0.28f)
+            b.emit(StaticBucket.WOOD, box, cx + outDir * 1.4f, cy, cz + width * 0.5f, 2.6f, height + 2.5f, 2.5f, 0f, cErangelIron, 0.28f)
+            b.emit(StaticBucket.METAL_RUST, box, cx + outDir * 1.7f, cy, cz, 1.4f, height, 1.6f, 0f, cErangelIron, 0.25f)
+            b.emit(StaticBucket.METAL_RUST, box, cx + outDir * 1.7f, cy, cz, 1.4f, 1.5f, width, 0f, cErangelIron, 0.25f)
+            if (securityBars) {
+                for (bzOff in floatArrayOf(-0.30f, 0.30f)) {
+                    b.emit(StaticBucket.IRON_GLASS, box, cx + outDir * 2.5f, cy, cz + width * bzOff, 1.2f, height, 1.2f, 0f, cErangelRust, 0.35f)
+                }
+            }
+            b.emit(StaticBucket.CONCRETE, box, cx + outDir * 3.2f, cy - height * 0.5f - 2.0f, cz, 6.0f, 3.4f, width + 8f, 0f, cErangelTrim, 0.68f)
+            b.emit(StaticBucket.CONCRETE, box, cx + outDir * 2.4f, cy + height * 0.5f + 2.0f, cz, 4.2f, 2.8f, width + 7f, 0f, cErangelTrim, 0.68f)
+            b.emit(StaticBucket.STUCCO, box, cx + outDir * 0.45f, cy - height * 0.5f - 10.5f, cz, 0.5f, 14f, width * 0.88f, 0f, cStainDark, 0.55f)
         }
     }
 
@@ -423,103 +602,126 @@ internal object StaticWorldBatcher {
         val roofW = h.w - 72f
         val roofCx = h.x + (h.w - 78f) * 0.5f
 
-        // 1. Concrete plinth & doorstep
+        // 1. Poured concrete plinth & doorstep
         val retTop = by + 1.2f
         val retBot = min(by - 24f, h.minGroundY - 24f)
         val retH = retTop - retBot
-        low.emit(StaticBucket.STUCCO, box, mx, (retTop + retBot) * 0.5f, my, h.w + 10f, retH, h.h + 10f, 0f, cErangelRoofDark, 0.58f)
-        low.emit(StaticBucket.STUCCO, box, h.x + lw * 0.5f, by + 2.6f, h.y + wt * 0.5f - 2.2f, lw + 4f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, mx + h.doorW * 0.5f + rw * 0.5f, by + 2.6f, h.y + wt * 0.5f - 2.2f, rw + 4f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, mx, by + 2.6f, h.y + h.h - wt * 0.5f + 2.2f, h.w + 8f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, h.x + wt * 0.5f - 2.2f, by + 2.6f, my, wt + 4.4f, 5.2f, h.h + 8f, 0f, cErangelRoofDark, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, h.y + rgFrontLen * 0.5f, wt + 4.4f, 5.2f, rgFrontLen + 4f, 0f, cErangelRoofDark, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, gx + rgBackLen * 0.5f, wt + 4.4f, 5.2f, rgBackLen + 4f, 0f, cErangelRoofDark, 0.56f)
+        low.emit(StaticBucket.CONCRETE, box, mx, (retTop + retBot) * 0.5f, my, h.w + 10f, retH, h.h + 10f, 0f, cErangelRoofDark, 0.72f)
+        low.emit(StaticBucket.CONCRETE, box, h.x + lw * 0.5f, by + 2.6f, h.y + wt * 0.5f - 2.2f, lw + 4f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 0.70f)
+        low.emit(StaticBucket.CONCRETE, box, mx + h.doorW * 0.5f + rw * 0.5f, by + 2.6f, h.y + wt * 0.5f - 2.2f, rw + 4f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 0.70f)
+        low.emit(StaticBucket.CONCRETE, box, mx, by + 2.6f, h.y + h.h - wt * 0.5f + 2.2f, h.w + 8f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 0.70f)
+        low.emit(StaticBucket.CONCRETE, box, h.x + wt * 0.5f - 2.2f, by + 2.6f, my, wt + 4.4f, 5.2f, h.h + 8f, 0f, cErangelRoofDark, 0.70f)
+        low.emit(StaticBucket.CONCRETE, box, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, h.y + rgFrontLen * 0.5f, wt + 4.4f, 5.2f, rgFrontLen + 4f, 0f, cErangelRoofDark, 0.70f)
+        low.emit(StaticBucket.CONCRETE, box, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, gx + rgBackLen * 0.5f, wt + 4.4f, 5.2f, rgBackLen + 4f, 0f, cErangelRoofDark, 0.70f)
 
         val stepBot = min(by - 12f, h.stepGroundY - 10f)
         val step1H = (by + 4.4f) - stepBot
         val step2H = (by + 2.0f) - stepBot
-        low.emit(StaticBucket.STUCCO, box, mx, stepBot + step1H * 0.5f, h.y - 10f, h.doorW + 18f, step1H, 20f, 0f, cErangelRoofDark, 0.52f)
-        low.emit(StaticBucket.STUCCO, box, mx, stepBot + step2H * 0.5f, h.y - 22f, h.doorW + 24f, step2H, 8f, 0f, cErangelTrim, 0.45f)
+        low.emit(StaticBucket.CONCRETE, box, mx, stepBot + step1H * 0.5f, h.y - 10f, h.doorW + 18f, step1H, 20f, 0f, cErangelRoofDark, 0.68f)
+        low.emit(StaticBucket.CONCRETE, box, mx, stepBot + step2H * 0.5f, h.y - 22f, h.doorW + 24f, step2H, 8f, 0f, cErangelTrim, 0.62f)
 
-        // 2. Ground floor stucco walls
-        low.emit(StaticBucket.STUCCO, box, h.x + lw * 0.5f, by + fh * 0.5f, h.y + wt * 0.5f, lw, fh, wt, 0f, wallCol, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, mx + h.doorW * 0.5f + rw * 0.5f, by + fh * 0.5f, h.y + wt * 0.5f, rw, fh, wt, 0f, wallCol, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, mx, by + fh * 0.5f, h.y + h.h - wt * 0.5f, h.w, fh, wt, 0f, wallCol, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, h.x + wt * 0.5f, by + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f, by + fh * 0.5f, h.y + rgFrontLen * 0.5f, wt, fh, rgFrontLen, 0f, wallCol, 0.56f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f, by + fh * 0.5f, gx + rgBackLen * 0.5f, wt, fh, rgBackLen, 0f, wallCol, 0.56f)
+        // 2. Ground floor chipped/stained stucco walls
+        low.emit(StaticBucket.STUCCO, box, h.x + lw * 0.5f, by + fh * 0.5f, h.y + wt * 0.5f, lw, fh, wt, 0f, wallCol, 0.72f)
+        low.emit(StaticBucket.STUCCO, box, mx + h.doorW * 0.5f + rw * 0.5f, by + fh * 0.5f, h.y + wt * 0.5f, rw, fh, wt, 0f, wallCol, 0.72f)
+        low.emit(StaticBucket.STUCCO, box, mx, by + fh * 0.5f, h.y + h.h - wt * 0.5f, h.w, fh, wt, 0f, wallCol, 0.72f)
+        low.emit(StaticBucket.STUCCO, box, h.x + wt * 0.5f, by + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 0.72f)
+        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f, by + fh * 0.5f, h.y + rgFrontLen * 0.5f, wt, fh, rgFrontLen, 0f, wallCol, 0.72f)
+        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f, by + fh * 0.5f, gx + rgBackLen * 0.5f, wt, fh, rgBackLen, 0f, wallCol, 0.72f)
 
         val doorH = fh * 0.88f
-        low.emit(StaticBucket.STUCCO, box, mx, by + fh * 0.94f + 2f, h.y + wt * 0.5f, h.doorW, fh - doorH - 4f, wt, 0f, wallCol, 0.56f)
+        low.emit(StaticBucket.STUCCO, box, mx, by + fh * 0.94f + 2f, h.y + wt * 0.5f, h.doorW, fh - doorH - 4f, wt, 0f, wallCol, 0.72f)
 
-        // Damp weathering skirts
-        low.emit(StaticBucket.STUCCO, box, h.x + lw * 0.5f, by + 9.5f, h.y - 0.7f, lw, 9f, 1.4f, 0f, cErangelWeather, 0.62f)
-        low.emit(StaticBucket.STUCCO, box, mx + h.doorW * 0.5f + rw * 0.5f, by + 9.5f, h.y - 0.7f, rw, 9f, 1.4f, 0f, cErangelWeather, 0.62f)
-        low.emit(StaticBucket.STUCCO, box, mx, by + 9.5f, h.y + h.h + 0.7f, h.w, 9f, 1.4f, 0f, cErangelWeather, 0.62f)
-        low.emit(StaticBucket.STUCCO, box, h.x - 0.7f, by + 9.5f, my, 1.4f, 9f, h.h, 0f, cErangelWeather, 0.62f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w + 0.7f, by + 9.5f, h.y + rgFrontLen * 0.5f, 1.4f, 9f, rgFrontLen, 0f, cErangelWeather, 0.62f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w + 0.7f, by + 9.5f, gx + rgBackLen * 0.5f, 1.4f, 9f, rgBackLen, 0f, cErangelWeather, 0.62f)
+        // Weathered brick lower wainscot course + damp stain skirt
+        val brickH = 22f
+        val brickY = by + 5.2f + brickH * 0.5f
+        low.emit(StaticBucket.BRICK, box, h.x + lw * 0.5f, brickY, h.y - 0.65f, lw, brickH, 1.3f, 0f, cBrickBase, 0.82f)
+        low.emit(StaticBucket.BRICK, box, mx + h.doorW * 0.5f + rw * 0.5f, brickY, h.y - 0.65f, rw, brickH, 1.3f, 0f, cBrickBase, 0.82f)
+        low.emit(StaticBucket.BRICK, box, mx, brickY, h.y + h.h + 0.65f, h.w, brickH, 1.3f, 0f, cBrickBase, 0.82f)
+        low.emit(StaticBucket.BRICK, box, h.x - 0.65f, brickY, my, 1.3f, brickH, h.h, 0f, cBrickBase, 0.82f)
+        low.emit(StaticBucket.BRICK, box, h.x + h.w + 0.65f, brickY, h.y + rgFrontLen * 0.5f, 1.3f, brickH, rgFrontLen, 0f, cBrickBase, 0.82f)
+        low.emit(StaticBucket.BRICK, box, h.x + h.w + 0.65f, brickY, gx + rgBackLen * 0.5f, 1.3f, brickH, rgBackLen, 0f, cBrickBase, 0.82f)
 
-        // 3. Door frames & corrugated awning
-        low.emit(StaticBucket.WOOD, box, mx - h.doorW * 0.5f - 2.2f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.4f, doorH, wt + 6f, 0f, cWood, 0.35f)
-        low.emit(StaticBucket.WOOD, box, mx + h.doorW * 0.5f + 2.2f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.4f, doorH, wt + 6f, 0f, cWood, 0.35f)
-        low.emit(StaticBucket.WOOD, box, mx, by + doorH + 3.0f, h.y + wt * 0.5f, h.doorW + 12f, 6.0f, wt + 8f, 0f, cWood, 0.35f)
+        // Exposed chipped-plaster brick patch accents
+        low.emit(StaticBucket.BRICK, box, mx - h.w * 0.14f, by + fh * 0.70f, h.y + h.h + 0.5f, 26f, 16f, 0.9f, 0f, cBrickDark, 0.85f)
+        low.emit(StaticBucket.BRICK, box, h.x - 0.5f, by + fh * 0.38f, my + h.h * 0.09f, 0.9f, 18f, 24f, 0f, cBrickDark, 0.85f)
+
+        // Damp lower weathering skirts
+        low.emit(StaticBucket.STUCCO, box, h.x + lw * 0.5f, by + 9.0f, h.y - 1.1f, lw, 8f, 1.1f, 0f, cErangelWeather, 0.66f)
+        low.emit(StaticBucket.STUCCO, box, mx + h.doorW * 0.5f + rw * 0.5f, by + 9.0f, h.y - 1.1f, rw, 8f, 1.1f, 0f, cErangelWeather, 0.66f)
+        low.emit(StaticBucket.STUCCO, box, mx, by + 9.0f, h.y + h.h + 1.1f, h.w, 8f, 1.1f, 0f, cErangelWeather, 0.66f)
+        low.emit(StaticBucket.STUCCO, box, h.x - 1.1f, by + 9.0f, my, 1.1f, 8f, h.h, 0f, cErangelWeather, 0.66f)
+
+        // 3. Door frames, ajar weathered wood door panels & corrugated rusted awnings
+        low.emit(StaticBucket.WOOD, box, mx - h.doorW * 0.5f - 2.2f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.4f, doorH, wt + 6f, 0f, cWood, 0.45f)
+        low.emit(StaticBucket.WOOD, box, mx + h.doorW * 0.5f + 2.2f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.4f, doorH, wt + 6f, 0f, cWood, 0.45f)
+        low.emit(StaticBucket.WOOD, box, mx, by + doorH + 3.0f, h.y + wt * 0.5f, h.doorW + 12f, 6.0f, wt + 8f, 0f, cWood, 0.45f)
+        // Ajar door slab pushed against inside jamb (keeps doorway fully open for players)
+        low.emit(StaticBucket.WOOD, box, mx - h.doorW * 0.46f, by + doorH * 0.48f, h.y + wt + 14f, 3.0f, doorH * 0.94f, 28f, 0.25f, cDoorWood, 0.62f)
         val sideDoorW = h.doorW * 0.9f
-        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH * 0.5f, gm - 2.2f, wt + 6f, doorH, 4.4f, 0f, cWood, 0.35f)
-        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH * 0.5f, gx + 2.2f, wt + 6f, doorH, 4.4f, 0f, cWood, 0.35f)
-        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH + 3.0f, my, wt + 8f, 6.0f, sideDoorW + 10f, 0f, cWood, 0.35f)
+        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH * 0.5f, gm - 2.2f, wt + 6f, doorH, 4.4f, 0f, cWood, 0.45f)
+        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH * 0.5f, gx + 2.2f, wt + 6f, doorH, 4.4f, 0f, cWood, 0.45f)
+        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH + 3.0f, my, wt + 8f, 6.0f, sideDoorW + 10f, 0f, cWood, 0.45f)
 
         val awnW = h.doorW + 30f
-        low.emit(StaticBucket.METAL_RUST, box, mx, by + fh * 0.96f, h.y - 7f, awnW, 2.2f, 15f, 0f, cErangelRust, 0.80f)
-        low.emit(StaticBucket.METAL_RUST, box, mx, by + fh * 0.92f, h.y - 20f, awnW, 2.2f, 15f, 0f, cErangelRust, 0.80f)
-        low.emit(StaticBucket.METAL_RUST, box, mx, by + fh * 0.895f, h.y - 27.5f, awnW + 2f, 3.0f, 2.2f, 0f, cErangelIron, 0.40f)
+        low.emit(StaticBucket.METAL_RUST, box, mx, by + fh * 0.95f, h.y - 13f, awnW, 2.4f, 28f, 0f, cErangelRust, 0.88f, pitchZ = 0f)
+        low.emit(StaticBucket.METAL_RUST, box, mx, by + fh * 0.91f, h.y - 26f, awnW + 2f, 3.2f, 2.4f, 0f, cErangelIron, 0.45f)
         for (side in erangelSides) {
             val brX = mx + side * (h.doorW * 0.5f + 10f)
-            low.emit(StaticBucket.STUCCO, box, brX, by + fh * 0.86f, h.y - 12f, 2.4f, 2.4f, 24f, 0f, cErangelIron, 0.20f)
-            low.emit(StaticBucket.STUCCO, box, brX, by + fh * 0.80f, h.y - 4f, 2.4f, 11f, 2.4f, 0f, cErangelIron, 0.20f)
+            low.emit(StaticBucket.IRON_GLASS, box, brX, by + fh * 0.86f, h.y - 12f, 2.4f, 2.4f, 24f, 0f, cErangelIron, 0.25f)
+            low.emit(StaticBucket.IRON_GLASS, box, brX, by + fh * 0.80f, h.y - 4f, 2.4f, 11f, 2.4f, 0f, cErangelIron, 0.25f)
         }
 
-        // 4. Ground floor windows
+        // 4. Ground floor windows with security bars & rain stains
         val gfWinY = by + fh * 0.54f
-        if (lw > 56f) emitErangelWindow(low, box, h.x + lw * 0.5f, gfWinY, h.y - 0.5f, 32f, 24f, true, -1f)
-        if (rw > 56f) emitErangelWindow(low, box, mx + h.doorW * 0.5f + rw * 0.5f, gfWinY, h.y - 0.5f, 32f, 24f, true, -1f)
-        emitErangelWindow(low, box, mx - h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f)
-        emitErangelWindow(low, box, mx + h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f)
-        emitErangelWindow(low, box, h.x - 0.5f, gfWinY, my - h.h * 0.23f, 34f, 24f, false, -1f)
-        emitErangelWindow(low, box, h.x - 0.5f, gfWinY, my + h.h * 0.23f, 34f, 24f, false, -1f)
-        if (rgFrontLen > 52f) emitErangelWindow(low, box, h.x + h.w + 0.5f, gfWinY, h.y + rgFrontLen * 0.5f, 30f, 24f, false, 1f)
-        if (rgBackLen > 52f) emitErangelWindow(low, box, h.x + h.w + 0.5f, gfWinY, gx + rgBackLen * 0.5f, 30f, 24f, false, 1f)
+        if (lw > 56f) emitErangelWindow(low, box, h.x + lw * 0.5f, gfWinY, h.y - 0.5f, 32f, 24f, true, -1f, securityBars = true)
+        if (rw > 56f) emitErangelWindow(low, box, mx + h.doorW * 0.5f + rw * 0.5f, gfWinY, h.y - 0.5f, 32f, 24f, true, -1f, securityBars = true)
+        emitErangelWindow(low, box, mx - h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f, securityBars = true)
+        emitErangelWindow(low, box, mx + h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f, securityBars = true)
+        emitErangelWindow(low, box, h.x - 0.5f, gfWinY, my - h.h * 0.23f, 34f, 24f, false, -1f, securityBars = true)
+        emitErangelWindow(low, box, h.x - 0.5f, gfWinY, my + h.h * 0.23f, 34f, 24f, false, -1f, securityBars = true)
+        if (rgFrontLen > 52f) emitErangelWindow(low, box, h.x + h.w + 0.5f, gfWinY, h.y + rgFrontLen * 0.5f, 30f, 24f, false, 1f, securityBars = true)
+        if (rgBackLen > 52f) emitErangelWindow(low, box, h.x + h.w + 0.5f, gfWinY, gx + rgBackLen * 0.5f, 30f, 24f, false, 1f, securityBars = true)
 
         // Pillars & stairs
         for (pl in h.pillars) {
-            low.emit(StaticBucket.STUCCO, box, pl.x + pl.w * 0.5f, by + fh * 0.47f, pl.y + pl.h * 0.5f, pl.w, fh * 0.94f, pl.h, 0f, cErangelTrim, 0.48f)
+            low.emit(StaticBucket.CONCRETE, box, pl.x + pl.w * 0.5f, by + fh * 0.47f, pl.y + pl.h * 0.5f, pl.w, fh * 0.94f, pl.h, 0f, cErangelTrim, 0.65f)
         }
         val stepLen = (h.stairY2 - h.stairY1) / 11f
         for (s in 0 until 11) {
             val sy = h.stairY1 + (s + 0.5f) * stepLen
             val sh = (s + 1) / 11f * fh
-            low.emit(StaticBucket.WOOD, box, h.stairX, by + sh * 0.5f, sy, 52f, sh, stepLen + 1f, 0f, cStair, 0.48f)
+            low.emit(StaticBucket.WOOD, box, h.stairX, by + sh * 0.5f, sy, 52f, sh, stepLen + 1f, 0f, cStair, 0.55f)
         }
-        low.emit(StaticBucket.STUCCO, box, h.stairX, by + fh - 1.5f, h.stairY2 + h.landingLen * 0.5f, 58f, 4f, h.landingLen, 0f, cErangelRoof, 0.40f)
+        low.emit(StaticBucket.CONCRETE, box, h.stairX, by + fh - 1.5f, h.stairY2 + h.landingLen * 0.5f, 58f, 4f, h.landingLen, 0f, cErangelRoof, 0.62f)
 
-        // 5. Lower corner pilasters (0..fh)
-        low.emit(StaticBucket.STUCCO, box, h.x + 2f, by + fh * 0.5f, h.y + 2f, 14f, fh, 14f, 0f, cErangelTrim, 0.48f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w - 2f, by + fh * 0.5f, h.y + 2f, 14f, fh, 14f, 0f, cErangelTrim, 0.48f)
-        low.emit(StaticBucket.STUCCO, box, h.x + 2f, by + fh * 0.5f, h.y + h.h - 2f, 14f, fh, 14f, 0f, cErangelTrim, 0.48f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w - 2f, by + fh * 0.5f, h.y + h.h - 2f, 14f, fh, 14f, 0f, cErangelTrim, 0.48f)
+        // 5. Lower corner concrete pilasters (0..fh)
+        low.emit(StaticBucket.CONCRETE, box, h.x + 2f, by + fh * 0.5f, h.y + 2f, 14f, fh, 14f, 0f, cErangelTrim, 0.68f)
+        low.emit(StaticBucket.CONCRETE, box, h.x + h.w - 2f, by + fh * 0.5f, h.y + 2f, 14f, fh, 14f, 0f, cErangelTrim, 0.68f)
+        low.emit(StaticBucket.CONCRETE, box, h.x + 2f, by + fh * 0.5f, h.y + h.h - 2f, 14f, fh, 14f, 0f, cErangelTrim, 0.68f)
+        low.emit(StaticBucket.CONCRETE, box, h.x + h.w - 2f, by + fh * 0.5f, h.y + h.h - 2f, 14f, fh, 14f, 0f, cErangelTrim, 0.68f)
 
-        // Upper floor: corner pilasters (fh..rh) + cornice + walls + windows + roof + water tank + bulkhead
+        // 6. Vertical rusted rainwater drainpipe on back-west corner + lower splash block
+        val dpX = h.x - 3.6f
+        val dpZ = h.y + h.h - 10f
+        low.emit(StaticBucket.METAL_RUST, cyl, dpX, by + 2f, dpZ, 2.4f, fh, 2.4f, 0f, cErangelRust, 0.78f)
+        low.emit(StaticBucket.CONCRETE, box, dpX - 2f, by + 2f, dpZ, 12f, 3.6f, 10f, 0f, cErangelRoofDark, 0.72f)
+        low.emit(StaticBucket.IRON_GLASS, box, dpX + 1.5f, by + fh * 0.35f, dpZ, 4.2f, 2.2f, 5.2f, 0f, cErangelIron, 0.30f)
+        low.emit(StaticBucket.IRON_GLASS, box, dpX + 1.5f, by + fh * 0.75f, dpZ, 4.2f, 2.2f, 5.2f, 0f, cErangelIron, 0.30f)
+
+        // Upper floor: pilasters, cornice, walls, balcony, pipes, AC unit, windows, roof, tank, bulkhead
         val upPilH = rh - fh
-        up.emit(StaticBucket.STUCCO, box, h.x + 2f, by + fh + upPilH * 0.5f, h.y + 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.48f)
-        up.emit(StaticBucket.STUCCO, box, h.x + h.w - 2f, by + fh + upPilH * 0.5f, h.y + 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.48f)
-        up.emit(StaticBucket.STUCCO, box, h.x + 2f, by + fh + upPilH * 0.5f, h.y + h.h - 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.48f)
-        up.emit(StaticBucket.STUCCO, box, h.x + h.w - 2f, by + fh + upPilH * 0.5f, h.y + h.h - 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.48f)
+        up.emit(StaticBucket.CONCRETE, box, h.x + 2f, by + fh + upPilH * 0.5f, h.y + 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.68f)
+        up.emit(StaticBucket.CONCRETE, box, h.x + h.w - 2f, by + fh + upPilH * 0.5f, h.y + 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.68f)
+        up.emit(StaticBucket.CONCRETE, box, h.x + 2f, by + fh + upPilH * 0.5f, h.y + h.h - 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.68f)
+        up.emit(StaticBucket.CONCRETE, box, h.x + h.w - 2f, by + fh + upPilH * 0.5f, h.y + h.h - 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.68f)
 
-        up.emit(StaticBucket.STUCCO, box, mx, by + fh - 0.2f, my, h.w + 11f, 5.6f, h.h + 11f, 0f, cErangelTrim, 0.44f)
-        up.emit(StaticBucket.STUCCO, box, mx, by + fh - 1.5f, my, h.w + 4f, 3.5f, h.h + 4f, 0f, cErangelRoof, 0.45f)
+        up.emit(StaticBucket.CONCRETE, box, mx, by + fh - 0.2f, my, h.w + 12f, 6.0f, h.h + 12f, 0f, cErangelTrim, 0.66f)
+        up.emit(StaticBucket.CONCRETE, box, mx, by + fh - 1.5f, my, h.w + 4f, 3.6f, h.h + 4f, 0f, cErangelRoof, 0.66f)
 
-        up.emit(StaticBucket.STUCCO, box, mx, by + fh + fh * 0.5f, h.y + h.h - wt * 0.5f, h.w, fh, wt, 0f, wallCol, 0.56f)
-        up.emit(StaticBucket.STUCCO, box, h.x + wt * 0.5f, by + fh + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 0.56f)
+        up.emit(StaticBucket.STUCCO, box, mx, by + fh + fh * 0.5f, h.y + h.h - wt * 0.5f, h.w, fh, wt, 0f, wallCol, 0.72f)
+        up.emit(StaticBucket.STUCCO, box, h.x + wt * 0.5f, by + fh + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 0.72f)
+        // Upper chipped-brick accent patch
+        up.emit(StaticBucket.BRICK, box, h.x - 0.5f, by + fh + fh * 0.26f, my - h.h * 0.04f, 0.9f, 15f, 22f, 0f, cBrickDark, 0.85f)
 
         val ufWinY = by + fh + fh * 0.54f
         emitErangelWindow(up, box, mx - h.w * 0.24f, ufWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f)
@@ -527,32 +729,74 @@ internal object StaticWorldBatcher {
         emitErangelWindow(up, box, h.x - 0.5f, ufWinY, my - h.h * 0.23f, 34f, 24f, false, -1f)
         emitErangelWindow(up, box, h.x - 0.5f, ufWinY, my + h.h * 0.23f, 34f, 24f, false, -1f)
 
-        up.emit(StaticBucket.STUCCO, box, roofCx, by + rh - 1.5f, my, roofW, 4.8f, h.h + 10f, 0f, cErangelRoof, 0.55f)
+        // Projecting upper-floor balcony with concrete corbel brackets & rusted iron railing
+        val balSide = if (houseIndex % 2 == 0) -1f else 1f
+        val balW = 86f
+        val balD = 20f
+        val balCx = mx + balSide * h.w * 0.20f
+        val balCz = h.y + h.h + balD * 0.5f
+        val balFloorY = by + fh + 0.5f
+        up.emit(StaticBucket.CONCRETE, box, balCx, balFloorY, balCz, balW, 4.6f, balD, 0f, cErangelTrim, 0.72f)
+        for (bs in erangelSides) {
+            up.emit(StaticBucket.CONCRETE, box, balCx + bs * (balW * 0.36f), balFloorY - 5.5f, h.y + h.h + 7f, 5.2f, 8.5f, 14f, 0f, cErangelRoofDark, 0.70f)
+        }
+        // Balcony rusted tubular railing & balusters
+        val railTopY = balFloorY + 26f
+        val railOutZ = h.y + h.h + balD - 1.4f
+        up.emit(StaticBucket.METAL_RUST, box, balCx, railTopY, railOutZ, balW, 2.4f, 2.4f, 0f, cErangelRust, 0.78f)
+        up.emit(StaticBucket.METAL_RUST, box, balCx - balW * 0.5f + 1.2f, railTopY, balCz, 2.4f, 2.4f, balD, 0f, cErangelRust, 0.78f)
+        up.emit(StaticBucket.METAL_RUST, box, balCx + balW * 0.5f - 1.2f, railTopY, balCz, 2.4f, 2.4f, balD, 0f, cErangelRust, 0.78f)
+        for (bi in -3..3) {
+            up.emit(StaticBucket.IRON_GLASS, box, balCx + bi * (balW * 0.145f), balFloorY + 13.5f, railOutZ, 1.8f, 24f, 1.8f, 0f, cErangelIron, 0.35f)
+        }
+        up.emit(StaticBucket.IRON_GLASS, box, balCx - balW * 0.5f + 1.2f, balFloorY + 13.5f, h.y + h.h + balD * 0.5f, 1.8f, 24f, 1.8f, 0f, cErangelIron, 0.35f)
+        up.emit(StaticBucket.IRON_GLASS, box, balCx + balW * 0.5f - 1.2f, balFloorY + 13.5f, h.y + h.h + balD * 0.5f, 1.8f, 24f, 1.8f, 0f, cErangelIron, 0.35f)
+
+        // Upper drainpipe continuation + rooftop hopper & scupper spouts
+        up.emit(StaticBucket.METAL_RUST, cyl, dpX, by + fh, dpZ, 2.4f, rh - fh + 4f, 2.4f, 0f, cErangelRust, 0.78f)
+        up.emit(StaticBucket.IRON_GLASS, box, dpX + 1.5f, by + fh + fh * 0.55f, dpZ, 4.2f, 2.2f, 5.2f, 0f, cErangelIron, 0.30f)
+        up.emit(StaticBucket.METAL_RUST, box, dpX - 2.2f, by + rh + 2f, dpZ, 7.2f, 4.0f, 4.2f, 0f, cErangelRust, 0.80f)
+
+        // Exterior AC condenser box mounted on west upper wall with conduit pipe
+        val acX = h.x - 6.8f
+        val acY = by + fh + fh * 0.32f
+        val acZ = my + h.h * 0.04f
+        up.emit(StaticBucket.METAL_RUST, box, acX, acY, acZ, 12f, 16f, 22f, 0f, cAcBody, 0.45f)
+        up.emit(StaticBucket.IRON_GLASS, box, acX - 6.1f, acY, acZ - 2.5f, 0.8f, 12f, 12f, 0f, cErangelIron, 0.25f)
+        up.emit(StaticBucket.IRON_GLASS, box, acX + 4f, acY - 8.5f, acZ - 7f, 8f, 1.8f, 2.2f, 0f, cErangelIron, 0.30f)
+        up.emit(StaticBucket.IRON_GLASS, box, acX + 4f, acY - 8.5f, acZ + 7f, 8f, 1.8f, 2.2f, 0f, cErangelIron, 0.30f)
+
+        // Roof slab, parapet, concrete coping caps & rainwater scuppers
+        up.emit(StaticBucket.CONCRETE, box, roofCx, by + rh - 1.5f, my, roofW, 4.8f, h.h + 10f, 0f, cErangelRoof, 0.72f)
         val parH = 17f
         val parY = by + rh + parH * 0.5f
         val capY = by + rh + parH + 1.6f
-        up.emit(StaticBucket.STUCCO, box, roofCx, parY, h.y - 1f, roofW + 4f, parH, 7.5f, 0f, wallCol, 0.56f)
-        up.emit(StaticBucket.STUCCO, box, roofCx, parY, h.y + h.h + 1f, roofW + 4f, parH, 7.5f, 0f, wallCol, 0.56f)
-        up.emit(StaticBucket.STUCCO, box, h.x - 1f, parY, my, 7.5f, parH, h.h + 6f, 0f, wallCol, 0.56f)
-        up.emit(StaticBucket.STUCCO, box, roofCx, capY, h.y - 1f, roofW + 8f, 3.2f, 10.5f, 0f, cErangelRoofDark, 0.52f)
-        up.emit(StaticBucket.STUCCO, box, roofCx, capY, h.y + h.h + 1f, roofW + 8f, 3.2f, 10.5f, 0f, cErangelRoofDark, 0.52f)
-        up.emit(StaticBucket.STUCCO, box, h.x - 1f, capY, my, 10.5f, 3.2f, h.h + 10f, 0f, cErangelRoofDark, 0.52f)
+        up.emit(StaticBucket.STUCCO, box, roofCx, parY, h.y - 1f, roofW + 4f, parH, 7.5f, 0f, wallCol, 0.72f)
+        up.emit(StaticBucket.STUCCO, box, roofCx, parY, h.y + h.h + 1f, roofW + 4f, parH, 7.5f, 0f, wallCol, 0.72f)
+        up.emit(StaticBucket.STUCCO, box, h.x - 1f, parY, my, 7.5f, parH, h.h + 6f, 0f, wallCol, 0.72f)
+        up.emit(StaticBucket.CONCRETE, box, roofCx, capY, h.y - 1f, roofW + 8f, 3.2f, 10.5f, 0f, cErangelRoofDark, 0.72f)
+        up.emit(StaticBucket.CONCRETE, box, roofCx, capY, h.y + h.h + 1f, roofW + 8f, 3.2f, 10.5f, 0f, cErangelRoofDark, 0.72f)
+        up.emit(StaticBucket.CONCRETE, box, h.x - 1f, capY, my, 10.5f, 3.2f, h.h + 10f, 0f, cErangelRoofDark, 0.72f)
 
+        // Rooftop water tank + supply pipe down into slab
         val tkX = h.x + 42f
         val tkZ = h.y + h.h - 42f
-        up.emit(StaticBucket.METAL_RUST, cyl, tkX, by + rh + 10f, tkZ, 14.5f, 28f, 14.5f, 0f, cErangelTank, 0.24f)
-        up.emit(StaticBucket.STUCCO, box, tkX, by + rh + 5f, tkZ, 36f, 10f, 36f, 0f, cErangelRoofDark, 0.52f)
-        up.emit(StaticBucket.STUCCO, cyl, tkX, by + rh + 24f, tkZ, 15.2f, 2.2f, 15.2f, 0f, cErangelIron, 0.20f)
-        up.emit(StaticBucket.STUCCO, cyl, tkX, by + rh + 38f, tkZ, 6.2f, 3.6f, 6.2f, 0f, cErangelTankCap, 0.25f)
+        up.emit(StaticBucket.METAL_RUST, cyl, tkX, by + rh + 10f, tkZ, 14.5f, 28f, 14.5f, 0f, cErangelTank, 0.28f)
+        up.emit(StaticBucket.CONCRETE, box, tkX, by + rh + 5f, tkZ, 36f, 10f, 36f, 0f, cErangelRoofDark, 0.70f)
+        up.emit(StaticBucket.IRON_GLASS, cyl, tkX, by + rh + 24f, tkZ, 15.2f, 2.2f, 15.2f, 0f, cErangelIron, 0.20f)
+        up.emit(StaticBucket.IRON_GLASS, cyl, tkX, by + rh + 38f, tkZ, 6.2f, 3.6f, 6.2f, 0f, cErangelTankCap, 0.25f)
+        up.emit(StaticBucket.METAL_RUST, cyl, tkX + 14.5f, by + rh, tkZ, 1.8f, 16f, 1.8f, 0f, cErangelRust, 0.75f)
+        up.emit(StaticBucket.METAL_RUST, box, tkX + 24f, by + rh + 2f, tkZ, 20f, 2.6f, 2.6f, 0f, cErangelRust, 0.75f)
 
+        // Rooftop stair bulkhead hood with corrugated rusted metal lid
         val bhX = h.x + h.w - 42f
         val bhZ = h.y + h.h - 32f
         val bhH = 34f
-        up.emit(StaticBucket.STUCCO, box, bhX, by + rh + bhH * 0.5f, h.y + h.h - 4f, 64f, bhH, 8f, 0f, wallCol, 0.55f)
-        up.emit(StaticBucket.STUCCO, box, h.x + h.w - 4f, by + rh + bhH * 0.5f, bhZ, 8f, bhH, 60f, 0f, wallCol, 0.55f)
-        up.emit(StaticBucket.STUCCO, box, h.x + h.w - 72f, by + rh + bhH * 0.5f, bhZ, 8f, bhH, 60f, 0f, wallCol, 0.55f)
-        up.emit(StaticBucket.METAL_RUST, box, bhX, by + rh + bhH + 2.2f, bhZ - 4f, 76f, 3.4f, 70f, 0f, cErangelRust, 0.80f)
-        up.emit(StaticBucket.STUCCO, box, bhX, by + rh + bhH + 4.4f, bhZ - 2f, 70f, 2.0f, 62f, 0f, cErangelRoofDark, 0.50f)
+        up.emit(StaticBucket.STUCCO, box, bhX, by + rh + bhH * 0.5f, h.y + h.h - 4f, 64f, bhH, 8f, 0f, wallCol, 0.72f)
+        up.emit(StaticBucket.STUCCO, box, h.x + h.w - 4f, by + rh + bhH * 0.5f, bhZ, 8f, bhH, 60f, 0f, wallCol, 0.72f)
+        up.emit(StaticBucket.STUCCO, box, h.x + h.w - 72f, by + rh + bhH * 0.5f, bhZ, 8f, bhH, 60f, 0f, wallCol, 0.72f)
+        up.emit(StaticBucket.METAL_RUST, box, bhX, by + rh + bhH + 2.2f, bhZ - 4f, 76f, 3.4f, 70f, 0f, cErangelRust, 0.88f)
+        up.emit(StaticBucket.CONCRETE, box, bhX, by + rh + bhH + 4.4f, bhZ - 2f, 70f, 2.0f, 62f, 0f, cErangelRoofDark, 0.68f)
     }
 
     private fun emitRuralHut(b: BatchBuilder, box: FloatArray, hut: Hut, hutIndex: Int) {
@@ -562,20 +806,33 @@ internal object StaticWorldBatcher {
         val wt = hut.wallT
         val hh = hut.height
         val isWood = hut.style == 1
-        val wallCol = cHutWalls[hut.style % cHutWalls.size]
-        val wallBucket = if (isWood) StaticBucket.WOOD else StaticBucket.STUCCO
-        val wallTexMix = if (isWood) 0.72f else 0.58f
+        val isBrick = hut.style == 2 || (hut.style == 0 && hutIndex % 2 == 1)
+        val wallCol = when {
+            isBrick -> cBrickBase
+            isWood -> cHutWood
+            else -> cHutWalls[hut.style % cHutWalls.size]
+        }
+        val wallBucket = when {
+            isBrick -> StaticBucket.BRICK
+            isWood -> StaticBucket.WOOD
+            else -> StaticBucket.STUCCO
+        }
+        val wallTexMix = when {
+            isBrick -> 0.86f
+            isWood -> 0.78f
+            else -> 0.72f
+        }
         val roofCol = if (hutIndex % 2 == 0) cErangelRust else cHutRoofTin
 
         val padBot = min(by - 28f, hut.minGroundY - 24f)
         val padTop = by + 2.0f
         val padH = padTop - padBot
-        b.emit(StaticBucket.STUCCO, box, mx, (padTop + padBot) * 0.5f, my, hut.w + 22f, padH, hut.h + 22f, 0f, cHutPad, 0.62f)
-        b.emit(StaticBucket.STUCCO, box, mx, by + 1.1f, my, hut.w + 10f, 2.2f, hut.h + 10f, 0f, cErangelRoofDark, 0.56f)
+        b.emit(StaticBucket.CONCRETE, box, mx, (padTop + padBot) * 0.5f, my, hut.w + 22f, padH, hut.h + 22f, 0f, cHutPad, 0.72f)
+        b.emit(StaticBucket.CONCRETE, box, mx, by + 1.1f, my, hut.w + 10f, 2.2f, hut.h + 10f, 0f, cErangelRoofDark, 0.70f)
 
         val stepBot = min(by - 10f, hut.stepGroundY - 10f)
         val stepH = (by + 3.2f) - stepBot
-        b.emit(StaticBucket.STUCCO, box, mx, stepBot + stepH * 0.5f, hut.y - 11f, hut.doorW + 14f, stepH, 12f, 0f, cErangelTrim, 0.50f)
+        b.emit(StaticBucket.CONCRETE, box, mx, stepBot + stepH * 0.5f, hut.y - 11f, hut.doorW + 14f, stepH, 12f, 0f, cErangelTrim, 0.65f)
 
         val lw = mx - hut.doorW * 0.5f - hut.x
         val rw = hut.x + hut.w - (mx + hut.doorW * 0.5f)
@@ -587,6 +844,8 @@ internal object StaticWorldBatcher {
         b.emit(StaticBucket.WOOD, box, mx - hut.doorW * 0.5f - 1.5f, by + doorH * 0.5f, hut.y + wt * 0.5f, 3.2f, doorH, wt + 4f, 0f, cWood, 0.45f)
         b.emit(StaticBucket.WOOD, box, mx + hut.doorW * 0.5f + 1.5f, by + doorH * 0.5f, hut.y + wt * 0.5f, 3.2f, doorH, wt + 4f, 0f, cWood, 0.45f)
         b.emit(StaticBucket.WOOD, box, mx, by + doorH + 1.8f, hut.y + wt * 0.5f, hut.doorW + 7f, 3.6f, wt + 5f, 0f, cWood, 0.45f)
+        // Propped-open weathered wooden door leaf flush along outer hinge
+        b.emit(StaticBucket.WOOD, box, mx - hut.doorW * 0.46f, by + doorH * 0.48f, hut.y + wt + 12f, 2.6f, doorH * 0.94f, 24f, 0.22f, cDoorWood, 0.65f)
 
         b.emit(wallBucket, box, mx, by + hh * 0.5f, hut.y + hut.h - wt * 0.5f, hut.w, hh, wt, 0f, wallCol, wallTexMix)
         b.emit(wallBucket, box, hut.x + hut.w - wt * 0.5f, by + hh * 0.5f, my, wt, hh, hut.h, 0f, wallCol, wallTexMix)
@@ -605,8 +864,11 @@ internal object StaticWorldBatcher {
         b.emit(StaticBucket.WOOD, box, hut.x + wt * 0.5f - 1.0f, by + winTop + 1.2f, my, wt + 4f, 2.6f, winW + 5f, 0f, cWood, 0.45f)
         b.emit(StaticBucket.STUCCO, box, hut.x + wt * 0.5f, by + (winBot + winTop) * 0.5f, my, 1.8f, winTop - winBot, 1.8f, 0f, cErangelIron, 0.20f)
 
-        b.emit(StaticBucket.STUCCO, box, mx, by + 6f, hut.y + hut.h + 0.6f, hut.w, 8f, 1.2f, 0f, cErangelWeather, 0.60f)
-        b.emit(StaticBucket.STUCCO, box, hut.x + hut.w + 0.6f, by + 6f, my, 1.2f, 8f, hut.h, 0f, cErangelWeather, 0.60f)
+        b.emit(StaticBucket.STUCCO, box, mx, by + 6f, hut.y + hut.h + 0.6f, hut.w, 8f, 1.2f, 0f, cErangelWeather, 0.66f)
+        b.emit(StaticBucket.STUCCO, box, hut.x + hut.w + 0.6f, by + 6f, my, 1.2f, 8f, hut.h, 0f, cErangelWeather, 0.66f)
+        // Exterior corner rusted drainpipe & sill drip stain
+        b.emit(StaticBucket.STUCCO, box, hut.x - 0.45f, by + winBot - 6.0f, my, 0.5f, 11f, winW * 0.9f, 0f, cStainDark, 0.58f)
+        b.emit(StaticBucket.METAL_RUST, box, hut.x - 3.0f, by + hh * 0.5f, hut.y + hut.h - 4f, 2.8f, hh, 2.8f, 0f, cErangelRust, 0.80f)
 
         val postH = hh + 3f
         for (sx in erangelSides) {
@@ -632,9 +894,9 @@ internal object StaticWorldBatcher {
         b.emit(wallBucket, box, mx, by + hh + 5.5f, hut.y + wt * 0.5f, hut.w * 0.65f, 11f, wt, 0f, wallCol, wallTexMix)
         b.emit(wallBucket, box, mx, by + hh + 5.5f, hut.y + hut.h - wt * 0.5f, hut.w * 0.65f, 11f, wt, 0f, wallCol, wallTexMix)
 
-        b.emit(StaticBucket.METAL_RUST, box, mx - panelOffsetX, panelOffsetY, my, panelLen, 3.0f, hut.h + overhangZ * 2f, 0f, roofCol, 0.82f, pitchZ = slope)
-        b.emit(StaticBucket.METAL_RUST, box, mx + panelOffsetX, panelOffsetY, my, panelLen, 3.0f, hut.h + overhangZ * 2f, 0f, roofCol, 0.82f, pitchZ = -slope)
-        b.emit(StaticBucket.WOOD, box, mx, ridgeY + 1.5f, my, 8.5f, 4.2f, hut.h + overhangZ * 2f + 2f, 0f, cWood, 0.50f)
+        b.emit(StaticBucket.METAL_RUST, box, mx - panelOffsetX, panelOffsetY, my, panelLen, 3.0f, hut.h + overhangZ * 2f, 0f, roofCol, 0.88f, pitchZ = slope)
+        b.emit(StaticBucket.METAL_RUST, box, mx + panelOffsetX, panelOffsetY, my, panelLen, 3.0f, hut.h + overhangZ * 2f, 0f, roofCol, 0.88f, pitchZ = -slope)
+        b.emit(StaticBucket.WOOD, box, mx, ridgeY + 1.5f, my, 8.5f, 4.2f, hut.h + overhangZ * 2f + 2f, 0f, cWood, 0.55f)
     }
 
     private fun pushV(out: FloatBuf, px: Float, py: Float, pz: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float) {
@@ -788,84 +1050,109 @@ internal object StaticWorldBatcher {
         return v.toFloatArray()
     }
 
+    private fun buildDiscData(seg: Int): FloatArray {
+        val v = FloatBuf(seg * 3 * 8)
+        for (i in 0 until seg) {
+            val a0 = i.toFloat() / seg * 6.2831855f
+            val a1 = (i + 1).toFloat() / seg * 6.2831855f
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            pushV(v, 0f, 0f, 0f, 0f, 1f, 0f, 0.5f, 0.5f)
+            pushV(v, c1, 0f, s1, 0f, 1f, 0f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
+            pushV(v, c0, 0f, s0, 0f, 1f, 0f, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f)
+        }
+        return v.toFloatArray()
+    }
+
     private fun buildCanopyData(): FloatArray {
-        val tris = buildIcosphereTris(subdiv = 1)
-        val lobes = arrayOf(
-            floatArrayOf(0.00f, 0.08f, 0.00f, 0.42f),
-            floatArrayOf(-0.22f, -0.02f, 0.16f, 0.34f),
-            floatArrayOf(0.24f, 0.00f, 0.14f, 0.33f),
-            floatArrayOf(0.08f, -0.04f, -0.24f, 0.34f),
-            floatArrayOf(-0.14f, 0.14f, -0.14f, 0.31f),
-        )
-        val v = FloatBuf(lobes.size * tris.size * 3 * 8)
-        for (lobe in lobes) {
-            val ox = lobe[0]; val oy = lobe[1]; val oz = lobe[2]; val rad = lobe[3]
-            for (tri in tris) {
-                for (vi in 0 until 3) {
-                    val dx = tri[vi * 3]; val dy = tri[vi * 3 + 1]; val dz = tri[vi * 3 + 2]
-                    val bump = 1f + 0.12f * sin(dx * 5.2f + dz * 4.1f) * cos(dy * 4.7f)
-                    val px = ox + dx * rad * bump
-                    val py = oy + dy * rad * 0.88f * bump
-                    val pz = oz + dz * rad * bump
-                    var nx = dx; var ny = dy + 0.32f; var nz = dz
-                    val nl = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(0.0001f)
-                    nx /= nl; ny /= nl; nz /= nl
-                    pushV(v, px, py, pz, nx, ny, nz, dx * 0.5f + 0.5f, dz * 0.5f + 0.5f)
-                }
+        // Lightweight single sculpted icosphere cluster (60 verts vs 1,200 verts before);
+        // trees stack 5 offset clusters and bushes stack 3 for rich organic silhouettes.
+        val tris = buildIcosphereTris(subdiv = 0)
+        val v = FloatBuf(tris.size * 3 * 8)
+        val rad = 0.54f
+        for (tri in tris) {
+            for (vi in 0 until 3) {
+                val dx = tri[vi * 3]; val dy = tri[vi * 3 + 1]; val dz = tri[vi * 3 + 2]
+                val bump = 1f + 0.14f * sin(dx * 4.8f + dz * 3.7f) * cos(dy * 4.2f)
+                val px = dx * rad * bump
+                val py = dy * rad * 0.80f * bump
+                val pz = dz * rad * bump
+                var nx = dx; var ny = dy + 0.36f; var nz = dz
+                val nl = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(0.0001f)
+                nx /= nl; ny /= nl; nz /= nl
+                pushV(v, px, py, pz, nx, ny, nz, dx * 0.5f + 0.5f, dz * 0.5f + 0.5f)
             }
         }
         return v.toFloatArray()
     }
 
-    private fun buildPineCrownData(seg: Int): FloatArray {
-        val tiers = arrayOf(
-            floatArrayOf(0.00f, 0.44f, 1.00f, 0.24f),
-            floatArrayOf(0.28f, 0.72f, 0.78f, 0.18f),
-            floatArrayOf(0.54f, 1.00f, 0.54f, 0.00f),
-        )
-        val v = FloatBuf(tiers.size * seg * 9 * 8)
-        for (tier in tiers) {
-            val y0 = tier[0]; val y1 = tier[1]; val rb = tier[2]; val rt = tier[3]
-            val h = (y1 - y0).coerceAtLeast(0.01f)
-            val nySlope = (rb - rt) / h
-            for (i in 0 until seg) {
-                val a0 = i.toFloat() / seg * 6.2831855f
-                val a1 = (i + 1).toFloat() / seg * 6.2831855f
-                val bough0 = if (i % 2 == 0) 1.08f else 0.80f
-                val bough1 = if ((i + 1) % 2 == 0) 1.08f else 0.80f
-                val r0 = rb * bough0; val r1 = rb * bough1
-                val rt0 = rt * bough0; val rt1 = rt * bough1
-                val c0 = cos(a0); val s0 = sin(a0)
-                val c1 = cos(a1); val s1 = sin(a1)
-                val nl0 = sqrt(c0 * c0 + nySlope * nySlope + s0 * s0).coerceAtLeast(0.001f)
-                val nl1 = sqrt(c1 * c1 + nySlope * nySlope + s1 * s1).coerceAtLeast(0.001f)
-                val u0 = i.toFloat() / seg; val u1 = (i + 1).toFloat() / seg
+    private fun buildBranchData(seg: Int): FloatArray {
+        val v = FloatBuf(seg * 6 * 8)
+        val rb = 1.0f; val rt = 0.42f
+        val ny = (rb - rt) * 0.6f
+        val nl = hypot(1f, ny)
+        for (i in 0 until seg) {
+            val a0 = i.toFloat() / seg * 6.2831855f
+            val a1 = (i + 1).toFloat() / seg * 6.2831855f
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val u0 = i.toFloat() / seg; val u1 = (i + 1).toFloat() / seg
+            pushV(v, c1 * rb, 0f, s1 * rb, c1 / nl, ny / nl, s1 / nl, u1, 0f)
+            pushV(v, c0 * rb, 0f, s0 * rb, c0 / nl, ny / nl, s0 / nl, u0, 0f)
+            pushV(v, c0 * rt, 1f, s0 * rt, c0 / nl, ny / nl, s0 / nl, u0, 1.5f)
+            pushV(v, c1 * rb, 0f, s1 * rb, c1 / nl, ny / nl, s1 / nl, u1, 0f)
+            pushV(v, c0 * rt, 1f, s0 * rt, c0 / nl, ny / nl, s0 / nl, u0, 1.5f)
+            pushV(v, c1 * rt, 1f, s1 * rt, c1 / nl, ny / nl, s1 / nl, u1, 1.5f)
+        }
+        return v.toFloatArray()
+    }
 
-                pushV(v, c1 * r1, y0, s1 * r1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 0f)
-                pushV(v, c0 * r0, y0, s0 * r0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 0f)
-                pushV(v, c0 * rt0, y1, s0 * rt0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 1f)
-                pushV(v, c1 * r1, y0, s1 * r1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 0f)
-                pushV(v, c0 * rt0, y1, s0 * rt0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 1f)
-                pushV(v, c1 * rt1, y1, s1 * rt1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 1f)
+    private fun buildPineBoughData(seg: Int): FloatArray {
+        val v = FloatBuf(seg * 9 * 8)
+        val rb = 1.0f; val rt = 0.08f
+        val nySlope = rb - rt
+        for (i in 0 until seg) {
+            val a0 = i.toFloat() / seg * 6.2831855f
+            val a1 = (i + 1).toFloat() / seg * 6.2831855f
+            val bough0 = if (i % 2 == 0) 1.08f else 0.78f
+            val bough1 = if ((i + 1) % 2 == 0) 1.08f else 0.78f
+            val r0 = rb * bough0; val r1 = rb * bough1
+            val rt0 = rt * bough0; val rt1 = rt * bough1
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val nl0 = sqrt(c0 * c0 + nySlope * nySlope + s0 * s0).coerceAtLeast(0.001f)
+            val nl1 = sqrt(c1 * c1 + nySlope * nySlope + s1 * s1).coerceAtLeast(0.001f)
+            val u0 = i.toFloat() / seg; val u1 = (i + 1).toFloat() / seg
 
-                pushV(v, 0f, y0 + 0.03f, 0f, 0f, -1f, 0f, 0.5f, 0.5f)
-                pushV(v, c0 * r0, y0, s0 * r0, 0f, -1f, 0f, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f)
-                pushV(v, c1 * r1, y0, s1 * r1, 0f, -1f, 0f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
-            }
+            pushV(v, c1 * r1, 0f, s1 * r1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 0f)
+            pushV(v, c0 * r0, 0f, s0 * r0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 0f)
+            pushV(v, c0 * rt0, 1f, s0 * rt0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 1f)
+            pushV(v, c1 * r1, 0f, s1 * r1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 0f)
+            pushV(v, c0 * rt0, 1f, s0 * rt0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 1f)
+            pushV(v, c1 * rt1, 1f, s1 * rt1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 1f)
+
+            pushV(v, 0f, 0.05f, 0f, 0f, -1f, 0f, 0.5f, 0.5f)
+            pushV(v, c0 * r0, 0f, s0 * r0, 0f, -1f, 0f, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f)
+            pushV(v, c1 * r1, 0f, s1 * r1, 0f, -1f, 0f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
         }
         return v.toFloatArray()
     }
 
     private fun buildTrunkData(seg: Int): FloatArray {
-        val v = FloatBuf(seg * 12 * 8)
+        val v = FloatBuf(seg * 24 * 8)
+        // Curved organic bent trunk with flared root buttresses and bark UV tiling
         val rings = arrayOf(
-            floatArrayOf(0.00f, 1.50f, 0.22f),
-            floatArrayOf(0.28f, 1.00f, 0.06f),
-            floatArrayOf(1.00f, 0.72f, 0.03f),
+            floatArrayOf(0.00f, 1.62f, 0.28f, 0.00f, 0.00f),
+            floatArrayOf(0.22f, 1.04f, 0.09f, 0.14f, 0.05f),
+            floatArrayOf(0.50f, 0.86f, 0.05f, 0.42f, -0.04f),
+            floatArrayOf(0.76f, 0.72f, 0.04f, 0.34f, 0.12f),
+            floatArrayOf(1.00f, 0.56f, 0.03f, 0.52f, 0.08f),
         )
         for (ri in 0 until rings.lastIndex) {
             val y0 = rings[ri][0]; val r0b = rings[ri][1]; val f0 = rings[ri][2]
+            val ox0 = rings[ri][3]; val oz0 = rings[ri][4]
             val y1 = rings[ri + 1][0]; val r1b = rings[ri + 1][1]; val f1 = rings[ri + 1][2]
+            val ox1 = rings[ri + 1][3]; val oz1 = rings[ri + 1][4]
             for (i in 0 until seg) {
                 val a0 = i.toFloat() / seg * 6.2831855f
                 val a1 = (i + 1).toFloat() / seg * 6.2831855f
@@ -875,16 +1162,17 @@ internal object StaticWorldBatcher {
                 val rad0b = r0b * (1f + f0 * cos(a1 * 5f))
                 val rad1a = r1b * (1f + f1 * cos(a0 * 5f))
                 val rad1b = r1b * (1f + f1 * cos(a1 * 5f))
-                val ny = (r0b - r1b) * 0.35f
+                val ny = (r0b - r1b) * 0.42f
                 val nl = hypot(1f, ny)
-                val u0 = i.toFloat() / seg; val u1 = (i + 1).toFloat() / seg
+                val u0 = i.toFloat() / seg * 2f; val u1 = (i + 1).toFloat() / seg * 2f
+                val v0 = y0 * 2.5f; val v1 = y1 * 2.5f
 
-                pushV(v, c1 * rad0b, y0, s1 * rad0b, c1 / nl, ny / nl, s1 / nl, u1, y0)
-                pushV(v, c0 * rad0a, y0, s0 * rad0a, c0 / nl, ny / nl, s0 / nl, u0, y0)
-                pushV(v, c0 * rad1a, y1, s0 * rad1a, c0 / nl, ny / nl, s0 / nl, u0, y1)
-                pushV(v, c1 * rad0b, y0, s1 * rad0b, c1 / nl, ny / nl, s1 / nl, u1, y0)
-                pushV(v, c0 * rad1a, y1, s0 * rad1a, c0 / nl, ny / nl, s0 / nl, u0, y1)
-                pushV(v, c1 * rad1b, y1, s1 * rad1b, c1 / nl, ny / nl, s1 / nl, u1, y1)
+                pushV(v, ox0 + c1 * rad0b, y0, oz0 + s1 * rad0b, c1 / nl, ny / nl, s1 / nl, u1, v0)
+                pushV(v, ox0 + c0 * rad0a, y0, oz0 + s0 * rad0a, c0 / nl, ny / nl, s0 / nl, u0, v0)
+                pushV(v, ox1 + c0 * rad1a, y1, oz1 + s0 * rad1a, c0 / nl, ny / nl, s0 / nl, u0, v1)
+                pushV(v, ox0 + c1 * rad0b, y0, oz0 + s1 * rad0b, c1 / nl, ny / nl, s1 / nl, u1, v0)
+                pushV(v, ox1 + c0 * rad1a, y1, oz1 + s0 * rad1a, c0 / nl, ny / nl, s0 / nl, u0, v1)
+                pushV(v, ox1 + c1 * rad1b, y1, oz1 + s1 * rad1b, c1 / nl, ny / nl, s1 / nl, u1, v1)
             }
         }
         return v.toFloatArray()

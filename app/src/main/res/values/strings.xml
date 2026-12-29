@@ -50,6 +50,10 @@
     <string name="sfx_off">SFX: OFF</string>
     <string name="aim_on">AIM ASSIST: ON</string>
     <string name="aim_off">AIM ASSIST: OFF</string>
+    <string name="label_graphics">GRAPHICS QUALITY</string>
+    <string name="gfx_low">LOW</string>
+    <string name="gfx_medium">MEDIUM</string>
+    <string name="gfx_high">HIGH</string>
     <string name="btn_cancel">CANCEL</string>
     <string name="btn_save">SAVE</string>
     <string name="title_paused">PAUSED</string>

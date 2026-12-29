@@ -52,6 +52,19 @@ enum class Difficulty(
     }
 }
 
+enum class GraphicsQuality(
+    val key: String,
+    @StringRes val labelRes: Int,
+) {
+    LOW("low", R.string.gfx_low),
+    MEDIUM("medium", R.string.gfx_medium),
+    HIGH("high", R.string.gfx_high);
+
+    companion object {
+        fun fromKey(key: String?): GraphicsQuality = entries.firstOrNull { it.key == key } ?: MEDIUM
+    }
+}
+
 enum class VehicleKind(
     val label: String,
     val width: Float,
@@ -100,6 +113,7 @@ data class GameConfig(
     val hudScale: Float = 1.0f,
     val snd: Boolean = true,
     val aimAssist: Boolean = true,
+    val graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
 )
 
 data class LifetimeStats(
@@ -166,7 +180,17 @@ class ShippingContainer(
     val minGroundY: Float = baseY,
 )
 
-class Tree(val x: Float, val y: Float, val r: Float, val pine: Boolean, val baseY: Float = 0f)
+class Tree(
+    val x: Float,
+    val y: Float,
+    val r: Float,
+    val pine: Boolean,
+    val baseY: Float = 0f,
+    val kind: Int = if (pine) 1 else 0,
+    val lean: Float = 0f,
+    val leanAng: Float = 0f,
+    val heightScale: Float = 1f,
+)
 class Rock(val x: Float, val y: Float, val r: Float, val h: Float, val baseY: Float = 0f)
 class Bush(val x: Float, val y: Float, val r: Float, val baseY: Float = 0f)
 class Fence(val x: Float, val y: Float, val w: Float, val h: Float, val tall: Float, val baseY: Float = 0f)
@@ -331,6 +355,8 @@ class Particle(
     val b: Float,
     val gravity: Float,
     val groundY: Float = 0f,
+    val soft: Boolean = true,
+    val grow: Float = 0f,
 )
 
 class SupplyDrop(

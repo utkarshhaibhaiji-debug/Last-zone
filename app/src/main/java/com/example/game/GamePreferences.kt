@@ -15,6 +15,7 @@ class GamePreferences(context: Context) {
         hudScale = prefs.getFloat(KEY_HUD, 1.0f).coerceIn(0.85f, 1.2f),
         snd = prefs.getBoolean(KEY_SND, true),
         aimAssist = prefs.getBoolean(KEY_AIM, true),
+        graphicsQuality = GraphicsQuality.fromKey(prefs.getString(KEY_GFX, GraphicsQuality.MEDIUM.key)),
     )
 
     fun saveConfig(cfg: GameConfig) {
@@ -26,6 +27,7 @@ class GamePreferences(context: Context) {
             .putFloat(KEY_HUD, cfg.hudScale.coerceIn(0.85f, 1.2f))
             .putBoolean(KEY_SND, cfg.snd)
             .putBoolean(KEY_AIM, cfg.aimAssist)
+            .putString(KEY_GFX, cfg.graphicsQuality.key)
             .apply()
     }
 
@@ -60,6 +62,7 @@ class GamePreferences(context: Context) {
         private const val KEY_HUD = "hud"
         private const val KEY_SND = "snd"
         private const val KEY_AIM = "aim"
+        private const val KEY_GFX = "gfx_quality"
         private const val KEY_MATCHES = "matches"
         private const val KEY_WINS = "wins"
         private const val KEY_KILLS = "kills"

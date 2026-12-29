@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.GameConfig
 import com.example.game.GameHudSnapshot
+import com.example.game.GraphicsQuality
 import com.example.game.MatchResult
 import com.example.ui.theme.Amber
 import com.example.ui.theme.Foreground
@@ -270,6 +271,7 @@ fun SettingsModal(
     var hudPct by remember(config) { mutableFloatStateOf((config.hudScale * 100f).roundToInt().toFloat()) }
     var snd by remember(config) { mutableStateOf(config.snd) }
     var aim by remember(config) { mutableStateOf(config.aimAssist) }
+    var gfx by remember(config) { mutableStateOf(config.graphicsQuality) }
 
     ModalScrim(onDismiss = onCancel) {
         Surface(
@@ -379,6 +381,30 @@ fun SettingsModal(
                     )
                 }
 
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = stringResource(R.string.label_graphics),
+                        color = Muted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (q in GraphicsQuality.entries) {
+                            ModalButton(
+                                label = stringResource(q.labelRes),
+                                selected = gfx == q,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_gfx_${q.key}",
+                                onClick = { gfx = q },
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -403,6 +429,7 @@ fun SettingsModal(
                                     hudScale = hudPct / 100f,
                                     snd = snd,
                                     aimAssist = aim,
+                                    graphicsQuality = gfx,
                                 )
                             )
                         },

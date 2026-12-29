@@ -477,11 +477,40 @@ class GameEngine(
             if (!blocked(vx, vy, 75f)) addV(vx, vy, kinds[i % kinds.size])
         }
 
-        for (i in 0 until 520) {
+        for (i in 0 until 540) {
             val tx = rnd(320f, map - 320f)
             val ty = rnd(320f, map - 320f)
             if (!isRoad(tx, ty, 38f) && !blocked(tx, ty, 52f)) {
-                trees.add(Tree(tx, ty, rnd(18f, 34f), Random.nextFloat() < 0.62f, terrainHeight(tx, ty)))
+                val roll = Random.nextFloat()
+                val kind = when {
+                    roll < 0.44f -> 1 // tall pine
+                    roll < 0.76f -> 0 // broadleaf oak
+                    roll < 0.90f -> 3 // warm olive/birch tree
+                    else -> 2 // dead weathered tree
+                }
+                val baseR = when (kind) {
+                    1 -> rnd(16f, 29f)
+                    2 -> rnd(17f, 27f)
+                    else -> rnd(19f, 36f)
+                }
+                val hScale = when (kind) {
+                    1 -> rnd(1.05f, 1.48f)
+                    2 -> rnd(0.92f, 1.25f)
+                    else -> rnd(0.88f, 1.22f)
+                }
+                trees.add(
+                    Tree(
+                        x = tx,
+                        y = ty,
+                        r = baseR,
+                        pine = kind == 1,
+                        baseY = terrainHeight(tx, ty),
+                        kind = kind,
+                        lean = rnd(0.05f, 0.22f),
+                        leanAng = rnd(0f, 6.2832f),
+                        heightScale = hScale,
+                    )
+                )
             }
         }
         for (i in 0 until 125) {
@@ -1367,17 +1396,35 @@ class GameEngine(
         }
     }
 
-    private fun burst(x: Float, y: Float, z: Float, n: Int, r: Float, g: Float, b: Float, speed: Float) {
+    private fun burst(
+        x: Float, y: Float, z: Float,
+        n: Int, r: Float, g: Float, b: Float,
+        speed: Float,
+        soft: Boolean = true,
+        grow: Float = 0f,
+    ) {
+        val cap = when (config.graphicsQuality) {
+            GraphicsQuality.LOW -> 90
+            GraphicsQuality.MEDIUM -> 160
+            GraphicsQuality.HIGH -> 240
+        }
         val gy = terrainHeight(x, y)
         repeat(n) {
+            if (particles.size >= cap) return
             val a = rnd(0f, 6.2832f)
             val s = speed * rnd(0.35f, 1.15f)
+            val maxL = rnd(0.32f, 0.68f)
             particles.add(
                 Particle(
                     x = x, y = y, z = z,
                     vx = cos(a) * s, vy = sin(a) * s, vz = speed * rnd(0.15f, 0.8f),
-                    size = rnd(4f, 9f), life = rnd(0.35f, 0.65f), maxLife = 0.65f,
-                    r = r, g = g, b = b, gravity = 240f, groundY = gy,
+                    size = if (soft) rnd(5f, 11f) else rnd(2.2f, 4.8f),
+                    life = maxL, maxLife = maxL,
+                    r = r, g = g, b = b,
+                    gravity = if (soft) 110f else 360f,
+                    groundY = gy,
+                    soft = soft,
+                    grow = grow,
                 )
             )
         }
@@ -1475,6 +1522,7 @@ class GameEngine(
         val p = player ?: return
         phase = if (won) GamePhase.WIN else GamePhase.LOSE
         firing = false; scoped = false; joyActive = false; moveX = 0f; moveY = 0f
+        soundEngine.updateEngineSound(false, 0f, 0)
         val rank = if (won) 1 else (alive + 1).coerceIn(1, GameConst.NUM_PLAYERS)
         val isNewBest = stats.bestRank == 0 || rank < stats.bestRank
         stats = LifetimeStats(
@@ -1505,6 +1553,27 @@ class GameEngine(
         if (plane.active) {
             plane.x += cos(plane.ang) * 290f * dt
             plane.y += sin(plane.ang) * 290f * dt
+            // Soft fading white exhaust contrails from both wing-mounted engines
+            if (config.graphicsQuality != GraphicsQuality.LOW && Random.nextFloat() < 0.52f) {
+                val ca = cos(plane.ang); val sa = sin(plane.ang)
+                val rx = -sa; val rz = ca
+                val maxP = if (config.graphicsQuality == GraphicsQuality.HIGH) 240 else 160
+                if (particles.size < maxP - 2) {
+                    for (side in floatArrayOf(-44f, 44f)) {
+                        val px = plane.x - ca * 14f + rx * side
+                        val py = plane.y - sa * 14f + rz * side
+                        particles.add(
+                            Particle(
+                                x = px, y = py, z = plane.z + 5f,
+                                vx = rnd(-4f, 4f), vy = rnd(-4f, 4f), vz = rnd(-2f, 3f),
+                                size = 9f, life = 1.65f, maxLife = 1.65f,
+                                r = 0.94f, g = 0.96f, b = 1.00f, gravity = 0f, groundY = plane.z - 60f,
+                                soft = true, grow = 26f,
+                            )
+                        )
+                    }
+                }
+            }
             if (!plane.dropped && hypot(plane.x - plane.dropX, plane.y - plane.dropY) < 90f) {
                 plane.dropped = true
                 drops.add(SupplyDrop(plane.dropX, plane.dropY, plane.z - 25f))
@@ -1527,7 +1596,10 @@ class GameEngine(
             pt.z = max(pt.groundY + 1f, pt.z + pt.vz * dt)
         }
 
-        if (phase != GamePhase.PLAY || settingsOpen) return@synchronized
+        if (phase != GamePhase.PLAY || settingsOpen) {
+            soundEngine.updateEngineSound(false, 0f, 0)
+            return@synchronized
+        }
         val p = player ?: return@synchronized
 
         matchT += dt
@@ -1733,16 +1805,38 @@ class GameEngine(
                 }
                 v.wheelSpin += (v.speed * dt) / wheelRad
                 resolveVehicle(v)
-                if (abs(v.speed) > 130f && Random.nextFloat() < 0.45f) {
-                    val dustZ = terrainHeight(v.x - fx * 34f, v.y - fy * 34f) + 6f
-                    particles.add(
-                        Particle(
-                            x = v.x - fx * 34f, y = v.y - fy * 34f, z = dustZ,
-                            vx = rnd(-14f, 14f), vy = rnd(-14f, 14f), vz = rnd(24f, 42f),
-                            size = 10f, life = 0.65f, maxLife = 0.65f,
-                            r = 0.72f, g = 0.62f, b = 0.48f, gravity = 0f, groundY = dustZ - 6f,
+                val engineKindIdx = when (v.kind) {
+                    VehicleKind.MARUTI -> 0
+                    VehicleKind.BUGGY -> 1
+                    VehicleKind.XL100 -> 2
+                }
+                val spdRatio = (abs(v.speed) / v.kind.maxSpeed).coerceIn(0f, 1.2f)
+                soundEngine.updateEngineSound(true, spdRatio, engineKindIdx)
+                val dustChance = if (config.graphicsQuality == GraphicsQuality.LOW) 0.22f else 0.52f
+                if (abs(v.speed) > 55f && Random.nextFloat() < dustChance) {
+                    val rx = -fy; val rz = fx
+                    val wheelOffsets = if (v.kind == VehicleKind.XL100) floatArrayOf(0f) else floatArrayOf(-17f, 17f)
+                    val maxP = when (config.graphicsQuality) {
+                        GraphicsQuality.LOW -> 90
+                        GraphicsQuality.MEDIUM -> 160
+                        GraphicsQuality.HIGH -> 240
+                    }
+                    for (wo in wheelOffsets) {
+                        if (particles.size >= maxP) break
+                        val dx = v.x - fx * 30f + rx * wo
+                        val dy = v.y - fy * 30f + rz * wo
+                        val dustZ = terrainHeight(dx, dy) + 3f
+                        particles.add(
+                            Particle(
+                                x = dx, y = dy, z = dustZ,
+                                vx = -fx * 18f + rnd(-16f, 16f), vy = -fy * 18f + rnd(-16f, 16f),
+                                vz = rnd(14f, 34f) + spdRatio * 18f,
+                                size = 8f + spdRatio * 5f, life = 0.72f, maxLife = 0.72f,
+                                r = 0.74f, g = 0.65f, b = 0.50f, gravity = 8f, groundY = dustZ - 3f,
+                                soft = true, grow = 16f,
+                            )
                         )
-                    )
+                    }
                 }
                 if (abs(v.speed) > 140f) {
                     for (j in 1 until players.size) {
@@ -1756,6 +1850,7 @@ class GameEngine(
                 }
                 p.x = v.x; p.y = v.y; p.py = terrainHeight(v.x, v.y) + 10f; p.ang = v.ang
             } else {
+                soundEngine.updateEngineSound(false, 0f, 0)
                 val ml = hypot(sx, sy)
                 if (ml > 1f) { sx /= ml; sy /= ml }
                 sprinting = sy < -0.82f && !crouch && !scoped
@@ -1796,6 +1891,21 @@ class GameEngine(
                     p.lastStepCycle = stepCycle
                     val stepVol = when { crouch -> 0.03f; sprinting -> 0.085f; else -> 0.055f }
                     soundEngine.playFootstep(0f, stepVol)
+                    if (!crouch && config.graphicsQuality != GraphicsQuality.LOW && particles.size < 160) {
+                        val side = if (stepCycle % 2 == 0) 4.5f else -4.5f
+                        val px = p.x - sin(p.ang) * side
+                        val py = p.y + cos(p.ang) * side
+                        particles.add(
+                            Particle(
+                                x = px, y = py, z = fl + 3f,
+                                vx = rnd(-18f, 18f), vy = rnd(-18f, 18f), vz = rnd(14f, 30f),
+                                size = if (sprinting) rnd(8f, 13f) else rnd(5f, 9f),
+                                life = 0.42f, maxLife = 0.42f,
+                                r = 0.72f, g = 0.66f, b = 0.54f,
+                                gravity = -10f, groundY = fl, soft = true, grow = 18f,
+                            )
+                        )
+                    }
                 }
                 p.fireCdMs -= dt * 1000f
                 if ((firing || keySpace) && p.fireCdMs <= 0f && p.reloadMsLeft <= 0f) {
@@ -1963,9 +2073,13 @@ class GameEngine(
             if (!gone) {
                 val groundZ = terrainHeight(bu.x, bu.y)
                 if (bu.z < groundZ) {
-                    burst(bu.x, bu.y, groundZ + 2f, 3, 0.62f, 0.54f, 0.38f, 65f)
+                    burst(bu.x, bu.y, groundZ + 2f, 3, 0.66f, 0.58f, 0.44f, 60f, soft = true, grow = 18f)
+                    burst(bu.x, bu.y, groundZ + 3f, 2, 1.0f, 0.80f, 0.34f, 135f, soft = false)
                     gone = true
                 } else if (hitsSolid(bu.x, bu.y, bu.z)) {
+                    // Bullet impact sparks + soft concrete/dust smoke puff
+                    burst(bu.x - dx * 0.4f, bu.y - dy * 0.4f, bu.z - dz * 0.4f, 4, 1.0f, 0.78f, 0.28f, 155f, soft = false)
+                    burst(bu.x - dx * 0.5f, bu.y - dy * 0.5f, bu.z - dz * 0.5f, 3, 0.74f, 0.72f, 0.68f, 42f, soft = true, grow = 22f)
                     gone = true
                 }
             }

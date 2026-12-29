@@ -6,6 +6,7 @@ import com.example.game.Combatant
 import com.example.game.GameConst
 import com.example.game.GameEngine
 import com.example.game.GamePhase
+import com.example.game.GraphicsQuality
 import com.example.game.PerlinNoise
 import com.example.game.VehicleKind
 import com.example.game.WEAPONS
@@ -32,6 +33,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var skyProg = 0
     private var worldProg = 0
     private var terrainProg = 0
+    private var roadProg = 0
     private var skyAP = 0
     private var skyUVp = 0
     private var skyUSun = 0
@@ -49,6 +51,19 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var tUTexRock = -1
     private var tUTexNormRough = -1
     private var tUTexCtrl = -1
+
+    private var rAP = -1
+    private var rAN = -1
+    private var rAUV = -1
+    private var rAVCol = -1
+    private var rUVp = -1
+    private var rUVsEye = -1
+    private var rUMapSize = -1
+    private var rUSun = -1
+    private var rUAsphalt = -1
+    private var rUNorm = -1
+    private var rUDirt = -1
+    private var rUGiTex = -1
 
     private var aP = 0
     private var aN = 0
@@ -78,6 +93,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var uWaveMode = 0
     private var uVsWaveMode = 0
     private var uVsSkinMode = 0
+    private var uVsPlayerPos = -1
     private var uDqR = 0
     private var uDqD = 0
     private var uMapSize = 0
@@ -88,9 +104,32 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private var lastGiSig = -1L
     private var lastDt = 0.016f
 
-    private val sunX = 0.38f
-    private val sunY = 0.84f
-    private val sunZ = 0.39f
+    private var skyUTime = -1
+    private var tUShadowNear = -1
+    private var tUShadowFar = -1
+    private var tUNearVp = -1
+    private var tUFarVp = -1
+    private var tUShadowActive = -1
+    private var rUShadowNear = -1
+    private var rUShadowFar = -1
+    private var rUNearVp = -1
+    private var rUFarVp = -1
+    private var rUShadowActive = -1
+    private var uShadowNear = -1
+    private var uShadowFar = -1
+    private var uNearVp = -1
+    private var uFarVp = -1
+    private var uShadowActive = -1
+
+    private val shadows = ShadowCascadeSystem()
+    private val effects = BattleEffects()
+    private lateinit var planeMeshes: PlaneMeshes
+    private val shadowModelTmp = FloatArray(16)
+
+    // Lower golden-hour sun angle for long, dramatic, readable shadows
+    private val sunX = 0.54f
+    private val sunY = 0.58f
+    private val sunZ = 0.61f
 
     private var tex: ProceduralTextures? = null
     private lateinit var meshBox: GpuMesh
@@ -116,8 +155,9 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
     private val grassGrid = 10
     private val grassChunkSpan = GameConst.MAP / grassGrid
-    private val grassLushChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
-    private val grassDryChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
+    private val grassChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
+    private val grassCloseChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
+    private val flowerChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
     private val pebbleChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
     private val leafChunks = Array<GpuMesh?>(grassGrid * grassGrid) { null }
 
@@ -355,7 +395,12 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         return try {
             initialized = false
             GLES20.glClearColor(0.48f, 0.72f, 0.94f, 1f)
-            skyProg = linkProgram(SKY_VS, SKY_FS)
+            skyProg = try {
+                linkProgram(SKY_VS, SKY_FS)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Primary sky shader failed, falling back to simple gradient sky", t)
+                linkProgram(SKY_SIMPLE_VS, SKY_SIMPLE_FS)
+            }
             worldProg = try {
                 linkProgram(WORLD_VS, WORLD_FS)
             } catch (t: Throwable) {
@@ -382,11 +427,42 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 tUTexRock = GLES20.glGetUniformLocation(terrainProg, "uTexRock")
                 tUTexNormRough = GLES20.glGetUniformLocation(terrainProg, "uTexNormRough")
                 tUTexCtrl = GLES20.glGetUniformLocation(terrainProg, "uTexCtrl")
+                tUShadowNear = GLES20.glGetUniformLocation(terrainProg, "uShadowNear")
+                tUShadowFar = GLES20.glGetUniformLocation(terrainProg, "uShadowFar")
+                tUNearVp = GLES20.glGetUniformLocation(terrainProg, "uNearVp")
+                tUFarVp = GLES20.glGetUniformLocation(terrainProg, "uFarVp")
+                tUShadowActive = GLES20.glGetUniformLocation(terrainProg, "uShadowActive")
+            }
+            roadProg = try {
+                linkProgram(ROAD_VS, ROAD_FS)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Road PBR shader failed, falling back to worldProg", t)
+                0
+            }
+            if (roadProg != 0) {
+                rAP = GLES20.glGetAttribLocation(roadProg, "p")
+                rAN = GLES20.glGetAttribLocation(roadProg, "n")
+                rAUV = GLES20.glGetAttribLocation(roadProg, "uv")
+                rAVCol = GLES20.glGetAttribLocation(roadProg, "aVCol")
+                rUVp = GLES20.glGetUniformLocation(roadProg, "vp")
+                rUVsEye = GLES20.glGetUniformLocation(roadProg, "uVsEye")
+                rUMapSize = GLES20.glGetUniformLocation(roadProg, "uMapSize")
+                rUSun = GLES20.glGetUniformLocation(roadProg, "sun")
+                rUAsphalt = GLES20.glGetUniformLocation(roadProg, "uAsphaltTex")
+                rUNorm = GLES20.glGetUniformLocation(roadProg, "uRoadNorm")
+                rUDirt = GLES20.glGetUniformLocation(roadProg, "uDirtTex")
+                rUGiTex = GLES20.glGetUniformLocation(roadProg, "uGiTex")
+                rUShadowNear = GLES20.glGetUniformLocation(roadProg, "uShadowNear")
+                rUShadowFar = GLES20.glGetUniformLocation(roadProg, "uShadowFar")
+                rUNearVp = GLES20.glGetUniformLocation(roadProg, "uNearVp")
+                rUFarVp = GLES20.glGetUniformLocation(roadProg, "uFarVp")
+                rUShadowActive = GLES20.glGetUniformLocation(roadProg, "uShadowActive")
             }
 
             skyAP = GLES20.glGetAttribLocation(skyProg, "p")
             skyUVp = GLES20.glGetUniformLocation(skyProg, "vp")
             skyUSun = GLES20.glGetUniformLocation(skyProg, "sun")
+            skyUTime = GLES20.glGetUniformLocation(skyProg, "uTime")
 
             aP = GLES20.glGetAttribLocation(worldProg, "p")
             aN = GLES20.glGetAttribLocation(worldProg, "n")
@@ -416,6 +492,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             uWaveMode = GLES20.glGetUniformLocation(worldProg, "uWaveMode")
             uVsWaveMode = GLES20.glGetUniformLocation(worldProg, "uVsWaveMode")
             uVsSkinMode = GLES20.glGetUniformLocation(worldProg, "uVsSkinMode")
+            uVsPlayerPos = GLES20.glGetUniformLocation(worldProg, "uVsPlayerPos")
             uDqR = GLES20.glGetUniformLocation(worldProg, "uDqR[0]").let {
                 if (it >= 0) it else GLES20.glGetUniformLocation(worldProg, "uDqR")
             }
@@ -423,6 +500,13 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 if (it >= 0) it else GLES20.glGetUniformLocation(worldProg, "uDqD")
             }
             uMapSize = GLES20.glGetUniformLocation(worldProg, "uMapSize")
+            uShadowNear = GLES20.glGetUniformLocation(worldProg, "uShadowNear")
+            uShadowFar = GLES20.glGetUniformLocation(worldProg, "uShadowFar")
+            uNearVp = GLES20.glGetUniformLocation(worldProg, "uNearVp")
+            uFarVp = GLES20.glGetUniformLocation(worldProg, "uFarVp")
+            uShadowActive = GLES20.glGetUniformLocation(worldProg, "uShadowActive")
+            shadows.init(::linkProgram)
+            effects.init(::linkProgram)
 
             val giIds = IntArray(2)
             GLES20.glGenTextures(2, giIds, 0)
@@ -463,6 +547,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             meshRoadConcrete = makeRoadConcreteMesh()
             meshRoadAsphalt = makeRoadAsphaltMesh()
             meshRoadLines = makeRoadLinesMesh()
+            planeMeshes = PlaneDrawer.createMeshes(::uploadMesh)
             characterLods = SkinnedCharacterMeshes.createAll()
             synchronized(engine.lock) {
                 rebuildGiTextureIfNeeded()
@@ -615,10 +700,86 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
         rebuildGiTextureIfNeeded()
         val worldStatic = rebuildStaticWorldIfNeeded()
+        val gfxQuality = engine.config.graphicsQuality
 
-        // Draw terrain with dedicated anti-tiling multi-biome PBR + normal + puddle shader
+        // Render cascaded RGBA-depth shadow maps (MEDIUM: near cascade, HIGH: near + far, LOW: disabled)
+        shadows.renderCascades(
+            quality = gfxQuality,
+            eyeX = eye[0], eyeY = eye[1], eyeZ = eye[2],
+            camFx = camFx, camFz = camFz,
+            sunX = sunX, sunY = sunY, sunZ = sunZ,
+            viewW = viewW, viewH = viewH,
+        ) { cx, cz, halfExt, _, drawMesh ->
+            fun inCascade(x: Float, z: Float, pad: Float): Boolean =
+                abs(x - cx) <= halfExt + pad && abs(z - cz) <= halfExt + pad
+
+            val hCount = min(engine.houses.size, worldStatic.houses.size)
+            for (hi in 0 until hCount) {
+                val h = engine.houses[hi]
+                if (!inCascade(h.x + h.w * 0.5f, h.y + h.h * 0.5f, 360f)) continue
+                val set = worldStatic.houses[hi]
+                set.lower.buckets[StaticBucket.STUCCO.ordinal]?.let { drawMesh(it, null) }
+                set.lower.buckets[StaticBucket.CONCRETE.ordinal]?.let { drawMesh(it, null) }
+                set.lower.buckets[StaticBucket.BRICK.ordinal]?.let { drawMesh(it, null) }
+                set.upper.buckets[StaticBucket.STUCCO.ordinal]?.let { drawMesh(it, null) }
+                set.upper.buckets[StaticBucket.CONCRETE.ordinal]?.let { drawMesh(it, null) }
+            }
+            val htCount = min(engine.huts.size, worldStatic.huts.size)
+            for (hi in 0 until htCount) {
+                val hut = engine.huts[hi]
+                if (!inCascade(hut.x + hut.w * 0.5f, hut.y + hut.h * 0.5f, 180f)) continue
+                val s = worldStatic.huts[hi]
+                s.buckets[StaticBucket.STUCCO.ordinal]?.let { drawMesh(it, null) }
+                s.buckets[StaticBucket.WOOD.ordinal]?.let { drawMesh(it, null) }
+                s.buckets[StaticBucket.METAL_RUST.ordinal]?.let { drawMesh(it, null) }
+            }
+            val tCount = min(engine.towers.size, worldStatic.towers.size)
+            for (ti in 0 until tCount) {
+                val t = engine.towers[ti]
+                if (!inCascade(t.x + t.w * 0.5f, t.y + t.h * 0.5f, 180f)) continue
+                val s = worldStatic.towers[ti]
+                s.buckets[StaticBucket.CONCRETE.ordinal]?.let { drawMesh(it, null) }
+                s.buckets[StaticBucket.METAL_RUST.ordinal]?.let { drawMesh(it, null) }
+            }
+            // Cast crisp tree/foliage shadows inside the active cascade (MEDIUM near + HIGH near/far)
+            if (gfxQuality != GraphicsQuality.LOW) {
+                val pg = worldStatic.propGrid
+                val ps = worldStatic.propChunkSpan
+                for (czI in 0 until pg) {
+                    val ccz = (czI + 0.5f) * ps
+                    for (cxI in 0 until pg) {
+                        val ccx = (cxI + 0.5f) * ps
+                        if (!inCascade(ccx, ccz, ps * 0.55f)) continue
+                        val s = worldStatic.propChunks[czI * pg + cxI] ?: continue
+                        s.buckets[StaticBucket.WOOD.ordinal]?.let { drawMesh(it, null) }
+                        s.buckets[StaticBucket.FOLIAGE.ordinal]?.let { drawMesh(it, null) }
+                        if (gfxQuality == GraphicsQuality.HIGH) {
+                            s.buckets[StaticBucket.CONCRETE.ordinal]?.let { drawMesh(it, null) }
+                            s.buckets[StaticBucket.CRATE.ordinal]?.let { drawMesh(it, null) }
+                        }
+                    }
+                }
+            }
+            for (v in engine.vehicles) {
+                if (!inCascade(v.x, v.y, 90f)) continue
+                val gy = if (v.cachedTerrainInit) v.cachedGroundY else terrainHeight(v.x, v.y)
+                val ca = cos(-v.ang); val sa = sin(-v.ang)
+                val sx = v.kind.length; val sy = 30f; val sz = v.kind.width
+                shadowModelTmp[0] = ca * sx; shadowModelTmp[1] = 0f; shadowModelTmp[2] = -sa * sx; shadowModelTmp[3] = 0f
+                shadowModelTmp[4] = 0f; shadowModelTmp[5] = sy; shadowModelTmp[6] = 0f; shadowModelTmp[7] = 0f
+                shadowModelTmp[8] = sa * sz; shadowModelTmp[9] = 0f; shadowModelTmp[10] = ca * sz; shadowModelTmp[11] = 0f
+                shadowModelTmp[12] = v.x; shadowModelTmp[13] = gy + 16f; shadowModelTmp[14] = v.y; shadowModelTmp[15] = 1f
+                drawMesh(meshBox, shadowModelTmp)
+            }
+        }
+
+        // Draw terrain with dedicated anti-tiling multi-biome PBR + normal + puddle + shadow shader
         if (terrainProg != 0 && terrainCtrlTexId != 0) {
             drawTerrain(tex, eye, worldT)
+        }
+        // Draw weathered cracked asphalt roads with potholes, tire tracks, patches & dirt edges
+        if (roadProg != 0) {
+            drawRoad(tex, eye)
         }
 
         GLES20.glUseProgram(worldProg)
@@ -640,6 +801,13 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glUniform1f(uVsTime, worldT)
         GLES20.glUniform1f(uZoneFx, 0f)
         GLES20.glUniform1f(uVsSkinMode, 0f)
+        if (uVsPlayerPos >= 0) {
+            if (!isLob && !freeCam && !p.dead) {
+                GLES20.glUniform3f(uVsPlayerPos, p.x, p.py, p.y)
+            } else {
+                GLES20.glUniform3f(uVsPlayerPos, p.x, p.py - 1000f, p.y)
+            }
+        }
         GLES20.glUniform3f(uMatFx, 0f, 0f, 0f)
         GLES20.glUniform1f(uMapSize, GameConst.MAP)
         setWaveMode(0f)
@@ -649,6 +817,15 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex.roughMap)
         GLES20.glUniform1i(uRoughTex, 2)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadows.activeNearTex())
+        if (uShadowNear >= 0) GLES20.glUniform1i(uShadowNear, 3)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE4)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadows.activeFarTex())
+        if (uShadowFar >= 0) GLES20.glUniform1i(uShadowFar, 4)
+        if (uNearVp >= 0) GLES20.glUniformMatrix4fv(uNearVp, 1, false, shadows.nearVp, 0)
+        if (uFarVp >= 0) GLES20.glUniformMatrix4fv(uFarVp, 1, false, shadows.farVp, 0)
+        if (uShadowActive >= 0) GLES20.glUniform2f(uShadowActive, shadows.nearActive, shadows.farActive)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1i(uTex, 0)
         lastVbo = -1
@@ -662,9 +839,10 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             draw(meshGnd, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cGrass, 1f, tex.terrainGrass, 0.88f, 0.14f)
         }
         // Draw highways BEFORE the ocean mesh so GPU early-Z skips hidden underwater fragments
-        draw(meshRoadConcrete, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cConcrete, 1f, tex.stucco, 0.30f, 0.08f)
-        draw(meshRoadAsphalt, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cAsphalt, 1f, tex.asphalt, 0.72f, 0.24f)
-        draw(meshRoadLines, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cYellow, 0.90f, tex.stucco, 0.05f, 0.05f)
+        if (roadProg == 0) {
+            draw(meshRoadConcrete, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cAsphalt, 1f, tex.asphalt, 0.72f, 0.24f)
+            draw(meshRoadLines, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cYellow, 0.90f, tex.stucco, 0.05f, 0.05f)
+        }
         setWaveMode(1f)
         draw(meshOcean, 0f, -8f, 0f, 1f, 1f, 1f, 0f, cOcean, 1f, tex.asphalt, 0.04f, 0.90f)
         setWaveMode(0f)
@@ -731,17 +909,37 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         val pGrid = worldStatic.propGrid
         val pSpan = worldStatic.propChunkSpan
         val pHalf = pSpan * 0.5f
+        val propMaxD = when (gfxQuality) {
+            GraphicsQuality.LOW -> 1300f
+            GraphicsQuality.MEDIUM -> 1850f
+            GraphicsQuality.HIGH -> 2400f
+        }
         for (czIdx in 0 until pGrid) {
             val chunkCz = (czIdx + 0.5f) * pSpan
             for (cxIdx in 0 until pGrid) {
                 val chunkCx = (cxIdx + 0.5f) * pSpan
-                if (!visible(chunkCx, chunkCz, 1850f, pHalf + 220f)) continue
+                if (!visible(chunkCx, chunkCz, propMaxD, pHalf + 220f)) continue
                 val set = worldStatic.propChunks[czIdx * pGrid + cxIdx] ?: continue
                 drawStaticMeshSet(set, tex)
             }
         }
 
-        // Chunked lush & golden-olive 3D grass tufts driven by GPU wind-wave vertex shader
+        // Dense chunked 3D grass tufts & wildflowers with rolling wind waves + player bending
+        val grassMaxD = when (gfxQuality) {
+            GraphicsQuality.LOW -> 760f
+            GraphicsQuality.MEDIUM -> 1300f
+            GraphicsQuality.HIGH -> 1650f
+        }
+        val grassCloseD = when (gfxQuality) {
+            GraphicsQuality.LOW -> 0f
+            GraphicsQuality.MEDIUM -> 720f
+            GraphicsQuality.HIGH -> 980f
+        }
+        val detailMaxD = when (gfxQuality) {
+            GraphicsQuality.LOW -> 320f
+            GraphicsQuality.MEDIUM -> 780f
+            GraphicsQuality.HIGH -> 1040f
+        }
         setWaveMode(2f)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         val halfChunk = grassChunkSpan * 0.5f
@@ -749,15 +947,23 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val chunkCz = (czIdx + 0.5f) * grassChunkSpan
             for (cxIdx in 0 until grassGrid) {
                 val chunkCx = (cxIdx + 0.5f) * grassChunkSpan
-                if (!visible(chunkCx, chunkCz, 1250f, halfChunk + 200f)) continue
+                if (!visible(chunkCx, chunkCz, grassMaxD, halfChunk + 200f)) continue
                 val ci = czIdx * grassGrid + cxIdx
-                val lushMesh = grassLushChunks[ci]
-                if (lushMesh != null) {
-                    draw(lushMesh, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cGrassLush, 1f, tex.foliage, 0.48f, 0.08f)
+                val mainGrass = grassChunks[ci]
+                if (mainGrass != null) {
+                    draw(mainGrass, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.28f, 0.08f)
                 }
-                val dryMesh = grassDryChunks[ci]
-                if (dryMesh != null) {
-                    draw(dryMesh, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cGrassDry, 1f, tex.foliage, 0.48f, 0.08f)
+                if (grassCloseD > 0f && visible(chunkCx, chunkCz, grassCloseD, halfChunk + 180f)) {
+                    val closeGrass = grassCloseChunks[ci]
+                    if (closeGrass != null) {
+                        draw(closeGrass, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.28f, 0.08f)
+                    }
+                }
+                if (gfxQuality != GraphicsQuality.LOW && visible(chunkCx, chunkCz, 860f, halfChunk + 180f)) {
+                    val flowers = flowerChunks[ci]
+                    if (flowers != null) {
+                        draw(flowers, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.16f, 0.10f)
+                    }
                 }
             }
         }
@@ -769,24 +975,26 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val chunkCz = (czIdx + 0.5f) * grassChunkSpan
             for (cxIdx in 0 until grassGrid) {
                 val chunkCx = (cxIdx + 0.5f) * grassChunkSpan
-                if (!visible(chunkCx, chunkCz, 780f, halfChunk + 140f)) continue
+                if (!visible(chunkCx, chunkCz, detailMaxD, halfChunk + 140f)) continue
                 val pebMesh = pebbleChunks[czIdx * grassGrid + cxIdx] ?: continue
                 draw(pebMesh, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cPebble, 1f, tex.terrainRock, 0.88f, 0.22f)
             }
         }
 
         // Close-range chunked dry fallen leaves around trees, bushes, and dry meadows
-        GLES20.glDisable(GLES20.GL_CULL_FACE)
-        for (czIdx in 0 until grassGrid) {
-            val chunkCz = (czIdx + 0.5f) * grassChunkSpan
-            for (cxIdx in 0 until grassGrid) {
-                val chunkCx = (cxIdx + 0.5f) * grassChunkSpan
-                if (!visible(chunkCx, chunkCz, 680f, halfChunk + 120f)) continue
-                val leafMesh = leafChunks[czIdx * grassGrid + cxIdx] ?: continue
-                draw(leafMesh, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cDryLeaf, 1f, tex.terrainDirt, 0.65f, 0.06f)
+        if (gfxQuality != GraphicsQuality.LOW) {
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            for (czIdx in 0 until grassGrid) {
+                val chunkCz = (czIdx + 0.5f) * grassChunkSpan
+                for (cxIdx in 0 until grassGrid) {
+                    val chunkCx = (cxIdx + 0.5f) * grassChunkSpan
+                    if (!visible(chunkCx, chunkCz, detailMaxD * 0.88f, halfChunk + 120f)) continue
+                    val leafMesh = leafChunks[czIdx * grassGrid + cxIdx] ?: continue
+                    draw(leafMesh, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cDryLeaf, 1f, tex.terrainDirt, 0.65f, 0.06f)
+                }
             }
+            GLES20.glEnable(GLES20.GL_CULL_FACE)
         }
-        GLES20.glEnable(GLES20.GL_CULL_FACE)
 
         for (v in engine.vehicles) {
             if (!visible(v.x, v.y, 1600f, 120f)) continue
@@ -814,7 +1022,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val vDz = v.y - ez
             val simpleLod = (vDx * vDx + vDz * vDz) > 550f * 550f
             val spdNorm = (v.speed / 360f).coerceIn(-1f, 1f)
-            val suspBounce = abs(sin(v.wheelSpin * 0.65f)) * abs(spdNorm) * 1.6f
+            val suspBounce = abs(sin(v.wheelSpin * 0.65f)) * abs(spdNorm) * 1.9f
             val cornerRoll = if (v.kind == VehicleKind.XL100) {
                 v.steerAng * spdNorm * 0.36f // bikes lean into turns
             } else {
@@ -824,9 +1032,18 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             vehicleRig.rotateX(v.cachedSlopeRoll + cornerRoll)
             vehicleRig.rotateZ(v.cachedSlopePitch)
             when (v.kind) {
-                VehicleKind.MARUTI -> VehicleDrawers.drawMarutiSuzuki(vehicleOps, meshBox, meshCylC, meshWheel, tex, v, simpleLod = simpleLod)
-                VehicleKind.XL100 -> VehicleDrawers.drawTvsXl100Cargo(vehicleOps, meshBox, meshCylC, meshWheel, tex, v, simpleLod = simpleLod)
-                VehicleKind.BUGGY -> VehicleDrawers.drawBuggy(vehicleOps, meshBox, meshCylC, meshWheel, tex, v, simpleLod = simpleLod)
+                VehicleKind.MARUTI -> VehicleDrawers.drawMarutiSuzuki(
+                    vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
+                    simpleLod = simpleLod, chamfer = meshChamfer, capsule = meshCapsule, suspBounce = suspBounce,
+                )
+                VehicleKind.XL100 -> VehicleDrawers.drawTvsXl100Cargo(
+                    vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
+                    simpleLod = simpleLod, chamfer = meshChamfer, capsule = meshCapsule, suspBounce = suspBounce,
+                )
+                VehicleKind.BUGGY -> VehicleDrawers.drawBuggy(
+                    vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
+                    simpleLod = simpleLod, chamfer = meshChamfer, capsule = meshCapsule, suspBounce = suspBounce,
+                )
             }
         }
 
@@ -873,8 +1090,18 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
         val plane = engine.plane
         if (plane.active) {
-            drawLocal(meshCapsule, plane.x, plane.y, plane.ang, 0f, 0f, plane.z, 130f, 22f, 24f, cPlane, 1f, tex.container, 0.3f, 0.45f)
-            drawLocal(meshChamfer, plane.x, plane.y, plane.ang, 8f, 0f, plane.z + 2f, 32f, 5f, 190f, cPlane, 1f, tex.container, 0.2f, 0.4f)
+            PlaneDrawer.drawCargoPlane(
+                rig = vehicleRig,
+                planeMeshes = planeMeshes,
+                meshBox = meshBox,
+                meshCyl = meshCylC,
+                meshWheel = meshWheel,
+                meshSphere = meshSphere,
+                meshCapsule = meshCapsule,
+                tex = tex,
+                plane = plane,
+                worldT = worldT,
+            )
         }
         for (sd in engine.drops) {
             drawLocal(meshChamfer, sd.x, sd.y, 0f, 0f, 0f, sd.z + 14f, 28f, 28f, 28f, cDropRed, 1f, tex.container, 0.5f, 0.3f)
@@ -1014,6 +1241,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         mulMat(skyVpMat, projMat, skyViewMat)
         GLES20.glUniformMatrix4fv(skyUVp, 1, false, skyVpMat, 0)
         GLES20.glUniform3f(skyUSun, sunX, sunY, sunZ)
+        if (skyUTime >= 0) GLES20.glUniform1f(skyUTime, worldT)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, meshSky.vbo)
         if (skyAP >= 0) {
             GLES20.glEnableVertexAttribArray(skyAP)
@@ -1072,20 +1300,90 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         for (gr in engine.grenades) {
             draw(meshCapsule, gr.x, gr.z - 2f, gr.y, 5.2f, 8.0f, 5.2f, 0f, cVest, 1f, tex.camo, 0.2f, 0.2f)
         }
+        // Soft textured particles (smoke, dust, footstep puffs, contrails) + crisp additive sparks
+        GLES20.glDepthMask(false)
         for (pt in engine.particles) {
+            val tLife = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+            val sz = pt.size + pt.grow * (1f - tLife)
             cTempParticle[0] = pt.r; cTempParticle[1] = pt.g; cTempParticle[2] = pt.b
-            draw(meshSphere, pt.x, pt.z, pt.y, pt.size, pt.size, pt.size, worldT * 2f, cTempParticle, (pt.life / pt.maxLife) * 0.85f, tex.stucco, 0f, 0f)
+            if (pt.soft && effects.softPuffTex != 0) {
+                draw(meshSphere, pt.x, pt.z, pt.y, sz, sz * 0.86f, sz, worldT * 1.4f, cTempParticle, tLife * 0.72f, effects.softPuffTex, 0.92f, 0f)
+            } else {
+                draw(meshCapsule, pt.x, pt.z, pt.y, sz * 1.7f, sz * 0.55f, sz * 0.55f, worldT * 3f, cTempParticle, tLife * 0.95f, tex.stucco, 0f, 0.3f)
+            }
         }
 
-        // Electric storm zone wall (starts below sea level and rises above tallest hills)
-        GLES20.glDepthMask(false)
+        // Crisp 3D additive muzzle flash star-burst for third-person shooters
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        for (q in engine.players) {
+            if (q.dead || q.muzzleFlash <= 0f || (q.isPlayer && hideSelf) || !visible(q.x, q.y, 1200f, 40f)) continue
+            val ca = cos(q.ang); val sa = sin(q.ang)
+            val rx = -sa; val rz = ca
+            val mx = q.x + ca * 30f + rx * 6f
+            val mz = q.y + sa * 30f + rz * 6f
+            val my = q.py + (if (q.crouch) 26f else 36f)
+            val ms = 8f + (q.muzzleFlash * 55f).coerceAtMost(14f)
+            draw(meshCapsule, mx, my, mz, ms * 1.4f, ms * 0.36f, ms * 0.36f, -q.ang, cMuzzle, 0.92f, tex.stucco, 0f, 0f)
+            draw(meshSphere, mx, my, mz, ms * 0.52f, ms * 0.52f, ms * 0.52f, worldT * 5f, cWhite, 0.82f, effects.softPuffTex.takeIf { it != 0 } ?: tex.stucco, 0.6f, 0f)
+        }
+
+        // Subtle sunlit ambient dust motes floating lazily in air (Medium/High only)
+        if (gfxQuality != GraphicsQuality.LOW && effects.softPuffTex != 0) {
+            val moteCount = if (gfxQuality == GraphicsQuality.HIGH) 20 else 10
+            for (mi in 0 until moteCount) {
+                val seed = mi * 17.3f
+                val mx = eye[0] + sin(seed + worldT * 0.14f) * 240f + cos(seed * 1.7f) * 140f
+                val mz = eye[2] + cos(seed * 0.9f + worldT * 0.12f) * 240f + sin(seed * 1.3f) * 140f
+                val my = eye[1] - 30f + ((sin(seed * 2.1f + worldT * 0.25f) * 0.5f + 0.5f) * 120f)
+                cTempParticle[0] = 1.0f; cTempParticle[1] = 0.96f; cTempParticle[2] = 0.84f
+                draw(meshSphere, mx, my, mz, 2.2f, 2.2f, 2.2f, worldT, cTempParticle, 0.26f, effects.softPuffTex, 0.95f, 0f)
+            }
+        }
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
+        // Dramatic electric purple-blue storm wall + swirling storm arc particles
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glUniform1f(uZoneFx, 1f)
         val z = engine.zone
-        draw(meshWall, z.x, -16f, z.y, z.r, 480f, z.r, 0f, if (z.shrinking) cZoneRed else cZoneBlue, 0.34f, tex.stucco, 0f, 0f)
+        val zCol = if (z.shrinking) cZoneRed else cZoneBlue
+        draw(meshWall, z.x, -16f, z.y, z.r, 520f, z.r, 0f, zCol, 0.58f, tex.stucco, 0f, 0f)
         GLES20.glUniform1f(uZoneFx, 0f)
+        if (gfxQuality != GraphicsQuality.LOW && effects.softPuffTex != 0) {
+            val baseAng = atan2(eye[2] - z.y, eye[0] - z.x)
+            val stormPuffs = if (gfxQuality == GraphicsQuality.HIGH) 14 else 7
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+            for (si in 0 until stormPuffs) {
+                val sa = baseAng + (si - stormPuffs * 0.5f) * 0.085f + sin(worldT * 0.5f + si) * 0.03f
+                val sx = z.x + cos(sa) * z.r
+                val sz = z.y + sin(sa) * z.r
+                val sy = terrainHeight(sx, sz) + ((worldT * 42f + si * 55f) % 210f)
+                cTempParticle[0] = if (z.shrinking) 0.78f else 0.48f
+                cTempParticle[1] = 0.26f
+                cTempParticle[2] = 0.98f
+                draw(meshSphere, sx, sy, sz, 34f, 44f, 34f, worldT, cTempParticle, 0.28f, effects.softPuffTex, 0.95f, 0f)
+            }
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        }
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glDepthMask(true)
+
+        // Soft upper-sky god rays & warm atmospheric sun bloom (strictly masked to sky, never around player)
+        val godRayStrength = when (gfxQuality) {
+            GraphicsQuality.LOW -> 0f
+            GraphicsQuality.MEDIUM -> 0.65f
+            GraphicsQuality.HIGH -> 1.0f
+        }
+        if (godRayStrength > 0f) {
+            var cfx = tgt[0] - eye[0]; var cfy = tgt[1] - eye[1]; var cfz = tgt[2] - eye[2]
+            val cfl = sqrt(cfx * cfx + cfy * cfy + cfz * cfz).coerceAtLeast(0.001f)
+            effects.drawSkyGodRays(skyVpMat, sunX, sunY, sunZ, cfx / cfl, cfy / cfl, cfz / cfl, worldT, godRayStrength)
+            GLES20.glUseProgram(worldProg)
+            if (aP >= 0) GLES20.glEnableVertexAttribArray(aP)
+            if (aN >= 0) GLES20.glEnableVertexAttribArray(aN)
+            if (aUV >= 0) GLES20.glEnableVertexAttribArray(aUV)
+            lastVbo = -1
+            lastHasVCol = -1
+        }
 
         // First-person weapon viewmodel drawn after depth clear so it never clips into walls
         if (!isLob && engine.config.fpp && !engine.scoped && p.vehicle == null && !p.dead) {
@@ -1141,13 +1439,16 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val mesh = set.buckets[bi] ?: continue
             val bucket = entries[bi]
             val isShadow = bucket == StaticBucket.SHADOW
+            val isFoliage = bucket == StaticBucket.FOLIAGE
             if (isShadow) GLES20.glDepthMask(false)
+            if (isFoliage) setWaveMode(3f)
             GLES20.glUniform1f(uAlpha, bucket.alpha)
             GLES20.glUniform1f(uSpec, 1f - bucket.rough)
             GLES20.glUniform1f(uMetal, bucket.metal)
             GLES20.glUniform1f(uRough, bucket.rough)
             GLES20.glUniform1f(uCoat, bucket.coat)
             bindAndDraw(mesh, bucket.textureId(textures))
+            if (isFoliage) setWaveMode(0f)
             if (isShadow) GLES20.glDepthMask(true)
         }
     }
@@ -1338,6 +1639,21 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     }
 
     private fun uploadMesh(buf: FloatBuf): GpuMesh = uploadMesh(buf.data, buf.size)
+
+    private fun uploadColoredMesh(buf: FloatBuf): GpuMesh {
+        val count = buf.size
+        val bb: FloatBuffer = ByteBuffer
+            .allocateDirect(count * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .put(buf.data, 0, count)
+        bb.position(0)
+        val vbos = IntArray(1)
+        GLES20.glGenBuffers(1, vbos, 0)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbos[0])
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, count * 4, bb, GLES20.GL_STATIC_DRAW)
+        return GpuMesh(vbos[0], count / 12, hasVertColor = true)
+    }
 
     private fun makeBox(uvScale: Float): GpuMesh {
         val v = FloatBuf(36 * 8)
@@ -1577,21 +1893,154 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         return uploadMesh(v)
     }
 
+    private fun pushRoadVert(
+        v: FloatBuf,
+        x: Float,
+        z: Float,
+        yOff: Float,
+        across01: Float,
+        alongCoord: Float,
+        isRoundabout: Float,
+        edgeJitter: Float,
+        nTmp: FloatArray,
+    ) {
+        terrainNormal(x, z, 36f, nTmp)
+        v.add12(
+            x, terrainHeight(x, z) + yOff, z,
+            nTmp[0], nTmp[1], nTmp[2],
+            across01, alongCoord * 0.004f,
+            isRoundabout, edgeJitter, 0f, 1f,
+        )
+    }
+
     private fun makeRoadAsphaltMesh(): GpuMesh {
-        val v = FloatBuf(14000 * 8)
+        val v = FloatBuf(28000 * 12)
         val nTmp = FloatArray(3)
         val map = GameConst.MAP
         val roadY = GameConst.ROAD_EW_Y
         val bikX = GameConst.ROAD_BIKRAMGANJ_X
         val gorX = GameConst.ROAD_GORARI_X
-        val yOff = 1.9f
-        val uv = 0.014f
-        addRoadStripX(v, roadY, 65f, yOff, 220f, map - 220f, 96f, uv, 2, nTmp)
-        addRoadStripZ(v, bikX, 65f, yOff, 220f, map - 220f, 96f, uv, 2, nTmp)
-        addRoadStripZ(v, gorX, 52f, yOff, 220f, map - 220f, 96f, uv, 2, nTmp)
-        addTerrainDisc(v, bikX, roadY, 160f, yOff + 0.12f, 3, 22, uv, nTmp)
-        addTerrainDisc(v, gorX, roadY, 118f, yOff + 0.10f, 3, 18, uv, nTmp)
-        return uploadMesh(v)
+        val yOff = 2.0f
+
+        fun addWornStripX(zc: Float, halfW: Float, x0: Float, x1: Float, step: Float, acrossSegs: Int) {
+            var x = x0
+            while (x < x1) {
+                val nx = min(x + step, x1)
+                for (s in 0 until acrossSegs) {
+                    val f0 = s.toFloat() / acrossSegs
+                    val f1 = (s + 1).toFloat() / acrossSegs
+                    // Uneven serrated edge displacement where asphalt meets dirt/grass
+                    val j0L = PerlinNoise.fbm(x * 0.009f + 1.3f, zc * 0.004f, octaves = 2)
+                    val j0R = PerlinNoise.fbm(nx * 0.009f + 1.3f, zc * 0.004f, octaves = 2)
+                    val j1L = PerlinNoise.fbm(x * 0.009f + 8.7f, zc * 0.004f + 4.1f, octaves = 2)
+                    val j1R = PerlinNoise.fbm(nx * 0.009f + 8.7f, zc * 0.004f + 4.1f, octaves = 2)
+                    val edgeA0 = if (s == 0) j0L * 11.5f else 0f
+                    val edgeA1 = if (s == 0) j0R * 11.5f else 0f
+                    val edgeB0 = if (s + 1 == acrossSegs) j1L * 11.5f else 0f
+                    val edgeB1 = if (s + 1 == acrossSegs) j1R * 11.5f else 0f
+                    val za0 = zc - halfW + f0 * halfW * 2f + edgeA0
+                    val za1 = zc - halfW + f0 * halfW * 2f + edgeA1
+                    val zb0 = zc - halfW + f1 * halfW * 2f + edgeB0
+                    val zb1 = zc - halfW + f1 * halfW * 2f + edgeB1
+                    val yDipA = if (s == 0) -0.85f else 0f
+                    val yDipB = if (s + 1 == acrossSegs) -0.85f else 0f
+                    val jit0 = if (f0 < 0.5f) j0L else j1L
+                    val jit1 = if (f0 < 0.5f) j0R else j1R
+                    val jitB0 = if (f1 < 0.5f) j0L else j1L
+                    val jitB1 = if (f1 < 0.5f) j0R else j1R
+
+                    pushRoadVert(v, x, za0, yOff + yDipA, f0, x, 0f, jit0, nTmp)
+                    pushRoadVert(v, x, zb0, yOff + yDipB, f1, x, 0f, jitB0, nTmp)
+                    pushRoadVert(v, nx, za1, yOff + yDipA, f0, nx, 0f, jit1, nTmp)
+                    pushRoadVert(v, x, zb0, yOff + yDipB, f1, x, 0f, jitB0, nTmp)
+                    pushRoadVert(v, nx, zb1, yOff + yDipB, f1, nx, 0f, jitB1, nTmp)
+                    pushRoadVert(v, nx, za1, yOff + yDipA, f0, nx, 0f, jit1, nTmp)
+                }
+                x = nx
+            }
+        }
+
+        fun addWornStripZ(xc: Float, halfW: Float, z0: Float, z1: Float, step: Float, acrossSegs: Int) {
+            var z = z0
+            while (z < z1) {
+                val nz = min(z + step, z1)
+                for (s in 0 until acrossSegs) {
+                    val f0 = s.toFloat() / acrossSegs
+                    val f1 = (s + 1).toFloat() / acrossSegs
+                    val j0L = PerlinNoise.fbm(xc * 0.004f, z * 0.009f + 2.1f, octaves = 2)
+                    val j0R = PerlinNoise.fbm(xc * 0.004f, nz * 0.009f + 2.1f, octaves = 2)
+                    val j1L = PerlinNoise.fbm(xc * 0.004f + 5.2f, z * 0.009f + 9.3f, octaves = 2)
+                    val j1R = PerlinNoise.fbm(xc * 0.004f + 5.2f, nz * 0.009f + 9.3f, octaves = 2)
+                    val edgeA0 = if (s == 0) j0L * 11.5f else 0f
+                    val edgeA1 = if (s == 0) j0R * 11.5f else 0f
+                    val edgeB0 = if (s + 1 == acrossSegs) j1L * 11.5f else 0f
+                    val edgeB1 = if (s + 1 == acrossSegs) j1R * 11.5f else 0f
+                    val xa0 = xc - halfW + f0 * halfW * 2f + edgeA0
+                    val xa1 = xc - halfW + f0 * halfW * 2f + edgeA1
+                    val xb0 = xc - halfW + f1 * halfW * 2f + edgeB0
+                    val xb1 = xc - halfW + f1 * halfW * 2f + edgeB1
+                    val yDipA = if (s == 0) -0.85f else 0f
+                    val yDipB = if (s + 1 == acrossSegs) -0.85f else 0f
+                    val jit0 = if (f0 < 0.5f) j0L else j1L
+                    val jit1 = if (f0 < 0.5f) j0R else j1R
+                    val jitB0 = if (f1 < 0.5f) j0L else j1L
+                    val jitB1 = if (f1 < 0.5f) j0R else j1R
+
+                    pushRoadVert(v, xa0, z, yOff + 0.07f + yDipA, f0, z, 0f, jit0, nTmp)
+                    pushRoadVert(v, xa1, nz, yOff + 0.07f + yDipA, f0, nz, 0f, jit1, nTmp)
+                    pushRoadVert(v, xb0, z, yOff + 0.07f + yDipB, f1, z, 0f, jitB0, nTmp)
+                    pushRoadVert(v, xa1, nz, yOff + 0.07f + yDipA, f0, nz, 0f, jit1, nTmp)
+                    pushRoadVert(v, xb1, nz, yOff + 0.07f + yDipB, f1, nz, 0f, jitB1, nTmp)
+                    pushRoadVert(v, xb0, z, yOff + 0.07f + yDipB, f1, z, 0f, jitB0, nTmp)
+                }
+                z = nz
+            }
+        }
+
+        fun addWornDisc(cx: Float, cz: Float, radius: Float, discYOff: Float, rings: Int, segs: Int) {
+            for (ri in 0 until rings) {
+                val t0 = ri.toFloat() / rings
+                val t1 = (ri + 1).toFloat() / rings
+                val r0 = radius * t0
+                val r1 = radius * t1
+                for (si in 0 until segs) {
+                    val a0 = si.toFloat() / segs * 6.2831855f
+                    val a1 = (si + 1).toFloat() / segs * 6.2831855f
+                    val c0 = cos(a0); val s0 = sin(a0)
+                    val c1 = cos(a1); val s1 = sin(a1)
+                    val j0 = PerlinNoise.fbm(cx * 0.004f + c0 * 1.8f, cz * 0.004f + s0 * 1.8f, octaves = 2)
+                    val j1 = PerlinNoise.fbm(cx * 0.004f + c1 * 1.8f, cz * 0.004f + s1 * 1.8f, octaves = 2)
+                    val er0 = if (ri + 1 == rings) r1 + j0 * 11f else r1
+                    val er1 = if (ri + 1 == rings) r1 + j1 * 11f else r1
+                    val yOuter = if (ri + 1 == rings) discYOff - 0.7f else discYOff
+                    val p0x = cx + c0 * r0; val p0z = cz + s0 * r0
+                    val p1x = cx + c1 * r0; val p1z = cz + s1 * r0
+                    val p2x = cx + c1 * er1; val p2z = cz + s1 * er1
+                    val p3x = cx + c0 * er0; val p3z = cz + s0 * er0
+                    val ac0 = 0.5f + t0 * 0.5f
+                    val ac1 = 0.5f + t1 * 0.5f
+                    if (ri == 0) {
+                        pushRoadVert(v, cx, cz, discYOff, 0.5f, cx, 1f, 0f, nTmp)
+                        pushRoadVert(v, p2x, p2z, yOuter, ac1, p2x, 1f, j1, nTmp)
+                        pushRoadVert(v, p3x, p3z, yOuter, ac1, p3x, 1f, j0, nTmp)
+                    } else {
+                        pushRoadVert(v, p0x, p0z, discYOff, ac0, p0x, 1f, j0, nTmp)
+                        pushRoadVert(v, p1x, p1z, discYOff, ac0, p1x, 1f, j1, nTmp)
+                        pushRoadVert(v, p2x, p2z, yOuter, ac1, p2x, 1f, j1, nTmp)
+                        pushRoadVert(v, p0x, p0z, discYOff, ac0, p0x, 1f, j0, nTmp)
+                        pushRoadVert(v, p2x, p2z, yOuter, ac1, p2x, 1f, j1, nTmp)
+                        pushRoadVert(v, p3x, p3z, yOuter, ac1, p3x, 1f, j0, nTmp)
+                    }
+                }
+            }
+        }
+
+        addWornStripX(roadY, 74f, 220f, map - 220f, 80f, 6)
+        addWornStripZ(bikX, 74f, 220f, map - 220f, 80f, 6)
+        addWornStripZ(gorX, 60f, 220f, map - 220f, 80f, 6)
+        addWornDisc(bikX, roadY, 168f, yOff + 0.14f, 4, 24)
+        addWornDisc(gorX, roadY, 126f, yOff + 0.12f, 4, 20)
+        return uploadColoredMesh(v)
     }
 
     private fun makeRoadLinesMesh(): GpuMesh {
@@ -1631,8 +2080,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private fun grassRand01(seed: Int): Float = (grassHash(seed) and 0x7FFFFF).toFloat() / 8388607f
 
     /**
-     * Generates 10x10 static chunks of lush emerald and warm olive-gold 3D grass tufts
-     * draped across hills, meadows, and town yards/alleys while avoiding roads and interiors.
+     * Generates 10x10 dense chunked 3D grass tufts (base + close-range detail pass) and
+     * small meadow wildflowers with per-vertex root-to-tip shading and color variety.
      */
     private fun makeGrassChunks() {
         val map = GameConst.MAP
@@ -1642,84 +2091,180 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         val houses = engine.houses
         val huts = engine.huts
         val nTmp = FloatArray(3)
-        val tuftsPerChunk = 120
+        val baseTuftsPerChunk = 420
+        val closeTuftsPerChunk = 380
+        val flowerClustersPerChunk = 56
+
+        fun isGrassBlocked(gx: Float, gz: Float): Boolean {
+            val edgeDist = min(min(gx, map - gx), min(gz, map - gz))
+            if (edgeDist < 260f) return true
+            if (abs(gz - roadY) < 86f || abs(gx - bikX) < 86f || abs(gx - gorX) < 72f) return true
+            if (hypot(gx - bikX, gz - roadY) < 176f || hypot(gx - gorX, gz - roadY) < 132f) return true
+            for (hi in houses.indices) {
+                val h = houses[hi]
+                if (gx > h.x - 10f && gx < h.x + h.w + 10f && gz > h.y - 10f && gz < h.y + h.h + 10f) return true
+            }
+            for (hi in huts.indices) {
+                val hut = huts[hi]
+                if (gx > hut.x - 8f && gx < hut.x + hut.w + 8f && gz > hut.y - 8f && gz < hut.y + hut.h + 8f) return true
+            }
+            return false
+        }
+
+        fun emitGrassTuft(out: FloatBuf, gx: Float, gz: Float, gy: Float, seed: Int, isClose: Boolean) {
+            terrainNormal(gx, gz, 36f, nTmp)
+            val baseAng = grassRand01(seed + 3) * 6.2831855f
+            val hRand = grassRand01(seed + 5)
+            // Broad natural height variation: short clover grass up to tall wild meadow blades
+            val bladeH = when {
+                isClose -> 10.0f + hRand * 22.0f
+                hRand > 0.86f -> 26.0f + grassRand01(seed + 11) * 14.0f
+                else -> 13.0f + hRand * 18.0f
+            }
+            val halfW = (if (isClose) 4.4f else 5.2f) + grassRand01(seed + 4) * 3.8f
+            val lean = 2.6f + grassRand01(seed + 6) * 5.2f
+
+            val dryVal = sampleCtrlChannel(gx, gz, 0)
+            val shade = 0.82f + grassRand01(seed + 8) * 0.34f
+            val patchNoise = PerlinNoise.fbm(gx * 0.0028f + 11f, gz * 0.0028f - 7f, octaves = 2) * 0.5f + 0.5f
+            val dryBias = (dryVal / 255f) * 0.72f + patchNoise * 0.42f
+            val isDry = dryBias > 0.62f && grassRand01(seed + 9) < 0.78f
+            val isYellowGreen = !isDry && (grassHash(seed + 10) and 3) == 0
+
+            val rRoot: Float; val gRoot: Float; val bRoot: Float
+            val rTip: Float; val gTip: Float; val bTip: Float
+            when {
+                isDry -> {
+                    rRoot = 0.31f * shade; gRoot = 0.28f * shade; bRoot = 0.11f * shade
+                    rTip = 0.74f * shade; gTip = 0.63f * shade; bTip = 0.25f * shade
+                }
+                isYellowGreen -> {
+                    rRoot = 0.18f * shade; gRoot = 0.32f * shade; bRoot = 0.10f * shade
+                    rTip = 0.48f * shade; gTip = 0.64f * shade; bTip = 0.21f * shade
+                }
+                else -> {
+                    rRoot = 0.12f * shade; gRoot = 0.28f * shade; bRoot = 0.10f * shade
+                    rTip = 0.30f * shade; gTip = 0.58f * shade; bTip = 0.19f * shade
+                }
+            }
+
+            // 3-plane crossed 3D star tuft (rich silhouette from every angle, 9 verts/tuft)
+            val yBase = gy - 1.8f
+            for (bi in 0 until 3) {
+                val ang = baseAng + bi * 1.0471976f
+                val tx = cos(ang); val tz = sin(ang)
+                val flip = if (bi == 1) -1f else 1f
+                val lx = -tz * flip; val lz = tx * flip
+                val bH = bladeH * (0.82f + ((grassHash(seed + bi * 19) and 0xFF) / 255f) * 0.36f)
+                var nx = nTmp[0] * 0.35f + lx * 0.20f
+                var ny = 0.92f
+                var nz = nTmp[2] * 0.35f + lz * 0.20f
+                val nl = sqrt(nx * nx + ny * ny + nz * nz).let { if (it < 0.0001f) 1f else it }
+                nx /= nl; ny /= nl; nz /= nl
+
+                out.add12(gx - tx * halfW, yBase, gz - tz * halfW, nx, ny, nz, 0f, 0f, rRoot, gRoot, bRoot, 1f)
+                out.add12(gx + tx * halfW, yBase, gz + tz * halfW, nx, ny, nz, 1f, 0f, rRoot, gRoot, bRoot, 1f)
+                out.add12(gx + lx * lean, gy + bH, gz + lz * lean, nx, ny, nz, 0.5f, 1f, rTip, gTip, bTip, 1f)
+            }
+        }
+
+        fun emitFlower(out: FloatBuf, fx: Float, fz: Float, fy: Float, seed: Int) {
+            val h = 11.0f + grassRand01(seed + 1) * 9.0f
+            val ang = grassRand01(seed + 2) * 6.2831855f
+            val ca = cos(ang); val sa = sin(ang)
+            val rx = -sa; val rz = ca
+            val lean = (grassRand01(seed + 3) - 0.5f) * 3.0f
+            val tx = fx + ca * lean; val tz = fz + sa * lean
+            val ty = fy + h
+            val yBase = fy - 1.2f
+
+            // Slim green stem blade (sways and bends via uv.y)
+            out.add12(fx - rx * 1.1f, yBase, fz - rz * 1.1f, 0f, 0.95f, 0.2f, 0f, 0f, 0.14f, 0.34f, 0.11f, 0.8f)
+            out.add12(fx + rx * 1.1f, yBase, fz + rz * 1.1f, 0f, 0.95f, 0.2f, 1f, 0f, 0.14f, 0.34f, 0.11f, 0.8f)
+            out.add12(tx, ty, tz, 0f, 1f, 0f, 0.5f, 0.95f, 0.26f, 0.52f, 0.17f, 0.6f)
+
+            // Crossed petal crown (daisy white, buttercup yellow, lavender, or wild coral)
+            val pr: Float; val pg: Float; val pb: Float
+            when (grassHash(seed + 7) and 3) {
+                0 -> { pr = 0.98f; pg = 0.97f; pb = 0.92f } // Daisy white
+                1 -> { pr = 0.98f; pg = 0.82f; pb = 0.22f } // Buttercup yellow
+                2 -> { pr = 0.78f; pg = 0.62f; pb = 0.94f } // Soft lavender
+                else -> { pr = 0.94f; pg = 0.42f; pb = 0.32f } // Wild poppy coral
+            }
+            val pRad = 3.2f + grassRand01(seed + 4) * 2.2f
+            val pDip = 0.9f
+            for (pi in 0 until 2) {
+                val pAng = ang + pi * 1.5707964f
+                val px = cos(pAng) * pRad; val pz = sin(pAng) * pRad
+                val qx = -sin(pAng) * pRad * 0.65f; val qz = cos(pAng) * pRad * 0.65f
+                out.add12(tx - px, ty + pDip, tz - pz, 0f, 1f, 0f, 0f, 1f, pr, pg, pb, 0.15f)
+                out.add12(tx + px, ty + pDip, tz + pz, 0f, 1f, 0f, 1f, 1f, pr, pg, pb, 0.15f)
+                out.add12(tx + qx, ty - 0.6f, tz + qz, 0f, 1f, 0f, 0.5f, 1f, pr * 0.92f, pg * 0.90f, pb * 0.86f, 0.15f)
+            }
+        }
 
         for (czIdx in 0 until grassGrid) {
             val zMin = czIdx * grassChunkSpan
             for (cxIdx in 0 until grassGrid) {
                 val xMin = cxIdx * grassChunkSpan
-                val lush = FloatBuf(tuftsPerChunk * 9 * 8)
-                val dry = FloatBuf(tuftsPerChunk * 4 * 8)
+                val mainBuf = FloatBuf(baseTuftsPerChunk * 9 * 12)
+                val closeBuf = FloatBuf(closeTuftsPerChunk * 9 * 12)
+                val flowerBuf = FloatBuf(flowerClustersPerChunk * 3 * 9 * 12)
 
-                for (i in 0 until tuftsPerChunk) {
-                    val baseSeed = (czIdx * 997 + cxIdx * 131) * 4096 + i * 17
-                    val gx = xMin + grassRand01(baseSeed + 1) * grassChunkSpan
-                    val gz = zMin + grassRand01(baseSeed + 2) * grassChunkSpan
-
-                    val edgeDist = min(min(gx, map - gx), min(gz, map - gz))
-                    if (edgeDist < 260f) continue
+                for (i in 0 until baseTuftsPerChunk) {
+                    val seed = (czIdx * 997 + cxIdx * 131) * 8192 + i * 17
+                    val gx = xMin + grassRand01(seed + 1) * grassChunkSpan
+                    val gz = zMin + grassRand01(seed + 2) * grassChunkSpan
+                    if (isGrassBlocked(gx, gz)) continue
                     val gy = terrainHeight(gx, gz)
                     if (gy < 12f) continue
-
-                    // Skip asphalt highways & roundabouts
-                    if (abs(gz - roadY) < 86f || abs(gx - bikX) < 86f || abs(gx - gorX) < 72f) continue
-                    if (hypot(gx - bikX, gz - roadY) < 176f || hypot(gx - gorX, gz - roadY) < 132f) continue
-
-                    // Skip building interiors and foundation aprons
-                    var blocked = false
-                    for (hi in houses.indices) {
-                        val h = houses[hi]
-                        if (gx > h.x - 10f && gx < h.x + h.w + 10f && gz > h.y - 10f && gz < h.y + h.h + 10f) {
-                            blocked = true; break
-                        }
-                    }
-                    if (blocked) continue
-                    for (hi in huts.indices) {
-                        val hut = huts[hi]
-                        if (gx > hut.x - 8f && gx < hut.x + hut.w + 8f && gz > hut.y - 8f && gz < hut.y + hut.h + 8f) {
-                            blocked = true; break
-                        }
-                    }
-                    if (blocked) continue
-
-                    // Skip lush grass right inside wet puddles or thick gravel patches
                     val gravelVal = sampleCtrlChannel(gx, gz, 2)
                     val puddleVal = sampleCtrlChannel(gx, gz, 3)
                     if (puddleVal > 128 || gravelVal > 175) continue
-                    val dryVal = sampleCtrlChannel(gx, gz, 0)
                     val dirtVal = sampleCtrlChannel(gx, gz, 1)
-                    if (dirtVal > 205 && grassRand01(baseSeed + 13) > 0.35f) continue
+                    if (dirtVal > 205 && grassRand01(seed + 13) > 0.35f) continue
+                    emitGrassTuft(mainBuf, gx, gz, gy, seed, isClose = false)
+                }
 
-                    val isDryTuft = (dryVal > 128 && grassRand01(baseSeed + 9) < 0.72f) || (grassHash(baseSeed + 7) and 3) == 0
-                    val target = if (!isDryTuft) lush else dry
-                    terrainNormal(gx, gz, 36f, nTmp)
-                    val baseAng = grassRand01(baseSeed + 3) * 6.2831855f
-                    val halfW = 5.0f + grassRand01(baseSeed + 4) * 3.0f
-                    val bladeH = 15.0f + grassRand01(baseSeed + 5) * 15.0f
-                    val lean = 2.5f + grassRand01(baseSeed + 6) * 3.5f
+                for (i in 0 until closeTuftsPerChunk) {
+                    val seed = (czIdx * 641 + cxIdx * 277) * 8192 + i * 23 + 400000
+                    val gx = xMin + grassRand01(seed + 1) * grassChunkSpan
+                    val gz = zMin + grassRand01(seed + 2) * grassChunkSpan
+                    if (isGrassBlocked(gx, gz)) continue
+                    val gy = terrainHeight(gx, gz)
+                    if (gy < 12f) continue
+                    val gravelVal = sampleCtrlChannel(gx, gz, 2)
+                    val puddleVal = sampleCtrlChannel(gx, gz, 3)
+                    if (puddleVal > 120 || gravelVal > 155) continue
+                    val dirtVal = sampleCtrlChannel(gx, gz, 1)
+                    if (dirtVal > 185 && grassRand01(seed + 13) > 0.30f) continue
+                    emitGrassTuft(closeBuf, gx, gz, gy, seed, isClose = true)
+                }
 
-                    for (bi in 0 until 3) {
-                        val ang = baseAng + bi * 1.0471976f
-                        val tx = cos(ang); val tz = sin(ang)
-                        val flip = if (bi == 1) -1f else 1f
-                        val lx = -tz * flip; val lz = tx * flip
-                        var nx = nTmp[0] * 0.35f + lx * 0.22f
-                        var ny = 0.90f
-                        var nz = nTmp[2] * 0.35f + lz * 0.22f
-                        val nl = sqrt(nx * nx + ny * ny + nz * nz).let { if (it < 0.0001f) 1f else it }
-                        nx /= nl; ny /= nl; nz /= nl
-
-                        // Slight sink below ground so blades never float on curved slopes
-                        val yBase = gy - 1.5f
-                        target.add8(gx - tx * halfW, yBase, gz - tz * halfW, nx, ny, nz, 0f, 0f)
-                        target.add8(gx + tx * halfW, yBase, gz + tz * halfW, nx, ny, nz, 1f, 0f)
-                        target.add8(gx + lx * lean, gy + bladeH, gz + lz * lean, nx, ny, nz, 0.5f, 1f)
+                for (i in 0 until flowerClustersPerChunk) {
+                    val seed = (czIdx * 523 + cxIdx * 349) * 4096 + i * 31 + 900000
+                    val cx = xMin + grassRand01(seed + 1) * grassChunkSpan
+                    val cz = zMin + grassRand01(seed + 2) * grassChunkSpan
+                    if (isGrassBlocked(cx, cz)) continue
+                    val baseY = terrainHeight(cx, cz)
+                    if (baseY < 16f || baseY > 220f) continue
+                    val gravelVal = sampleCtrlChannel(cx, cz, 2)
+                    val puddleVal = sampleCtrlChannel(cx, cz, 3)
+                    val dirtVal = sampleCtrlChannel(cx, cz, 1)
+                    if (puddleVal > 100 || gravelVal > 130 || dirtVal > 165) continue
+                    val count = 2 + (grassHash(seed + 5) and 1)
+                    for (fi in 0 until count) {
+                        val fs = seed + fi * 13
+                        val fx = cx + (grassRand01(fs + 6) - 0.5f) * 38f
+                        val fz = cz + (grassRand01(fs + 7) - 0.5f) * 38f
+                        emitFlower(flowerBuf, fx, fz, terrainHeight(fx, fz), fs)
                     }
                 }
 
                 val ci = czIdx * grassGrid + cxIdx
-                grassLushChunks[ci] = if (lush.isNotEmpty()) uploadMesh(lush) else null
-                grassDryChunks[ci] = if (dry.isNotEmpty()) uploadMesh(dry) else null
+                grassChunks[ci] = if (mainBuf.isNotEmpty()) uploadColoredMesh(mainBuf) else null
+                grassCloseChunks[ci] = if (closeBuf.isNotEmpty()) uploadColoredMesh(closeBuf) else null
+                flowerChunks[ci] = if (flowerBuf.isNotEmpty()) uploadColoredMesh(flowerBuf) else null
             }
         }
     }
@@ -2266,11 +2811,67 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE5)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, terrainCtrlTexId)
         GLES20.glUniform1i(tUTexCtrl, 5)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE6)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadows.activeNearTex())
+        if (tUShadowNear >= 0) GLES20.glUniform1i(tUShadowNear, 6)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE7)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadows.activeFarTex())
+        if (tUShadowFar >= 0) GLES20.glUniform1i(tUShadowFar, 7)
+        if (tUNearVp >= 0) GLES20.glUniformMatrix4fv(tUNearVp, 1, false, shadows.nearVp, 0)
+        if (tUFarVp >= 0) GLES20.glUniformMatrix4fv(tUFarVp, 1, false, shadows.farVp, 0)
+        if (tUShadowActive >= 0) GLES20.glUniform2f(tUShadowActive, shadows.nearActive, shadows.farActive)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, meshGnd.vertexCount)
         if (tAP >= 0 && tAP != aP) GLES20.glDisableVertexAttribArray(tAP)
         if (tAN >= 0 && tAN != aN) GLES20.glDisableVertexAttribArray(tAN)
+    }
+
+    private fun drawRoad(tex: ProceduralTextures, eye: FloatArray) {
+        GLES20.glUseProgram(roadProg)
+        if (rAP >= 0) GLES20.glEnableVertexAttribArray(rAP)
+        if (rAN >= 0) GLES20.glEnableVertexAttribArray(rAN)
+        if (rAUV >= 0) GLES20.glEnableVertexAttribArray(rAUV)
+        if (rAVCol >= 0) GLES20.glEnableVertexAttribArray(rAVCol)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, meshRoadAsphalt.vbo)
+        if (rAP >= 0) GLES20.glVertexAttribPointer(rAP, 3, GLES20.GL_FLOAT, false, 48, 0)
+        if (rAN >= 0) GLES20.glVertexAttribPointer(rAN, 3, GLES20.GL_FLOAT, false, 48, 12)
+        if (rAUV >= 0) GLES20.glVertexAttribPointer(rAUV, 2, GLES20.GL_FLOAT, false, 48, 24)
+        if (rAVCol >= 0) GLES20.glVertexAttribPointer(rAVCol, 4, GLES20.GL_FLOAT, false, 48, 32)
+
+        GLES20.glUniformMatrix4fv(rUVp, 1, false, vpMat, 0)
+        GLES20.glUniform3f(rUVsEye, eye[0], eye[1], eye[2])
+        GLES20.glUniform1f(rUMapSize, GameConst.MAP)
+        GLES20.glUniform3f(rUSun, sunX, sunY, sunZ)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex.asphalt)
+        GLES20.glUniform1i(rUAsphalt, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex.roadNormRough)
+        GLES20.glUniform1i(rUNorm, 1)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex.terrainDirt)
+        GLES20.glUniform1i(rUDirt, 2)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, giTexId)
+        GLES20.glUniform1i(rUGiTex, 3)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE4)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadows.activeNearTex())
+        if (rUShadowNear >= 0) GLES20.glUniform1i(rUShadowNear, 4)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE5)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadows.activeFarTex())
+        if (rUShadowFar >= 0) GLES20.glUniform1i(rUShadowFar, 5)
+        if (rUNearVp >= 0) GLES20.glUniformMatrix4fv(rUNearVp, 1, false, shadows.nearVp, 0)
+        if (rUFarVp >= 0) GLES20.glUniformMatrix4fv(rUFarVp, 1, false, shadows.farVp, 0)
+        if (rUShadowActive >= 0) GLES20.glUniform2f(rUShadowActive, shadows.nearActive, shadows.farActive)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, meshRoadAsphalt.vertexCount)
+        if (rAP >= 0 && rAP != aP) GLES20.glDisableVertexAttribArray(rAP)
+        if (rAN >= 0 && rAN != aN) GLES20.glDisableVertexAttribArray(rAN)
+        if (rAUV >= 0 && rAUV != aUV) GLES20.glDisableVertexAttribArray(rAUV)
+        if (rAVCol >= 0 && rAVCol != aVCol) GLES20.glDisableVertexAttribArray(rAVCol)
     }
 
     /**
@@ -2754,8 +3355,56 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "attribute vec3 p;uniform mat4 vp;varying vec3 vDir;" +
             "void main(){vDir=p;vec4 c=vp*vec4(p*100.,1.);gl_Position=c.xyww;}"
 
-        private const val SKY_FS =
+        private const val SKY_SIMPLE_VS =
+            "attribute vec3 p;uniform mat4 vp;varying vec3 vDir;" +
+            "void main(){vDir=p;vec4 c=vp*vec4(p*100.,1.);gl_Position=c.xyww;}"
+
+        private const val SKY_SIMPLE_FS =
             "precision mediump float;varying vec3 vDir;uniform vec3 sun;" +
+            "void main(){vec3 d=normalize(vDir);float h=clamp(d.y,0.0,1.0);" +
+            "vec3 col=mix(vec3(0.72,0.85,0.96),vec3(0.16,0.46,0.88),smoothstep(0.0,0.62,h));" +
+            "gl_FragColor=vec4(col,1.0);}"
+
+        private const val SHADOW_GLSL =
+            "uniform mat4 uNearVp,uFarVp;uniform vec2 uShadowActive;uniform sampler2D uShadowNear,uShadowFar;" +
+            "float unpackD(vec4 c){return c.r+c.g*0.00392157;}" +
+            "float sampleCsm(sampler2D s,vec3 wp,mat4 vp,float bias,float texel){" +
+            "vec4 p=vp*vec4(wp,1.0);vec3 q=(p.xyz/max(p.w,0.0001))*0.5+0.5;" +
+            "if(q.x<0.02||q.x>0.98||q.y<0.02||q.y>0.98||q.z<0.0||q.z>1.0)return -1.0;" +
+            // Rotated 4-tap Poisson filter for visibly softer shadow edges at identical 4-tap cost
+            "float t=texel*1.55;float lit=0.0;" +
+            "lit+=step(q.z-bias,unpackD(texture2D(s,q.xy+vec2(-0.38*t,-0.92*t))));" +
+            "lit+=step(q.z-bias,unpackD(texture2D(s,q.xy+vec2( 0.92*t,-0.38*t))));" +
+            "lit+=step(q.z-bias,unpackD(texture2D(s,q.xy+vec2(-0.92*t, 0.38*t))));" +
+            "lit+=step(q.z-bias,unpackD(texture2D(s,q.xy+vec2( 0.38*t, 0.92*t))));" +
+            "float edge=smoothstep(0.02,0.16,min(min(q.x,1.0-q.x),min(q.y,1.0-q.y)));" +
+            "return mix(1.0,lit*0.25,edge);}" +
+            "float calcCsmShadow(vec3 wp,float ndl){" +
+            "float b=mix(0.0095,0.0038,clamp(ndl,0.0,1.0));" +
+            "if(uShadowActive.x>0.5){float ns=sampleCsm(uShadowNear,wp,uNearVp,b,0.00195);if(ns>=0.0)return ns;}" +
+            "if(uShadowActive.y>0.5){float fs=sampleCsm(uShadowFar,wp,uFarVp,b*1.6,0.00195);if(fs>=0.0)return fs;}" +
+            "return 1.0;}"
+
+        private const val GRADE_GLSL =
+            "vec3 cineGrade(vec3 c){" +
+            "vec3 x=clamp(c,0.0,12.0);" +
+            "x=(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14);" +
+            "float lum=dot(x,vec3(0.299,0.587,0.114));" +
+            "vec3 graded=mix(x*vec3(0.96,0.98,1.04),x*vec3(1.05,1.01,0.94),smoothstep(0.20,0.78,lum));" +
+            "graded=mix(vec3(lum),graded,1.08);" +
+            "return clamp(graded,0.0,1.0);}"
+
+        private const val SKY_FS =
+            "precision mediump float;varying vec3 vDir;uniform vec3 sun;uniform float uTime;" +
+            GRADE_GLSL +
+            "float sh21(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.23);return fract(p.x*p.y);}" +
+            "float sNoise(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.0-2.0*f);" +
+            "float a=sh21(i),b=sh21(i+vec2(1.0,0.0)),c=sh21(i+vec2(0.0,1.0)),d=sh21(i+vec2(1.0,1.0));" +
+            "return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}" +
+            "float cFbm(vec2 p){float v=0.0;float a=0.52;" +
+            "v+=sNoise(p)*a;p=p*2.07+vec2(1.7,3.1);a*=0.5;" +
+            "v+=sNoise(p)*a;p=p*2.13+vec2(4.2,1.9);a*=0.5;" +
+            "v+=sNoise(p)*a;return v;}" +
             "vec3 atmosScatter(vec3 d,vec3 L){" +
             "float h=clamp(d.y,0.0,1.0);float mu=clamp(dot(d,L),-0.99,0.99);" +
             "float pR=0.75*(1.0+mu*mu);float g=0.72;float g2=g*g;" +
@@ -2764,17 +3413,34 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "float optHor=exp(-h*3.2);" +
             "vec3 betaR=vec3(0.22,0.50,0.98);" +
             "vec3 rayleigh=betaR*pR*mix(0.66,1.38,optHor);" +
-            "vec3 mie=vec3(1.00,0.98,0.92)*(pM*0.28*(0.35+0.65*optHor));" +
+            "vec3 mie=vec3(1.00,0.94,0.82)*(pM*0.26*(0.35+0.65*optHor));" +
             "float mh=max(mu*0.5+0.5,0.0);" +
-            "vec3 hor=mix(vec3(0.66,0.85,0.98),vec3(0.95,0.97,1.00),mh*mh*mh*0.36);" +
-            "vec3 zen=vec3(0.16,0.48,0.92);" +
-            "return mix(hor,zen,smoothstep(0.0,0.60,h))*0.78+rayleigh*0.36+mie;}" +
+            "vec3 hor=mix(vec3(0.72,0.86,0.96),vec3(0.99,0.92,0.80),mh*mh*0.42);" +
+            "vec3 zen=vec3(0.15,0.44,0.88);" +
+            "return mix(hor,zen,smoothstep(0.0,0.58,h))*0.80+rayleigh*0.36+mie;}" +
             "void main(){vec3 d=normalize(vDir);vec3 L=normalize(sun);" +
             "vec3 sky=atmosScatter(d,L);" +
-            "float sd=max(dot(d,L),0.0);" +
-            "sky+=vec3(1.0,0.99,0.94)*smoothstep(0.9962,0.9986,sd)*2.0;" +
-            "vec3 x=clamp(sky,0.0,12.0);sky=(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14);" +
-            "gl_FragColor=vec4(sky,1.0);}"
+            // Soft warm sun disc & atmospheric corona strictly above horizon (never on ground)
+            "float sunDot=max(dot(d,L),0.0);" +
+            "float upperSky=smoothstep(0.03,0.14,d.y);" +
+            "float sunDisc=smoothstep(0.9984,0.9995,sunDot)*upperSky;" +
+            "float sunHalo=pow(sunDot,12.0)*0.40*upperSky;" +
+            "float sunCorona=pow(sunDot,96.0)*0.65*upperSky;" +
+            "sky+=vec3(1.0,0.94,0.80)*(sunDisc*2.5+sunCorona+sunHalo);" +
+            // High wispy cirrus + moving lower cumulus cloud deck lit warm on sun edge
+            "if(d.y>0.03){" +
+            "vec2 cuv=d.xz/(d.y+0.16);" +
+            "float cirrus=smoothstep(0.56,0.86,cFbm(cuv*vec2(1.9,0.72)+vec2(uTime*0.004,uTime*0.002)));" +
+            "sky=mix(sky,mix(vec3(0.86,0.91,0.98),vec3(1.0,0.95,0.86),sunDot*0.6),cirrus*0.32*smoothstep(0.04,0.22,d.y));" +
+            "float c1=cFbm(cuv*1.25+vec2(uTime*0.012,uTime*0.006));" +
+            "float c2=cFbm(cuv*2.65+vec2(-uTime*0.009,uTime*0.011));" +
+            "float dens=smoothstep(0.47,0.78,c1*0.72+c2*0.28)*smoothstep(0.03,0.20,d.y);" +
+            "float litC=clamp((cFbm(cuv*1.25+L.xz*0.18+vec2(uTime*0.012,uTime*0.006))-c1)*2.6+0.55,0.0,1.0);" +
+            "vec3 cloudDark=vec3(0.58,0.66,0.78);" +
+            "vec3 cloudBright=mix(vec3(0.98,0.96,0.92),vec3(1.0,0.89,0.72),smoothstep(0.2,0.9,sunDot));" +
+            "vec3 cloudCol=mix(cloudDark,cloudBright,litC);" +
+            "sky=mix(sky,cloudCol,dens*0.80);}" +
+            "gl_FragColor=vec4(cineGrade(sky),1.0);}"
 
         internal const val WORLD_SIMPLE_VS =
             "attribute vec3 p,n;attribute vec2 uv;uniform mat4 vp,m;uniform mat3 nMat;" +
@@ -2792,7 +3458,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
         internal const val WORLD_VS =
             "attribute vec3 p,n;attribute vec2 uv,aBone,aWeight;attribute vec4 aVCol;uniform mat4 vp,m;uniform mat3 nMat;" +
-            "uniform vec3 uVsEye;uniform float uMapSize,uVsTime,uVsWaveMode,uVsSkinMode;uniform vec4 uDqR[14],uDqD[14];" +
+            "uniform vec3 uVsEye,uVsPlayerPos;uniform float uMapSize,uVsTime,uVsWaveMode,uVsSkinMode;uniform vec4 uDqR[14],uDqD[14];" +
             "varying vec3 vn,vToEye;varying vec4 vUvGi,vRippleWorld,vVCol;" +
             "void main(){" +
             "vec3 lp=p;vec3 ln=n;" +
@@ -2818,10 +3484,26 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "vec2 d4=vec2(-0.94,-0.34);float ph4=dot(xz,d4)*0.0260+uVsTime*3.10;float c4=cos(ph4);" +
             "dy+=sin(ph4)*1.1;dhx+=d4.x*c4*0.029;dhz+=d4.y*c4*0.029;" +
             "w.x+=dx;w.y+=dy;w.z+=dz;wn=normalize(vec3(-dhx,1.0,-dhz));" +
-            "}else if(uVsWaveMode>1.5){" +
+            "}else if(uVsWaveMode>1.5&&uVsWaveMode<2.5){" +
             "float tip=clamp(uv.y,0.0,1.0);float bend=tip*tip;" +
-            "float gust=sin(w.x*0.0042+w.z*0.0028+uVsTime*2.05)+cos(w.x*0.0095-w.z*0.0052+uVsTime*3.15)*0.45;" +
-            "w.x+=gust*8.5*bend;w.z+=gust*4.6*bend;w.y-=abs(gust)*1.8*bend;}" +
+            "float slowWave=sin(w.x*0.0022+w.z*0.0014+uVsTime*1.35);" +
+            "float crossGust=cos(w.x*0.0068-w.z*0.0045+uVsTime*2.45)*0.45;" +
+            "float flutter=sin(w.x*0.032+w.z*0.029+uVsTime*3.80)*0.18;" +
+            "float gust=slowWave+crossGust+flutter;" +
+            "w.x+=gust*10.5*bend;w.z+=gust*5.8*bend;w.y-=abs(gust)*2.1*bend;" +
+            "vec2 pd=w.xz-uVsPlayerPos.xz;float pd2=dot(pd,pd);" +
+            "if(pd2<2400.0&&pd2>0.01){" +
+            "float pDist=sqrt(pd2);float push=(1.0-pDist/49.0);push=push*push*bend;" +
+            "float yClose=1.0-smoothstep(10.0,58.0,abs(w.y-uVsPlayerPos.y));" +
+            "vec2 dir=pd/pDist;" +
+            "w.x+=dir.x*push*22.0*yClose;w.z+=dir.y*push*22.0*yClose;w.y-=push*9.5*yClose;}" +
+            "}else if(uVsWaveMode>2.5){" +
+            // Layered rolling breeze sway + subtle leaf flutter for tree canopies and bushes
+            "float sw1=sin(w.x*0.015+w.z*0.012+uVsTime*1.32);" +
+            "float sw2=cos(w.x*0.048-w.y*0.034+w.z*0.041+uVsTime*2.75)*0.48;" +
+            "float flut=sin(w.x*0.12+w.z*0.11+uVsTime*4.2)*0.18;" +
+            "float lf=(sw1+sw2+flut)*3.1;" +
+            "w.x+=lf;w.z+=lf*0.68;w.y+=(sw2+flut)*1.15;}" +
             "vec3 ev=uVsEye-w.xyz;vToEye=ev*0.004;" +
             "vn=wn;vVCol=aVCol;" +
             "vUvGi=vec4(uv,clamp(w.xz/uMapSize,0.002,0.998));" +
@@ -2831,8 +3513,9 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         internal const val WORLD_FS =
             "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
             "varying vec3 vn,vToEye;varying vec4 vUvGi,vRippleWorld,vVCol;" +
-            "uniform vec3 col,sun,uMatFx;uniform float alpha,texMix,spec,uMetal,uRough,uCoat,zoneFx,uTime,uWaveMode;" +
+            "uniform vec3 col,sun,uMatFx;uniform float alpha,texMix,spec,uMetal,uRough,uCoat,zoneFx,uTime,uWaveMode,uMapSize;" +
             "uniform sampler2D tex,giTex,uRoughTex;" +
+            SHADOW_GLSL + GRADE_GLSL +
             "vec3 atmosScatter(vec3 d,vec3 L){" +
             "float h=clamp(d.y,0.0,1.0);float mu=clamp(dot(d,L),-0.99,0.99);" +
             "float pR=0.75*(1.0+mu*mu);float g=0.72;float g2=g*g;" +
@@ -2850,7 +3533,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "float h=clamp(R.y,0.0,1.0);" +
             "vec3 sky=mix(vec3(0.68,0.86,0.98),vec3(0.18,0.50,0.94),smoothstep(0.0,0.62,h));" +
             "if(r<0.52){float sd=max(dot(R,L),0.001);" +
-            "sky+=vec3(1.0,0.98,0.92)*pow(sd,mix(42.0,6.0,r))*mix(1.30,0.22,r);}" +
+            "sky+=vec3(1.0,0.98,0.92)*pow(sd,mix(18.0,5.0,r))*mix(0.42,0.08,r);}" +
             "vec3 gnd=mix(vec3(0.28,0.40,0.20),sky*0.58,smoothstep(-0.35,0.05,R.y));" +
             "vec3 env=mix(gnd,sky,smoothstep(-0.08,0.10,R.y));" +
             "return mix(env,vec3(0.58,0.66,0.72),r*0.52);}" +
@@ -2858,11 +3541,19 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "vec2 vuv=vUvGi.xy;vec2 vGiUv=vUvGi.zw;vec2 vRippleUv=vRippleWorld.xy;" +
             "float vWorldY=vRippleWorld.z*500.0;float vDist=vRippleWorld.w*14000.0;" +
             "if(zoneFx>0.5){" +
-            "float w=sin(vuv.x*28.0+uTime*2.2)*0.5+0.5;" +
-            "float s=sin(vWorldY*0.14-uTime*4.5)*0.5+0.5;" +
-            "float b1=clamp(1.0-vuv.y,0.0,1.0);float bg=b1*b1*b1*0.55;" +
-            "float a=clamp(alpha*(0.45+0.35*s+0.25*w)+bg,0.10,0.88);" +
-            "vec3 z=mix(col,vec3(0.95,0.98,1.0),bg*0.65+w*0.18);" +
+            // Dramatic dark storm wall with swirling electric purple-blue glow & ground surge rim
+            "float sw1=sin(vuv.x*26.0+vWorldY*0.042+uTime*2.1)*0.5+0.5;" +
+            "float sw2=cos(vuv.x*42.0-vWorldY*0.068-uTime*3.3)*0.5+0.5;" +
+            "float arc=smoothstep(0.68,0.96,sw1*0.62+sw2*0.38);" +
+            "float scan=sin(vWorldY*0.16-uTime*5.2)*0.5+0.5;" +
+            "float b1=clamp(1.0-vuv.y,0.0,1.0);float baseGlow=b1*b1*b1*0.78;" +
+            "float shrinkMix=smoothstep(0.55,0.90,col.r);" +
+            "vec3 wallDark=vec3(0.06,0.05,0.16);" +
+            "vec3 wallGlow=mix(vec3(0.36,0.22,0.98),vec3(0.76,0.16,0.68),shrinkMix);" +
+            "vec3 rimHot=mix(vec3(0.62,0.82,1.00),vec3(1.00,0.44,0.82),shrinkMix);" +
+            "vec3 z=mix(wallDark,wallGlow,0.42+0.36*sw1+0.22*scan);" +
+            "z=mix(z,rimHot,clamp(arc*0.65+baseGlow*0.72,0.0,0.92));" +
+            "float a=clamp(alpha*(0.62+0.22*sw1+0.18*scan)+baseGlow*0.38+arc*0.16,0.26,0.92);" +
             "gl_FragColor=vec4(z,a);return;}" +
             "vec4 gi=texture2D(giTex,vGiUv);" +
             "float terrainH=gi.a*500.0;float hAbove=max(vWorldY-terrainH,0.0);" +
@@ -2894,9 +3585,11 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "float isIsland=smoothstep(3.0,22.0,terrainH)*(1.0-isOcean);" +
             "float terrVis=mix(1.0,gi.r,isIsland*(1.0-smoothstep(260.0,560.0,hAbove)));" +
             "float structVis=mix(1.0,gi.g,isIsland*(1.0-smoothstep(62.0,128.0,hAbove)));" +
-            "float sunVis=min(terrVis,structVis);" +
+            "vec3 wp=vec3(vRippleUv.x*200.0+uMapSize*0.5,vWorldY,vRippleUv.y*200.0+uMapSize*0.5);" +
+            "float csmVis=mix(1.0,calcCsmShadow(wp,rawNdotL),isIsland);" +
+            "float sunVis=min(min(terrVis,structVis),csmVis);" +
             "float aoSky=mix(1.0,gi.b,isIsland*(1.0-smoothstep(140.0,320.0,hAbove)));" +
-            "float contactAo=mix(0.74,1.0,smoothstep(0.0,26.0,hAbove));" +
+            "float contactAo=mix(0.68,1.0,smoothstep(0.0,30.0,hAbove));" +
             "float ao=mix(1.0,aoSky*contactAo,isIsland);" +
             "float a=r*r;float a2=a*a;" +
             "float denom=NdotH*NdotH*(a2-1.0)+1.0;" +
@@ -2959,8 +3652,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "float dist=clamp(vDist-1350.0,0.0,12000.0);" +
             "vec3 trans=exp(-dist/vec3(6800.0,5400.0,4200.0));" +
             "lit=lit*trans+scatter*(vec3(1.0)-trans);}" +
-            "vec3 x=clamp(lit,0.0,12.0);lit=(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14);" +
-            "gl_FragColor=vec4(lit,alpha);}"
+            "gl_FragColor=vec4(cineGrade(lit),alpha);}"
 
         internal const val TERRAIN_VS =
             "attribute vec3 p,n;uniform mat4 vp;uniform vec3 uVsEye;uniform float uMapSize;" +
@@ -2976,6 +3668,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "varying vec3 vn,vToEye;varying vec4 vWorldDist;varying vec2 vGiUv;" +
             "uniform vec3 sun;uniform float uTime;" +
             "uniform sampler2D uTexGrass,uGiTex,uTexDirt,uTexRock,uTexNormRough,uTexCtrl;" +
+            SHADOW_GLSL + GRADE_GLSL +
             "vec3 atmosScatter(vec3 d,vec3 L){" +
             "float h=clamp(d.y,0.0,1.0);float mu=clamp(dot(d,L),-0.99,0.99);" +
             "float pR=0.75*(1.0+mu*mu);float g=0.72;float g2=g*g;" +
@@ -2993,7 +3686,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "float h=clamp(R.y,0.0,1.0);" +
             "vec3 sky=mix(vec3(0.68,0.86,0.98),vec3(0.18,0.50,0.94),smoothstep(0.0,0.62,h));" +
             "if(r<0.52){float sd=max(dot(R,L),0.001);" +
-            "sky+=vec3(1.0,0.98,0.92)*pow(sd,mix(42.0,6.0,r))*mix(1.30,0.22,r);}" +
+            "sky+=vec3(1.0,0.98,0.92)*pow(sd,mix(18.0,5.0,r))*mix(0.42,0.08,r);}" +
             "vec3 gnd=mix(vec3(0.28,0.40,0.20),sky*0.58,smoothstep(-0.35,0.05,R.y));" +
             "vec3 env=mix(gnd,sky,smoothstep(-0.08,0.10,R.y));" +
             "return mix(env,vec3(0.58,0.66,0.72),r*0.52);}" +
@@ -3055,7 +3748,9 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "float rawNdotL=dot(N,L);float NdotL=max(rawNdotL,0.0);" +
             "float NdotV=max(dot(N,V),0.001);float NdotH=max(dot(N,H),0.0);float VdotH=max(dot(V,H),0.0);" +
             "float isIsland=smoothstep(3.0,22.0,terrainH);" +
-            "float sunVis=mix(1.0,min(gi.r,gi.g),isIsland);" +
+            "vec3 wp=vec3(wxz.x,vWorldDist.y*500.0,wxz.y);" +
+            "float csmVis=mix(1.0,calcCsmShadow(wp,rawNdotL),isIsland);" +
+            "float sunVis=mix(1.0,min(min(gi.r,gi.g),csmVis),isIsland);" +
             "float ao=mix(1.0,gi.b*mix(0.76,1.0,nr.a),isIsland);" +
             "float a=rough*rough;float a2=a*a;" +
             "float denom=NdotH*NdotH*(a2-1.0)+1.0;" +
@@ -3074,14 +3769,141 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "vec3 R=reflect(-V,N);" +
             "float nv1=max(1.0-NdotV,0.0);float nv2=nv1*nv1;float nvPow=nv2*nv2*nv1;" +
             "vec3 envF=F0+(max(vec3(1.0-rough),F0)-F0)*nvPow;" +
-            "vec3 ibl=envSky(R,L,rough)*envF*mix(0.45,1.0,ao)*(1.0+puddleMask*0.95);" +
+            "vec3 ibl=envSky(R,L,rough)*envF*mix(0.45,1.0,ao)*(1.0+puddleMask*0.42);" +
             "vec3 lit=(vec3(1.0)-F)*albedo*(giIrr+directDiff*0.95)+specBrdf*sunCol*NdotL*mix(0.22,1.0,sunVis)*0.92+ibl;" +
             "if(vDist>1350.0){" +
             "vec3 scatter=atmosScatter(-V,L);" +
             "float dist=clamp(vDist-1350.0,0.0,12000.0);" +
             "vec3 trans=exp(-dist/vec3(6800.0,5400.0,4200.0));" +
             "lit=lit*trans+scatter*(vec3(1.0)-trans);}" +
-            "vec3 x=clamp(lit,0.0,12.0);lit=(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14);" +
-            "gl_FragColor=vec4(lit,1.0);}"
+            "gl_FragColor=vec4(cineGrade(lit),1.0);}"
+
+        internal const val ROAD_VS =
+            "attribute vec3 p,n;attribute vec2 uv;attribute vec4 aVCol;" +
+            "uniform mat4 vp;uniform vec3 uVsEye;uniform float uMapSize;" +
+            "varying vec3 vn,vToEye;varying vec4 vWorldDist,vRoadData;varying vec2 vGiUv;" +
+            "void main(){" +
+            "vec3 ev=uVsEye-p;vToEye=ev*0.004;vn=n;" +
+            "vWorldDist=vec4(p.x*0.001,p.y*0.002,p.z*0.001,clamp(length(ev)/14000.0,0.0,1.0));" +
+            "vRoadData=vec4(uv.x,uv.y,aVCol.x,aVCol.y);" +
+            "vGiUv=clamp(p.xz/uMapSize,0.002,0.998);" +
+            "gl_Position=vp*vec4(p,1.0);}"
+
+        internal const val ROAD_FS =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
+            "varying vec3 vn,vToEye;varying vec4 vWorldDist,vRoadData;varying vec2 vGiUv;" +
+            "uniform vec3 sun;uniform sampler2D uAsphaltTex,uRoadNorm,uDirtTex,uGiTex;" +
+            SHADOW_GLSL + GRADE_GLSL +
+            "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}" +
+            "vec3 atmosScatter(vec3 d,vec3 L){" +
+            "float h=clamp(d.y,0.0,1.0);float mu=clamp(dot(d,L),-0.99,0.99);" +
+            "float pR=0.75*(1.0+mu*mu);float g=0.72;float g2=g*g;" +
+            "float denom=max(1.0+g2-2.0*g*mu,0.02);" +
+            "float pM=(1.0-g2)/(12.566*denom*sqrt(denom));" +
+            "float optHor=exp(-h*3.2);" +
+            "vec3 betaR=vec3(0.22,0.50,0.98);" +
+            "vec3 rayleigh=betaR*pR*mix(0.66,1.38,optHor);" +
+            "vec3 mie=vec3(1.00,0.98,0.92)*(pM*0.28*(0.35+0.65*optHor));" +
+            "float mh=max(mu*0.5+0.5,0.0);" +
+            "vec3 hor=mix(vec3(0.66,0.85,0.98),vec3(0.95,0.97,1.00),mh*mh*mh*0.36);" +
+            "vec3 zen=vec3(0.16,0.48,0.92);" +
+            "return mix(hor,zen,smoothstep(0.0,0.60,h))*0.78+rayleigh*0.36+mie;}" +
+            "vec3 envSky(vec3 R,vec3 L,float r){" +
+            "float h=clamp(R.y,0.0,1.0);" +
+            "vec3 sky=mix(vec3(0.68,0.86,0.98),vec3(0.18,0.50,0.94),smoothstep(0.0,0.62,h));" +
+            "if(r<0.52){float sd=max(dot(R,L),0.001);" +
+            "sky+=vec3(1.0,0.98,0.92)*pow(sd,mix(18.0,5.0,r))*mix(0.42,0.08,r);}" +
+            "vec3 gnd=mix(vec3(0.28,0.40,0.20),sky*0.58,smoothstep(-0.35,0.05,R.y));" +
+            "vec3 env=mix(gnd,sky,smoothstep(-0.08,0.10,R.y));" +
+            "return mix(env,vec3(0.58,0.66,0.72),r*0.52);}" +
+            "void main(){" +
+            "vec2 wxz=vWorldDist.xz*1000.0;float vDist=vWorldDist.w*14000.0;" +
+            "float across=vRoadData.x;float along=vRoadData.y*250.0;float isRound=vRoadData.z;float edgeJit=vRoadData.w;" +
+            "vec3 vN=normalize(vn+vec3(0.0001));" +
+            "vec3 L=normalize(sun);vec3 V=normalize(vToEye+vec3(0.0001));" +
+            "vec4 gi=texture2D(uGiTex,vGiUv);" +
+            // Dual-scale rotated anti-tiling asphalt PBR sampling
+            "vec2 uv1=wxz*0.0115;" +
+            "vec2 uv2=mat2(0.80,-0.60,0.60,0.80)*(wxz*0.0038)+vec2(0.41,0.73);" +
+            "float mWave=clamp(sin(wxz.x*0.0032+wxz.y*0.0024)*0.5+0.5,0.0,1.0);" +
+            "vec3 asp1=texture2D(uAsphaltTex,uv1).rgb;vec3 asp2=texture2D(uAsphaltTex,uv2).rgb;" +
+            "vec3 asp=mix(asp1,asp2,0.34+mWave*0.26);" +
+            "vec4 nr=mix(texture2D(uRoadNorm,uv1),texture2D(uRoadNorm,uv2),0.36);" +
+            "vec3 dirtCol=texture2D(uDirtTex,wxz*0.0062).rgb*vec3(0.96,0.86,0.74);" +
+            "vec3 albedo=asp*mix(0.82,1.10,nr.a);" +
+            "float rough=clamp(nr.b*0.92,0.28,0.96);" +
+            // Rectangular tar-repaired cold asphalt patches
+            "vec2 pCell=floor(wxz*0.0085);vec2 pF=fract(wxz*0.0085);" +
+            "float pRnd=h21(pCell);" +
+            "float patchMask=step(0.76,pRnd)*smoothstep(0.08,0.14,pF.x)*smoothstep(0.92,0.86,pF.x)*smoothstep(0.14,0.22,pF.y)*smoothstep(0.86,0.78,pF.y)*(1.0-isRound*0.5);" +
+            "albedo=mix(albedo,albedo*0.58,patchMask*0.72);" +
+            "rough=mix(rough,0.44,patchMask*0.65);" +
+            // Dual longitudinal rubber tire marks worn smoother in both lanes
+            "float laneDist=abs(across-0.5);" +
+            "float tLd=(abs(across-0.30)-0.055)/0.032;" +
+            "float tRd=(abs(across-0.70)-0.055)/0.032;" +
+            "float tireL=exp(-(tLd*tLd));" +
+            "float tireR=exp(-(tRd*tRd));" +
+            "float tireWear=clamp((tireL+tireR)*(1.0-isRound)*(0.55+0.45*sin(along*0.011+mWave*3.0)),0.0,1.0);" +
+            "albedo*=mix(1.0,0.68,tireWear*0.65);" +
+            "rough=mix(rough,0.42,tireWear*0.60);" +
+            // Deterministic potholes with broken concrete rim, dark interior & wet reflection
+            "vec2 hCell=floor(wxz*0.0068);vec2 hF=fract(wxz*0.0068);" +
+            "float hRnd=h21(hCell+vec2(17.3,9.1));" +
+            "vec2 hCtr=vec2(0.28+0.44*h21(hCell+vec2(3.1,5.7)),0.28+0.44*h21(hCell+vec2(8.2,1.9)));" +
+            "float hDist=length(hF-hCtr);" +
+            "float potActive=step(0.79,hRnd)*(1.0-isRound)*smoothstep(0.14,0.22,across)*smoothstep(0.86,0.78,across);" +
+            "float potHole=(1.0-smoothstep(0.07,0.13,hDist))*potActive;" +
+            "float potRim=smoothstep(0.06,0.11,hDist)*(1.0-smoothstep(0.11,0.17,hDist))*potActive;" +
+            "albedo=mix(albedo,vec3(0.46,0.43,0.38)*nr.a,potRim*0.75);" +
+            "albedo=mix(albedo,vec3(0.08,0.09,0.10),potHole*0.86);" +
+            "rough=mix(rough,0.12,potHole*0.88);" +
+            "float chipNoise=clamp(nr.a*1.15-0.18+mWave*0.22,0.0,1.0);" +
+            // Worn faded dashed yellow centerline & chipped white edge lines
+            "float dash=step(0.30,fract(along*0.0115));" +
+            "float centerLine=(1.0-smoothstep(0.012,0.022,laneDist))*dash*(1.0-isRound);" +
+            "float edgeWhite=(1.0-smoothstep(0.010,0.020,abs(laneDist-0.37)))*(1.0-isRound);" +
+            "float paintWear=smoothstep(0.28,0.68,chipNoise)*(1.0-patchMask*0.85)*(1.0-potHole);" +
+            "albedo=mix(albedo,vec3(0.86,0.68,0.20),centerLine*paintWear*0.82);" +
+            "albedo=mix(albedo,vec3(0.76,0.75,0.70),edgeWhite*paintWear*0.56);" +
+            "rough=mix(rough,0.58,max(centerLine,edgeWhite)*paintWear*0.5);" +
+            // Dirt, dust & gravel encroaching along uneven road edges
+            "float edgeDist=isRound>0.5?across:max(across,1.0-across);" +
+            "float edgeWave=edgeJit*0.045+(nr.a-0.5)*0.08;" +
+            "float dirtMix=smoothstep(0.78,0.95,edgeDist+edgeWave);" +
+            "albedo=mix(albedo,dirtCol,dirtMix);" +
+            "rough=mix(rough,0.94,dirtMix);" +
+            "float alpha=1.0-smoothstep(0.92,1.01,edgeDist+edgeWave*0.6);" +
+            "if(alpha<0.02)discard;" +
+            // Tangent-space normal perturbation from road cracks/aggregate + pothole rim slope
+            "vec3 T=normalize(cross(vec3(0.0,0.0,1.0),vN)+vec3(0.0001,0.0,0.0));" +
+            "vec3 B=cross(vN,T);" +
+            "float nFade=mix(1.0,0.24,smoothstep(240.0,1700.0,vDist));" +
+            "vec2 nxy=(nr.rg*2.0-1.0)*(1.45*nFade);" +
+            "vec3 N=normalize(vN+T*nxy.x+B*nxy.y);" +
+            "if(potHole>0.05){N=normalize(mix(N,vec3(0.0,1.0,0.0),potHole*0.82));}" +
+            "vec3 H=normalize(L+V+vec3(0.0001));" +
+            "float NdotL=max(dot(N,L),0.0);float NdotV=max(dot(N,V),0.001);" +
+            "float NdotH=max(dot(N,H),0.0);float VdotH=max(dot(V,H),0.0);" +
+            "vec3 wp=vec3(wxz.x,vWorldDist.y*500.0,wxz.y);" +
+            "float sunVis=min(min(gi.r,gi.g),calcCsmShadow(wp,dot(N,L)));float ao=gi.b*mix(0.72,1.0,nr.a);" +
+            "float a=rough*rough;float a2=a*a;float denom=NdotH*NdotH*(a2-1.0)+1.0;" +
+            "float D=a2/(3.14159*denom*denom+0.0001);" +
+            "float k=(rough+1.0)*(rough+1.0)*0.125;" +
+            "float G=(NdotV/(NdotV*(1.0-k)+k))*(NdotL/(NdotL*(1.0-k)+k));" +
+            "float f1=max(1.0-VdotH,0.0);float f2=f1*f1;float F=0.04+0.96*f2*f2*f1;" +
+            "vec3 specBrdf=vec3((D*G*F)/(4.0*NdotV*NdotL+0.001));" +
+            "vec3 sunCol=vec3(1.58,1.54,1.46);" +
+            "vec3 giIrr=mix(vec3(0.32,0.34,0.28),vec3(0.54,0.75,0.96)*0.92,N.y*0.5+0.5)*ao;" +
+            "vec3 R=reflect(-V,N);" +
+            "float nv1=max(1.0-NdotV,0.0);float nv2=nv1*nv1;float envF=0.04+(max(1.0-rough,0.04)-0.04)*nv2*nv2*nv1;" +
+            "vec3 ibl=envSky(R,L,rough)*envF*mix(0.45,1.0,ao)*(1.0+potHole*0.55);" +
+            "vec3 lit=(1.0-F)*albedo*(giIrr+sunCol*NdotL*mix(0.28,1.0,sunVis)*0.95)+specBrdf*sunCol*NdotL*mix(0.22,1.0,sunVis)*0.90+ibl;" +
+            "if(vDist>1350.0){" +
+            "vec3 scatter=atmosScatter(-V,L);" +
+            "float dist=clamp(vDist-1350.0,0.0,12000.0);" +
+            "vec3 trans=exp(-dist/vec3(6800.0,5400.0,4200.0));" +
+            "lit=lit*trans+scatter*(vec3(1.0)-trans);}" +
+            "gl_FragColor=vec4(cineGrade(lit),clamp(alpha,0.0,1.0));}"
     }
 }

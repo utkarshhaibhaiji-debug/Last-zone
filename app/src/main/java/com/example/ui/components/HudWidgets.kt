@@ -59,32 +59,20 @@ import kotlin.math.sin
 
 @Composable
 fun VignetteAndDangerOverlay(dangerAlpha: Float) {
-    val vignetteBrush = remember {
-        Brush.radialGradient(
-            0.56f to Color.Transparent,
-            1.0f to Color(0x57000000),
-        )
-    }
+    if (dangerAlpha <= 0.01f) return
     val dangerBrush = remember {
         Brush.radialGradient(
             0.45f to Color.Transparent,
             1.0f to TacticalRed.copy(alpha = 0.62f),
         )
     }
+    val clamped = dangerAlpha.coerceIn(0f, 1f)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(vignetteBrush)
+            .graphicsLayer { alpha = clamped }
+            .background(dangerBrush)
     )
-    if (dangerAlpha > 0.01f) {
-        val clamped = dangerAlpha.coerceIn(0f, 1f)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = clamped }
-                .background(dangerBrush)
-        )
-    }
 }
 
 @Composable
