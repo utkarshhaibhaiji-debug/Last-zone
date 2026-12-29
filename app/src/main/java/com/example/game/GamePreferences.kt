@@ -14,6 +14,9 @@ class GamePreferences(context: Context) {
         sens = prefs.getFloat(KEY_SENS, 1.0f).coerceIn(0.5f, 1.8f),
         hudScale = prefs.getFloat(KEY_HUD, 1.0f).coerceIn(0.85f, 1.2f),
         snd = prefs.getBoolean(KEY_SND, true),
+        masterVol = prefs.getFloat(KEY_MASTER_VOL, 1.0f).coerceIn(0f, 1f),
+        sfxVol = prefs.getFloat(KEY_SFX_VOL, 1.0f).coerceIn(0f, 1f),
+        ambientVol = prefs.getFloat(KEY_AMBIENT_VOL, 0.75f).coerceIn(0f, 1f),
         aimAssist = prefs.getBoolean(KEY_AIM, true),
         graphicsQuality = GraphicsQuality.fromKey(prefs.getString(KEY_GFX, GraphicsQuality.MEDIUM.key)),
         hudLayout = HudLayout(
@@ -38,6 +41,9 @@ class GamePreferences(context: Context) {
             .putFloat(KEY_SENS, cfg.sens.coerceIn(0.5f, 1.8f))
             .putFloat(KEY_HUD, cfg.hudScale.coerceIn(0.85f, 1.2f))
             .putBoolean(KEY_SND, cfg.snd)
+            .putFloat(KEY_MASTER_VOL, cfg.masterVol.coerceIn(0f, 1f))
+            .putFloat(KEY_SFX_VOL, cfg.sfxVol.coerceIn(0f, 1f))
+            .putFloat(KEY_AMBIENT_VOL, cfg.ambientVol.coerceIn(0f, 1f))
             .putBoolean(KEY_AIM, cfg.aimAssist)
             .putString(KEY_GFX, cfg.graphicsQuality.key)
             .putFloat(KEY_HUD_COMBAT_X, layout.combatX)
@@ -82,6 +88,9 @@ class GamePreferences(context: Context) {
         private const val KEY_SENS = "sens"
         private const val KEY_HUD = "hud"
         private const val KEY_SND = "snd"
+        private const val KEY_MASTER_VOL = "master_vol"
+        private const val KEY_SFX_VOL = "sfx_vol"
+        private const val KEY_AMBIENT_VOL = "ambient_vol"
         private const val KEY_AIM = "aim"
         private const val KEY_GFX = "gfx_quality"
         private const val KEY_HUD_COMBAT_X = "hud_combat_x"

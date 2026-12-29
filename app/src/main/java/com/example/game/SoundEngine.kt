@@ -10,18 +10,70 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
+data class SpatialAudio(val gain: Float, val pan: Float)
+
 class SoundEngine(context: Context) {
     private val appContext = context.applicationContext
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val sampleRate = 22050
-    @Volatile
-    var enabled: Boolean = true
+    private val executor: ExecutorService = Executors.newFixedThreadPool(MAX_CONCURRENT_SFX)
+    private val activeVoices = AtomicInteger(0)
+
+    @Volatile var enabled: Boolean = true
+    @Volatile var masterVolume: Float = 1.0f
+    @Volatile var sfxVolume: Float = 1.0f
+    @Volatile var ambientVolume: Float = 0.75f
+    @Volatile var unlocked: Boolean = false
+        private set
+    @Volatile private var released: Boolean = false
+
+    // Continuous mixer state (read by single stereo AudioTrack loop)
+    @Volatile private var engineActive: Boolean = false
+    @Volatile private var engineSpeedRatio: Float = 0f
+    @Volatile private var engineKind: Int = 0
+    @Volatile private var planeGain: Float = 0f
+    @Volatile private var planePan: Float = 0f
+    @Volatile private var fallWindGain: Float = 0f
+    @Volatile private var fallWindBright: Float = 0.5f
+    @Volatile private var stormWindGain: Float = 0f
+
+    private var mixerThread: Thread? = null
+    @Volatile private var bankReady: Boolean = false
+    private var bankBuilding: Boolean = false
+
+    // Pre-baked offline procedural sound bank (zero GC during firefights)
+    private lateinit var shotBank: Array<ShortArray>
+    private lateinit var stepGrassBank: Array<ShortArray>
+    private lateinit var stepRoadBank: Array<ShortArray>
+    private lateinit var stepIndoorBank: Array<ShortArray>
+    private lateinit var reloadStartPcm: ShortArray
+    private lateinit var reloadDonePcm: ShortArray
+    private lateinit var emptyMagPcm: ShortArray
+    private lateinit var hitBodyPcm: ShortArray
+    private lateinit var hitHeadPcm: ShortArray
+    private lateinit var hitKillPcm: ShortArray
+    private lateinit var impactPcm: ShortArray
+    private lateinit var boomPcm: ShortArray
+    private lateinit var crashPcm: ShortArray
+    private lateinit var brakePcm: ShortArray
+    private lateinit var chuteOpenPcm: ShortArray
+    private lateinit var stormSirenPcm: ShortArray
+
+    private var stepToggle = 0
+    private var lastEmptyClickMs = 0L
+    private var lastBrakeMs = 0L
+    private var lastImpactMs = 0L
 
     private val vibrator: Vibrator? = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -32,54 +84,133 @@ class SoundEngine(context: Context) {
         }
     }.getOrNull()
 
-    fun playShot(weaponId: Int) {
-        if (!enabled) return
-        val dur = when (weaponId) {
-            4 -> 0.25f
-            2 -> 0.18f
-            else -> 0.10f
-        }
-        val cutoff = when (weaponId) {
-            4 -> 1700f
-            2 -> 850f
-            else -> 1450f
-        }
-        executor.execute { playNoise(dur, cutoff, 0.22f, 0.26f) }
-        haptic(if (weaponId == 4 || weaponId == 2) 22L else 10L, 120)
+    fun applyVolumes(sndEnabled: Boolean, master: Float, sfx: Float, ambient: Float) {
+        enabled = sndEnabled
+        masterVolume = master.coerceIn(0f, 1f)
+        sfxVolume = sfx.coerceIn(0f, 1f)
+        ambientVolume = ambient.coerceIn(0f, 1f)
     }
 
-    fun playTone(f1: Float, f2: Float, dur: Float, vol: Float = 0.12f) {
-        if (!enabled) return
+    /** Called on the user's first screen tap so audio starts safely after user gesture. */
+    fun unlock() {
+        if (unlocked || released) return
+        unlocked = true
+        ensureBankAsync()
+        ensureMixerLoop()
+    }
+
+    private fun sfxGain(scale: Float): Float {
+        if (!enabled || !unlocked || released) return 0f
+        return (scale * masterVolume * sfxVolume).coerceIn(0f, 1.35f)
+    }
+
+    @Synchronized
+    private fun ensureBankAsync() {
+        if (bankReady || bankBuilding || released) return
+        bankBuilding = true
         executor.execute {
-            val len = (sampleRate * dur).toInt().coerceAtLeast(64)
-            val pcm = ShortArray(len)
-            var phase = 0.0
-            for (i in 0 until len) {
-                val t = i.toFloat() / len
-                val freq = f1 * (f2 / f1).toDouble().pow(t.toDouble())
-                phase += 2.0 * PI * freq / sampleRate
-                val env = (1f - t).coerceAtLeast(0f)
-                pcm[i] = (sin(phase) * vol * env * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+            runCatching {
+                buildSoundBank()
+                bankReady = true
             }
-            writeTrack(pcm)
+            bankBuilding = false
         }
     }
 
-    fun playBoom() {
-        if (!enabled) return
-        executor.execute { playNoise(0.42f, 340f, 0.38f, 0.35f) }
-        haptic(85L, 255)
+    private fun buildSoundBank() {
+        val rng = Random(4207)
+        shotBank = arrayOf(
+            synthPistolShot(rng),
+            synthSmgShot(rng),
+            synthShotgunShot(rng),
+            synthRifleShot(rng),
+            synthSniperShot(rng),
+        )
+        stepGrassBank = arrayOf(synthStepGrass(rng, 1.0f), synthStepGrass(rng, 1.14f))
+        stepRoadBank = arrayOf(synthStepRoad(rng, 1.0f), synthStepRoad(rng, 1.11f))
+        stepIndoorBank = arrayOf(synthStepIndoor(rng, 1.0f), synthStepIndoor(rng, 0.92f))
+        reloadStartPcm = synthReloadStart(rng)
+        reloadDonePcm = synthReloadDone(rng)
+        emptyMagPcm = synthEmptyMag(rng)
+        hitBodyPcm = synthHitBody(rng)
+        hitHeadPcm = synthHitHead()
+        hitKillPcm = synthHitKill()
+        impactPcm = synthBulletImpact(rng)
+        boomPcm = synthExplosion(rng)
+        crashPcm = synthVehicleCrash(rng)
+        brakePcm = synthTireBrake(rng)
+        chuteOpenPcm = synthParachuteOpen(rng)
+        stormSirenPcm = synthStormSiren()
+    }
+
+    fun playShot(weaponId: Int, pan: Float = 0f, gain: Float = 1f) {
+        val g = sfxGain(gain)
+        if (g <= 0.01f) return
+        val id = weaponId.coerceIn(0, 4)
+        val isPlayerShot = gain >= 0.85f && pan == 0f
+        if (isPlayerShot) {
+            haptic(if (id == 4 || id == 2) 22L else 10L, if (id == 4) 170 else 120)
+        }
+        if (!bankReady) {
+            ensureBankAsync()
+            return
+        }
+        dispatchPcm(shotBank[id], g, pan, highPriority = isPlayerShot)
+    }
+
+    fun playFootstep(pan: Float = 0f, volume: Float = 0.08f, surface: SurfaceType = SurfaceType.GRASS) {
+        val g = sfxGain(volume * 5.2f)
+        if (g <= 0.01f || !bankReady) return
+        val idx = (stepToggle++ and 1)
+        val pcm = when (surface) {
+            SurfaceType.GRASS -> stepGrassBank[idx]
+            SurfaceType.ROAD -> stepRoadBank[idx]
+            SurfaceType.INDOORS -> stepIndoorBank[idx]
+        }
+        dispatchPcm(pcm, g.coerceAtMost(0.95f), pan, highPriority = false)
+    }
+
+    fun playReloadStart() {
+        val g = sfxGain(0.8f)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(reloadStartPcm, g, 0f, highPriority = true)
+    }
+
+    fun playReloadDone() {
+        val g = sfxGain(0.95f)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(reloadDonePcm, g, 0f, highPriority = true)
+        haptic(14L, 110)
+    }
+
+    fun playEmptyMag() {
+        val now = System.currentTimeMillis()
+        if (now - lastEmptyClickMs < 240L) return
+        lastEmptyClickMs = now
+        val g = sfxGain(0.85f)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(emptyMagPcm, g, 0f, highPriority = true)
+    }
+
+    fun playBulletImpact(pan: Float = 0f, gain: Float = 0.5f) {
+        val now = System.currentTimeMillis()
+        if (now - lastImpactMs < 75L) return
+        lastImpactMs = now
+        val g = sfxGain(gain)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(impactPcm, g, pan, highPriority = false)
     }
 
     fun playHit(kill: Boolean, headshot: Boolean) {
+        val g = sfxGain(1.0f)
         if (kill) {
-            playTone(1200f, 1700f, 0.14f, 0.14f)
+            if (g > 0.01f && bankReady) dispatchPcm(hitKillPcm, g, 0f, highPriority = true)
             haptic(40L, 220)
         } else if (headshot) {
-            playTone(1900f, 950f, 0.06f, 0.12f)
+            if (g > 0.01f && bankReady) dispatchPcm(hitHeadPcm, g, 0f, highPriority = true)
             haptic(18L, 180)
         } else {
-            playTone(1500f, 900f, 0.05f, 0.10f)
+            if (g > 0.01f && bankReady) dispatchPcm(hitBodyPcm, g * 0.9f, 0f, highPriority = true)
         }
     }
 
@@ -87,66 +218,96 @@ class SoundEngine(context: Context) {
         haptic(45L, 200)
     }
 
-    fun playFootstep(pan: Float = 0f, volume: Float = 0.08f) {
-        if (!enabled) return
-        val clampedPan = pan.coerceIn(-1f, 1f)
-        val vol = volume.coerceIn(0.01f, 0.25f)
-        executor.execute { playNoise(0.055f, 380f, vol, 0.22f, clampedPan) }
+    fun playBoom(pan: Float = 0f, gain: Float = 1f) {
+        val g = sfxGain(gain)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(boomPcm, g, pan, highPriority = true)
+        if (gain > 0.4f) haptic(85L, 255)
     }
 
-    fun playReloadDone() {
-        if (!enabled) return
-        executor.execute {
-            val partA = synthTone(540f, 760f, 0.045f, 0.11f)
-            val gap = ShortArray((sampleRate * 0.035f).toInt())
-            val partB = synthTone(880f, 1240f, 0.06f, 0.13f)
-            val combined = ShortArray(partA.size + gap.size + partB.size)
-            System.arraycopy(partA, 0, combined, 0, partA.size)
-            System.arraycopy(partB, 0, combined, partA.size + gap.size, partB.size)
-            writeTrack(combined, 0f)
-        }
-        haptic(14L, 110)
-    }
-
-    fun playVehicleBump(intensity: Float) {
-        if (!enabled) return
+    fun playVehicleBump(intensity: Float, pan: Float = 0f, gain: Float = 1f) {
         val clamped = intensity.coerceIn(0.2f, 1f)
-        executor.execute { playNoise(0.14f, 220f, 0.16f + 0.16f * clamped, 0.28f, 0f) }
-        haptic((22L + (clamped * 32f).toLong()), (110 + (clamped * 120f).toInt()).coerceIn(1, 255))
-    }
-
-    private fun synthTone(f1: Float, f2: Float, dur: Float, vol: Float): ShortArray {
-        val len = (sampleRate * dur).toInt().coerceAtLeast(64)
-        val pcm = ShortArray(len)
-        var phase = 0.0
-        for (i in 0 until len) {
-            val t = i.toFloat() / len
-            val freq = f1 * (f2 / f1).toDouble().pow(t.toDouble())
-            phase += 2.0 * PI * freq / sampleRate
-            val env = (1f - t).coerceAtLeast(0f)
-            pcm[i] = (sin(phase) * vol * env * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+        val g = sfxGain((0.55f + 0.45f * clamped) * gain)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(crashPcm, g, pan, highPriority = true)
+        if (gain > 0.5f) {
+            haptic((22L + (clamped * 32f).toLong()), (110 + (clamped * 120f).toInt()).coerceIn(1, 255))
         }
-        return pcm
     }
 
-    private fun playNoise(dur: Float, cutoffHz: Float, volume: Float, decayFactor: Float, pan: Float = 0f) {
-        val len = (sampleRate * dur).toInt().coerceAtLeast(64)
-        val pcm = ShortArray(len)
-        val rc = 1.0 / (2.0 * PI * cutoffHz)
-        val dt = 1.0 / sampleRate
-        val alpha = dt / (rc + dt)
-        var filtered = 0.0
-        for (i in 0 until len) {
-            val env = exp(-i.toDouble() / (len * decayFactor))
-            val white = (Random.nextFloat() * 2f - 1f).toDouble()
-            filtered += alpha * (white - filtered)
-            val s = (filtered * 2.4 * env * volume).coerceIn(-1.0, 1.0)
-            pcm[i] = (s * 32767.0).toInt().toShort()
+    fun playVehicleBrake(intensity: Float) {
+        val now = System.currentTimeMillis()
+        if (now - lastBrakeMs < 460L) return
+        lastBrakeMs = now
+        val g = sfxGain(intensity.coerceIn(0.25f, 1f) * 0.72f)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(brakePcm, g, 0f, highPriority = false)
+    }
+
+    fun playParachuteOpen() {
+        val g = sfxGain(1.0f)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(chuteOpenPcm, g, 0f, highPriority = true)
+        haptic(26L, 140)
+    }
+
+    fun playStormSiren() {
+        val g = sfxGain(0.85f)
+        if (g <= 0.01f || !bankReady) return
+        dispatchPcm(stormSirenPcm, g, 0f, highPriority = true)
+    }
+
+    fun playTone(f1: Float, f2: Float, dur: Float, vol: Float = 0.12f) {
+        val g = sfxGain(1.0f)
+        if (g <= 0.01f) return
+        if (activeVoices.get() >= MAX_CONCURRENT_SFX) return
+        val effectiveVol = (vol * g).coerceIn(0.01f, 0.9f)
+        val pcm = synthTone(f1, f2, dur, effectiveVol)
+        dispatchPcm(pcm, 1f, 0f, highPriority = false)
+    }
+
+    fun updateEngineSound(active: Boolean, speedRatio: Float, kindIndex: Int) {
+        engineActive = active && !released
+        engineSpeedRatio = speedRatio.coerceIn(0f, 1.25f)
+        engineKind = kindIndex
+        if (unlocked && engineActive) ensureMixerLoop()
+    }
+
+    fun updateAmbience(
+        planeAudibleGain: Float,
+        planeStereoPan: Float,
+        freeFallWindGain: Float,
+        freeFallWindBrightness: Float,
+        stormGain: Float,
+    ) {
+        planeGain = planeAudibleGain.coerceIn(0f, 1f)
+        planePan = planeStereoPan.coerceIn(-1f, 1f)
+        fallWindGain = freeFallWindGain.coerceIn(0f, 1f)
+        fallWindBright = freeFallWindBrightness.coerceIn(0.1f, 1f)
+        stormWindGain = stormGain.coerceIn(0f, 1f)
+        if (unlocked && (planeGain > 0.01f || fallWindGain > 0.01f || stormWindGain > 0.01f)) {
+            ensureMixerLoop()
         }
-        writeTrack(pcm, pan)
     }
 
-    private fun writeTrack(pcm: ShortArray, pan: Float = 0f) {
+    private fun dispatchPcm(pcm: ShortArray, gain: Float, pan: Float, highPriority: Boolean) {
+        val cap = if (highPriority) MAX_CONCURRENT_SFX else MAX_CONCURRENT_SFX - 1
+        if (activeVoices.get() >= cap) return
+        activeVoices.incrementAndGet()
+        runCatching {
+            executor.execute {
+                try {
+                    playStaticTrack(pcm, gain, pan.coerceIn(-1f, 1f))
+                } finally {
+                    activeVoices.decrementAndGet()
+                }
+            }
+        }.onFailure {
+            activeVoices.decrementAndGet()
+        }
+    }
+
+    private fun playStaticTrack(pcm: ShortArray, gain: Float, pan: Float) {
         runCatching {
             val bytes = pcm.size * 2
             val track = AudioTrack.Builder()
@@ -166,19 +327,475 @@ class SoundEngine(context: Context) {
                 .setBufferSizeInBytes(bytes.coerceAtLeast(2048))
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-            if (pan != 0f) {
-                val left = (1f - pan).coerceIn(0.15f, 1f)
-                val right = (1f + pan).coerceIn(0.15f, 1f)
-                @Suppress("DEPRECATION")
-                track.setStereoVolume(left, right)
-            }
+            val angle = (pan + 1f) * (PI.toFloat() * 0.25f)
+            val left = (cos(angle) * gain).coerceIn(0f, 1f)
+            val right = (sin(angle) * gain).coerceIn(0f, 1f)
+            @Suppress("DEPRECATION")
+            track.setStereoVolume(left, right)
             track.write(pcm, 0, pcm.size)
             track.play()
-            val sleepMs = (pcm.size * 1000L / sampleRate) + 40L
+            val sleepMs = (pcm.size * 1000L / sampleRate) + 32L
             Thread.sleep(sleepMs)
             track.stop()
             track.release()
         }
+    }
+
+    @Synchronized
+    private fun ensureMixerLoop() {
+        if (mixerThread != null || released) return
+        val thread = Thread({
+            var track: AudioTrack? = null
+            val frames = 1024
+            val stereoPcm = ShortArray(frames * 2)
+            var carP1 = 0.0; var carP2 = 0.0; var carLpf = 0.0
+            var plnP1 = 0.0; var plnP2 = 0.0; var plnP3 = 0.0; var plnLpf = 0.0
+            var windLpf = 0.0; var windBp = 0.0
+            var stormLpf = 0.0; var stormSweep = 0.0; var stormHumP = 0.0
+            var smCar = 0f; var smPln = 0f; var smWind = 0f; var smStorm = 0f
+            val rng = Random(9137)
+
+            while (!released) {
+                val ambScale = if (enabled && unlocked) (masterVolume * ambientVolume) else 0f
+                val anyActive = ambScale > 0.005f && (engineActive || planeGain > 0.01f || fallWindGain > 0.01f || stormWindGain > 0.01f)
+                if (!anyActive) {
+                    smCar *= 0.8f; smPln *= 0.8f; smWind *= 0.8f; smStorm *= 0.8f
+                    if (track != null) {
+                        runCatching { track?.pause(); track?.flush() }
+                    }
+                    try { Thread.sleep(55L) } catch (_: InterruptedException) { break }
+                    continue
+                }
+                if (track == null) {
+                    track = runCatching {
+                        val minBuf = AudioTrack.getMinBufferSize(
+                            sampleRate,
+                            AudioFormat.CHANNEL_OUT_STEREO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                        ).coerceAtLeast(frames * 8)
+                        AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_GAME)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(sampleRate)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(minBuf)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+                            .also { it.play() }
+                    }.getOrNull()
+                    if (track == null) {
+                        try { Thread.sleep(160L) } catch (_: InterruptedException) { break }
+                        continue
+                    }
+                } else if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    runCatching { track?.play() }
+                }
+
+                val sr = engineSpeedRatio
+                val tCar = if (engineActive) (0.09f + sr * 0.13f).coerceAtMost(0.24f) else 0f
+                val tPln = planeGain * 0.20f
+                val tWind = fallWindGain * 0.26f
+                val tStorm = stormWindGain * 0.22f
+                val carHz = when (engineKind) {
+                    2 -> 58.0 + sr * 124.0
+                    1 -> 44.0 + sr * 102.0
+                    else -> 39.0 + sr * 86.0
+                }
+                val carCutoff = when (engineKind) {
+                    2 -> 420.0 + sr * 520.0
+                    1 -> 330.0 + sr * 460.0
+                    else -> 260.0 + sr * 380.0
+                }
+                val carAlpha = lpfAlpha(carCutoff)
+                val windAlpha = lpfAlpha(320.0 + fallWindBright * 1450.0)
+                val plnAngle = (planePan + 1f) * (PI.toFloat() * 0.25f)
+                val plnL = cos(plnAngle)
+                val plnR = sin(plnAngle)
+
+                for (i in 0 until frames) {
+                    smCar += (tCar - smCar) * 0.004f
+                    smPln += (tPln - smPln) * 0.003f
+                    smWind += (tWind - smWind) * 0.0035f
+                    smStorm += (tStorm - smStorm) * 0.0025f
+
+                    val white = (rng.nextFloat() * 2f - 1f).toDouble()
+                    var mixL = 0.0
+                    var mixR = 0.0
+
+                    if (smCar > 0.002f) {
+                        carP1 += (2.0 * PI * carHz) / sampleRate
+                        carP2 += (2.0 * PI * carHz * 2.02) / sampleRate
+                        if (carP1 > 6.2831853) carP1 -= 6.2831853
+                        if (carP2 > 6.2831853) carP2 -= 6.2831853
+                        val raw = sin(carP1) * 0.62 + sin(carP2) * 0.30 + white * 0.22
+                        carLpf += carAlpha * (raw - carLpf)
+                        val c = carLpf * smCar
+                        mixL += c; mixR += c
+                    }
+                    if (smPln > 0.002f) {
+                        plnP1 += (2.0 * PI * 74.0) / sampleRate
+                        plnP2 += (2.0 * PI * 148.5) / sampleRate
+                        plnP3 += (2.0 * PI * 222.0) / sampleRate
+                        if (plnP1 > 6.2831853) plnP1 -= 6.2831853
+                        if (plnP2 > 6.2831853) plnP2 -= 6.2831853
+                        if (plnP3 > 6.2831853) plnP3 -= 6.2831853
+                        val beat = 0.78 + 0.22 * sin(plnP1 * 0.25)
+                        val raw = (sin(plnP1) * 0.45 + sin(plnP2) * 0.28 + sin(plnP3) * 0.14 + white * 0.34) * beat
+                        plnLpf += 0.10 * (raw - plnLpf)
+                        val p = plnLpf * smPln
+                        mixL += p * plnL; mixR += p * plnR
+                    }
+                    if (smWind > 0.002f) {
+                        windLpf += windAlpha * (white - windLpf)
+                        windBp += 0.015 * (windLpf - windBp)
+                        val w = (windLpf - windBp * 0.5) * smWind * 1.65
+                        mixL += w * 0.96; mixR += w * 1.04
+                    }
+                    if (smStorm > 0.002f) {
+                        stormSweep += (2.0 * PI * 0.22) / sampleRate
+                        stormHumP += (2.0 * PI * 58.0) / sampleRate
+                        if (stormSweep > 6.2831853) stormSweep -= 6.2831853
+                        if (stormHumP > 6.2831853) stormHumP -= 6.2831853
+                        val gust = 0.65 + 0.35 * sin(stormSweep)
+                        val sAlpha = lpfAlpha(340.0 + 420.0 * gust)
+                        stormLpf += sAlpha * (white - stormLpf)
+                        val s = (stormLpf * 1.45 * gust + sin(stormHumP) * 0.24) * smStorm
+                        mixL += s * 1.03; mixR += s * 0.97
+                    }
+
+                    val sl = (mixL * ambScale * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                    val srOut = (mixR * ambScale * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                    stereoPcm[i * 2] = sl
+                    stereoPcm[i * 2 + 1] = srOut
+                }
+                runCatching { track?.write(stereoPcm, 0, stereoPcm.size) }
+            }
+            runCatching { track?.stop(); track?.release() }
+        }, "BgAmbienceAudio").apply {
+            isDaemon = true
+            start()
+        }
+        mixerThread = thread
+    }
+
+    // ---- Offline procedural synthesis helpers ----
+
+    private fun lpfAlpha(cutoffHz: Double): Double {
+        val rc = 1.0 / (2.0 * PI * cutoffHz.coerceAtLeast(30.0))
+        val dt = 1.0 / sampleRate
+        return dt / (rc + dt)
+    }
+
+    private fun synthTone(f1: Float, f2: Float, dur: Float, vol: Float): ShortArray {
+        val len = (sampleRate * dur).toInt().coerceAtLeast(64)
+        val pcm = ShortArray(len)
+        var phase = 0.0
+        for (i in 0 until len) {
+            val t = i.toFloat() / len
+            val freq = f1 * (f2 / f1).toDouble().pow(t.toDouble())
+            phase += 2.0 * PI * freq / sampleRate
+            val env = (1f - t).coerceAtLeast(0f)
+            pcm[i] = (sin(phase) * vol * env * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthPistolShot(rng: Random): ShortArray {
+        val len = (sampleRate * 0.13f).toInt()
+        val pcm = ShortArray(len)
+        val aCrack = lpfAlpha(2900.0); val aBody = lpfAlpha(560.0)
+        var f1 = 0.0; var f2 = 0.0; var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aCrack * (w - f1); f2 += aBody * (w - f2)
+            ph += 2.0 * PI * (190.0 * exp(-t * 14.0) + 65.0) / sampleRate
+            val s = f1 * exp(-t * 22.0) * 0.72 + f2 * exp(-t * 12.0) * 0.55 + sin(ph) * exp(-t * 24.0) * 0.35
+            pcm[i] = (s * 0.78 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthSmgShot(rng: Random): ShortArray {
+        val len = (sampleRate * 0.095f).toInt()
+        val pcm = ShortArray(len)
+        val aCrack = lpfAlpha(3400.0); val aBody = lpfAlpha(820.0)
+        var f1 = 0.0; var f2 = 0.0; var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aCrack * (w - f1); f2 += aBody * (w - f2)
+            ph += 2.0 * PI * (240.0 * exp(-t * 18.0) + 95.0) / sampleRate
+            val bolt = if (i in (sampleRate * 0.035f).toInt()..(sampleRate * 0.048f).toInt()) w * 0.28 else 0.0
+            val s = f1 * exp(-t * 26.0) * 0.70 + f2 * exp(-t * 15.0) * 0.48 + sin(ph) * exp(-t * 28.0) * 0.28 + bolt
+            pcm[i] = (s * 0.72 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthShotgunShot(rng: Random): ShortArray {
+        val len = (sampleRate * 0.36f).toInt()
+        val pcm = ShortArray(len)
+        val aBlast = lpfAlpha(1250.0); val aSub = lpfAlpha(210.0)
+        var f1 = 0.0; var f2 = 0.0; var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aBlast * (w - f1); f2 += aSub * (w - f2)
+            ph += 2.0 * PI * (120.0 * exp(-t * 9.0) + 38.0) / sampleRate
+            val s = (f1 * exp(-t * 8.5) * 0.92 + f2 * exp(-t * 5.2) * 1.15 + sin(ph) * exp(-t * 10.0) * 0.55)
+            val tail = if (i in (sampleRate * 0.24f).toInt()..(sampleRate * 0.27f).toInt()) f1 * 0.25 else 0.0
+            pcm[i] = ((s + tail) * 0.88 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthRifleShot(rng: Random): ShortArray {
+        val len = (sampleRate * 0.19f).toInt()
+        val pcm = ShortArray(len)
+        val aCrack = lpfAlpha(2600.0); val aPunch = lpfAlpha(420.0)
+        var f1 = 0.0; var f2 = 0.0; var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aCrack * (w - f1); f2 += aPunch * (w - f2)
+            ph += 2.0 * PI * (165.0 * exp(-t * 12.0) + 52.0) / sampleRate
+            val s = f1 * exp(-t * 15.0) * 0.84 + f2 * exp(-t * 8.5) * 0.78 + sin(ph) * exp(-t * 18.0) * 0.42
+            pcm[i] = (s * 0.82 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthSniperShot(rng: Random): ShortArray {
+        val len = (sampleRate * 0.52f).toInt()
+        val pcm = ShortArray(len)
+        val aCrack = lpfAlpha(3600.0); val aBoom = lpfAlpha(240.0); val aEcho = lpfAlpha(720.0)
+        var f1 = 0.0; var f2 = 0.0; var f3 = 0.0; var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aCrack * (w - f1); f2 += aBoom * (w - f2); f3 += aEcho * (w - f3)
+            ph += 2.0 * PI * (145.0 * exp(-t * 7.5) + 34.0) / sampleRate
+            val crack = f1 * exp(-t * 28.0) * 1.05
+            val boom = f2 * exp(-t * 5.0) * 1.15 + sin(ph) * exp(-t * 9.0) * 0.62
+            val echo = f3 * exp(-((t - 0.28).coerceAtLeast(0.0)) * 5.5) * (if (t > 0.14) 0.36 else 0.0)
+            pcm[i] = ((crack + boom + echo) * 0.90 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthStepGrass(rng: Random, pitch: Float): ShortArray {
+        val len = (sampleRate * 0.095f).toInt()
+        val pcm = ShortArray(len)
+        val a = lpfAlpha(620.0 * pitch)
+        var f = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val env = sin(t * PI).pow(1.4) * exp(-t * 3.8)
+            f += a * ((rng.nextFloat() * 2.0 - 1.0) - f)
+            pcm[i] = (f * env * 0.72 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthStepRoad(rng: Random, pitch: Float): ShortArray {
+        val len = (sampleRate * 0.068f).toInt()
+        val pcm = ShortArray(len)
+        val aHi = lpfAlpha(2100.0 * pitch); val aLo = lpfAlpha(420.0 * pitch)
+        var f1 = 0.0; var f2 = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aHi * (w - f1); f2 += aLo * (w - f2)
+            val s = (f1 - f2) * exp(-t * 18.0) * 0.75 + f2 * exp(-t * 14.0) * 0.45
+            pcm[i] = (s * 0.65 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthStepIndoor(rng: Random, pitch: Float): ShortArray {
+        val len = (sampleRate * 0.11f).toInt()
+        val pcm = ShortArray(len)
+        var ph = 0.0; var f = 0.0; val a = lpfAlpha(340.0 * pitch)
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            ph += 2.0 * PI * (115.0 * pitch * exp(-t * 9.0) + 58.0) / sampleRate
+            f += a * ((rng.nextFloat() * 2.0 - 1.0) - f)
+            val s = sin(ph) * exp(-t * 16.0) * 0.55 + f * exp(-t * 11.0) * 0.52
+            pcm[i] = (s * 0.68 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthReloadStart(rng: Random): ShortArray {
+        val partA = synthTone(520f, 300f, 0.05f, 0.24f)
+        val scratch = ShortArray((sampleRate * 0.05f).toInt())
+        val a = lpfAlpha(1800.0); var f = 0.0
+        for (i in scratch.indices) {
+            val t = i.toDouble() / scratch.size
+            f += a * ((rng.nextFloat() * 2.0 - 1.0) - f)
+            scratch[i] = (f * exp(-t * 8.0) * 0.24 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return concat(partA, ShortArray((sampleRate * 0.02f).toInt()), scratch)
+    }
+
+    private fun synthReloadDone(rng: Random): ShortArray {
+        val click1 = synthTone(620f, 920f, 0.042f, 0.28f)
+        val gap = ShortArray((sampleRate * 0.045f).toInt())
+        val rack = ShortArray((sampleRate * 0.075f).toInt())
+        var f = 0.0; val a = lpfAlpha(2600.0)
+        for (i in rack.indices) {
+            val t = i.toDouble() / rack.size
+            f += a * ((rng.nextFloat() * 2.0 - 1.0) - f)
+            val chime = sin(2.0 * PI * 1180.0 * i / sampleRate) * 0.28
+            rack[i] = ((f * 0.42 + chime) * exp(-t * 10.0) * 0.65 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return concat(click1, gap, rack)
+    }
+
+    private fun synthEmptyMag(rng: Random): ShortArray {
+        val len = (sampleRate * 0.045f).toInt()
+        val pcm = ShortArray(len)
+        var f = 0.0; val a = lpfAlpha(3900.0)
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            f += a * ((rng.nextFloat() * 2.0 - 1.0) - f)
+            val s = f * exp(-t * 36.0) * 0.42 + sin(2.0 * PI * 2100.0 * i / sampleRate) * exp(-t * 42.0) * 0.28
+            pcm[i] = (s * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthHitBody(rng: Random): ShortArray {
+        val len = (sampleRate * 0.06f).toInt()
+        val pcm = ShortArray(len)
+        var f = 0.0; val a = lpfAlpha(900.0)
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            f += a * ((rng.nextFloat() * 2.0 - 1.0) - f)
+            val s = f * exp(-t * 20.0) * 0.42 + sin(2.0 * PI * (1200.0 - 520.0 * t) * i / sampleRate) * exp(-t * 22.0) * 0.22
+            pcm[i] = (s * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthHitHead(): ShortArray = synthTone(2150f, 1480f, 0.085f, 0.34f)
+
+    private fun synthHitKill(): ShortArray {
+        val a = synthTone(980f, 1480f, 0.07f, 0.30f)
+        val b = synthTone(1480f, 2100f, 0.11f, 0.32f)
+        return concat(a, ShortArray((sampleRate * 0.015f).toInt()), b)
+    }
+
+    private fun synthBulletImpact(rng: Random): ShortArray {
+        val len = (sampleRate * 0.085f).toInt()
+        val pcm = ShortArray(len)
+        var f = 0.0; val a = lpfAlpha(2300.0)
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            f += a * ((rng.nextFloat() * 2.0 - 1.0) - f)
+            val zip = sin(2.0 * PI * (2400.0 * exp(-t * 6.5)) * i / sampleRate) * 0.18
+            pcm[i] = ((f * 0.46 + zip) * exp(-t * 18.0) * 0.7 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthExplosion(rng: Random): ShortArray {
+        val len = (sampleRate * 0.65f).toInt()
+        val pcm = ShortArray(len)
+        val aSub = lpfAlpha(160.0); val aMid = lpfAlpha(620.0)
+        var f1 = 0.0; var f2 = 0.0; var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aSub * (w - f1); f2 += aMid * (w - f2)
+            ph += 2.0 * PI * (82.0 * exp(-t * 4.5) + 26.0) / sampleRate
+            val s = f1 * exp(-t * 3.8) * 1.15 + f2 * exp(-t * 6.2) * 0.68 + sin(ph) * exp(-t * 6.0) * 0.55
+            pcm[i] = (s * 0.88 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthVehicleCrash(rng: Random): ShortArray {
+        val len = (sampleRate * 0.30f).toInt()
+        val pcm = ShortArray(len)
+        val aLo = lpfAlpha(220.0); val aHi = lpfAlpha(1650.0)
+        var f1 = 0.0; var f2 = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aLo * (w - f1); f2 += aHi * (w - f2)
+            val s = f1 * exp(-t * 7.5) * 1.15 + (f2 - f1) * exp(-t * 14.0) * 0.65
+            pcm[i] = (s * 0.84 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthTireBrake(rng: Random): ShortArray {
+        val len = (sampleRate * 0.32f).toInt()
+        val pcm = ShortArray(len)
+        val aLo = lpfAlpha(900.0); val aHi = lpfAlpha(2350.0)
+        var f1 = 0.0; var f2 = 0.0; var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val env = sin(t * PI).pow(0.75)
+            val w = rng.nextFloat() * 2.0 - 1.0
+            f1 += aLo * (w - f1); f2 += aHi * (w - f2)
+            ph += 2.0 * PI * (1120.0 + sin(t * 28.0) * 85.0) / sampleRate
+            val s = ((f2 - f1) * 0.55 + sin(ph) * 0.22) * env * 0.52
+            pcm[i] = (s * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthParachuteOpen(rng: Random): ShortArray {
+        val len = (sampleRate * 0.56f).toInt()
+        val pcm = ShortArray(len)
+        val a = lpfAlpha(780.0); var f = 0.0; var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val env = (1.0 - exp(-t * 22.0)) * exp(-t * 3.8)
+            f += a * ((rng.nextFloat() * 2.0 - 1.0) - f)
+            ph += 2.0 * PI * (98.0 * exp(-t * 5.0) + 42.0) / sampleRate
+            val s = (f * 1.45 + sin(ph) * 0.42) * env * 0.85
+            pcm[i] = (s * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun synthStormSiren(): ShortArray {
+        val len = (sampleRate * 1.35f).toInt()
+        val pcm = ShortArray(len)
+        var ph = 0.0
+        for (i in 0 until len) {
+            val t = i.toDouble() / len
+            val env = min(1.0, t * 8.0) * min(1.0, (1.0 - t) * 5.0)
+            val sweep = 360.0 + 190.0 * sin(t * PI * 2.0 - PI * 0.5)
+            ph += 2.0 * PI * sweep / sampleRate
+            val s = (sin(ph) * 0.55 + sin(ph * 2.0) * 0.16) * env * 0.42
+            pcm[i] = (s * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return pcm
+    }
+
+    private fun concat(vararg arrays: ShortArray): ShortArray {
+        val total = arrays.sumOf { it.size }
+        val out = ShortArray(total)
+        var off = 0
+        for (arr in arrays) {
+            System.arraycopy(arr, 0, out, off, arr.size)
+            off += arr.size
+        }
+        return out
     }
 
     private fun haptic(durationMs: Long, amplitude: Int) {
@@ -194,127 +811,35 @@ class SoundEngine(context: Context) {
         }
     }
 
-    @Volatile
-    private var engineActive: Boolean = false
-    @Volatile
-    private var engineSpeedRatio: Float = 0f
-    @Volatile
-    private var engineKind: Int = 0 // 0=Maruti, 1=Buggy, 2=XL100 moped
-    @Volatile
-    private var released: Boolean = false
-    private var engineThread: Thread? = null
-
-    fun updateEngineSound(active: Boolean, speedRatio: Float, kindIndex: Int) {
-        engineActive = active && enabled && !released
-        engineSpeedRatio = speedRatio.coerceIn(0f, 1.25f)
-        engineKind = kindIndex
-        if (engineActive && engineThread == null) {
-            startEngineLoop()
-        }
-    }
-
-    @Synchronized
-    private fun startEngineLoop() {
-        if (engineThread != null || released) return
-        val thread = Thread({
-            var track: AudioTrack? = null
-            val bufSamples = 1024
-            val pcm = ShortArray(bufSamples)
-            var phase1 = 0.0
-            var phase2 = 0.0
-            var lpf = 0.0
-            while (!released) {
-                if (!engineActive || !enabled) {
-                    if (track != null) {
-                        runCatching {
-                            track?.pause()
-                            track?.flush()
-                        }
-                    }
-                    try {
-                        Thread.sleep(60L)
-                    } catch (_: InterruptedException) {
-                        break
-                    }
-                    continue
-                }
-                if (track == null) {
-                    track = runCatching {
-                        val minBuf = AudioTrack.getMinBufferSize(
-                            sampleRate,
-                            AudioFormat.CHANNEL_OUT_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT,
-                        ).coerceAtLeast(bufSamples * 4)
-                        AudioTrack.Builder()
-                            .setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_GAME)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                            )
-                            .setAudioFormat(
-                                AudioFormat.Builder()
-                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                    .setSampleRate(sampleRate)
-                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                    .build()
-                            )
-                            .setBufferSizeInBytes(minBuf)
-                            .setTransferMode(AudioTrack.MODE_STREAM)
-                            .build()
-                            .also { it.play() }
-                    }.getOrNull()
-                    if (track == null) {
-                        try { Thread.sleep(150L) } catch (_: InterruptedException) { break }
-                        continue
-                    }
-                } else if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                    runCatching { track?.play() }
-                }
-
-                val sr = engineSpeedRatio
-                val baseHz = when (engineKind) {
-                    2 -> 56.0 + sr * 112.0  // lighter higher-pitched moped
-                    1 -> 44.0 + sr * 98.0   // punchy buggy boxer rumble
-                    else -> 40.0 + sr * 82.0 // hatchback 4-cylinder hum
-                }
-                val cutoff = when (engineKind) {
-                    2 -> 420.0 + sr * 480.0
-                    1 -> 340.0 + sr * 420.0
-                    else -> 280.0 + sr * 340.0
-                }
-                val alpha = (1.0 / sampleRate) / ((1.0 / (2.0 * PI * cutoff)) + (1.0 / sampleRate))
-                val vol = (0.045 + sr * 0.055).coerceAtMost(0.11)
-                for (i in 0 until bufSamples) {
-                    phase1 += (2.0 * PI * baseHz) / sampleRate
-                    phase2 += (2.0 * PI * baseHz * 1.98) / sampleRate
-                    if (phase1 > 2.0 * PI) phase1 -= 2.0 * PI
-                    if (phase2 > 2.0 * PI) phase2 -= 2.0 * PI
-                    val pulse = sin(phase1) * 0.65 + sin(phase2) * 0.35
-                    val rasp = (Random.nextFloat() * 2f - 1f) * 0.22
-                    val raw = pulse + rasp
-                    lpf += alpha * (raw - lpf)
-                    val s = (lpf * vol * 32767.0).toInt().coerceIn(-32767, 32767)
-                    pcm[i] = s.toShort()
-                }
-                runCatching { track?.write(pcm, 0, bufSamples) }
-            }
-            runCatching {
-                track?.stop()
-                track?.release()
-            }
-        }, "BgEngineAudio").apply {
-            isDaemon = true
-            start()
-        }
-        engineThread = thread
-    }
-
     fun release() {
         released = true
         engineActive = false
-        engineThread?.interrupt()
-        engineThread = null
+        planeGain = 0f
+        fallWindGain = 0f
+        stormWindGain = 0f
+        mixerThread?.interrupt()
+        mixerThread = null
         executor.shutdownNow()
+    }
+
+    companion object {
+        const val MAX_CONCURRENT_SFX = 6
+
+        fun spatialize(
+            listenerX: Float,
+            listenerY: Float,
+            listenerAng: Float,
+            srcX: Float,
+            srcY: Float,
+            maxDist: Float,
+        ): SpatialAudio {
+            val d = hypot(srcX - listenerX, srcY - listenerY)
+            if (d >= maxDist) return SpatialAudio(0f, 0f)
+            val norm = (d / max(1f, maxDist)).coerceIn(0f, 1f)
+            val gain = (1f - norm) * (1f - norm * 0.55f)
+            val angTo = atan2(srcY - listenerY, srcX - listenerX)
+            val pan = sin(angTo - listenerAng).coerceIn(-1f, 1f)
+            return SpatialAudio(gain.coerceIn(0f, 1f), pan)
+        }
     }
 }

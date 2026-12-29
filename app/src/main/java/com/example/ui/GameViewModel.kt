@@ -190,6 +190,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addLookDelta(dx: Float, dy: Float) = engine.addLookDelta(dx, dy)
 
+    fun unlockAudio() = engine.unlockAudio()
+
     fun dismissTutorial() {
         engine.dismissTutorial()
         _hud.value = engine.snapshot()

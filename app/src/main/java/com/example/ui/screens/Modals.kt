@@ -271,6 +271,9 @@ fun SettingsModal(
     var sensPct by remember(config) { mutableFloatStateOf((config.sens * 100f).roundToInt().toFloat()) }
     var hudPct by remember(config) { mutableFloatStateOf((config.hudScale * 100f).roundToInt().toFloat()) }
     var snd by remember(config) { mutableStateOf(config.snd) }
+    var masterPct by remember(config) { mutableFloatStateOf((config.masterVol * 100f).roundToInt().toFloat()) }
+    var sfxPct by remember(config) { mutableFloatStateOf((config.sfxVol * 100f).roundToInt().toFloat()) }
+    var ambientPct by remember(config) { mutableFloatStateOf((config.ambientVol * 100f).roundToInt().toFloat()) }
     var aim by remember(config) { mutableStateOf(config.aimAssist) }
     var gfx by remember(config) { mutableStateOf(config.graphicsQuality) }
 
@@ -362,23 +365,77 @@ fun SettingsModal(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ModalButton(
-                        label = stringResource(if (snd) R.string.sfx_on else R.string.sfx_off),
-                        selected = snd,
-                        modifier = Modifier.weight(1f),
-                        testTag = "settings_sfx_toggle",
-                        onClick = { snd = !snd },
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.label_audio),
+                        color = Muted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
                     )
-                    ModalButton(
-                        label = stringResource(if (aim) R.string.aim_on else R.string.aim_off),
-                        selected = aim,
-                        modifier = Modifier.weight(1f),
-                        testTag = "settings_aim_toggle",
-                        onClick = { aim = !aim },
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ModalButton(
+                            label = stringResource(if (snd) R.string.btn_mute_audio else R.string.btn_unmute_audio),
+                            selected = !snd,
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_sfx_toggle",
+                            onClick = { snd = !snd },
+                        )
+                        ModalButton(
+                            label = stringResource(if (aim) R.string.aim_on else R.string.aim_off),
+                            selected = aim,
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_aim_toggle",
+                            onClick = { aim = !aim },
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.label_master_vol_fmt, masterPct.roundToInt()),
+                        color = Muted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                    )
+                    Slider(
+                        value = masterPct,
+                        onValueChange = { masterPct = it },
+                        valueRange = 0f..100f,
+                        enabled = snd,
+                        colors = SliderDefaults.colors(thumbColor = Amber, activeTrackColor = Amber),
+                        modifier = Modifier.testTag("settings_master_vol"),
+                    )
+                    Text(
+                        text = stringResource(R.string.label_sfx_vol_fmt, sfxPct.roundToInt()),
+                        color = Muted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                    )
+                    Slider(
+                        value = sfxPct,
+                        onValueChange = { sfxPct = it },
+                        valueRange = 0f..100f,
+                        enabled = snd,
+                        colors = SliderDefaults.colors(thumbColor = Amber, activeTrackColor = Amber),
+                        modifier = Modifier.testTag("settings_sfx_vol"),
+                    )
+                    Text(
+                        text = stringResource(R.string.label_ambient_vol_fmt, ambientPct.roundToInt()),
+                        color = Muted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                    )
+                    Slider(
+                        value = ambientPct,
+                        onValueChange = { ambientPct = it },
+                        valueRange = 0f..100f,
+                        enabled = snd,
+                        colors = SliderDefaults.colors(thumbColor = Amber, activeTrackColor = Amber),
+                        modifier = Modifier.testTag("settings_ambient_vol"),
                     )
                 }
 
@@ -436,6 +493,9 @@ fun SettingsModal(
                                     sens = sensPct / 100f,
                                     hudScale = hudPct / 100f,
                                     snd = snd,
+                                    masterVol = masterPct / 100f,
+                                    sfxVol = sfxPct / 100f,
+                                    ambientVol = ambientPct / 100f,
                                     aimAssist = aim,
                                     graphicsQuality = gfx,
                                 )

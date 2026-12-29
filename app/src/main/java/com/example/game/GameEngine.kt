@@ -17,7 +17,9 @@ class GameEngine(
 ) {
     val lock = Any()
 
-    var config: GameConfig = preferences.loadConfig().also { soundEngine.enabled = it.snd }
+    var config: GameConfig = preferences.loadConfig().also {
+        soundEngine.applyVolumes(it.snd, it.masterVol, it.sfxVol, it.ambientVol)
+    }
         private set
     var stats: LifetimeStats = preferences.loadStats()
         private set
@@ -158,6 +160,26 @@ class GameEngine(
             abs(x - GameConst.ROAD_BIKRAMGANJ_X) < hMain ||
             abs(x - GameConst.ROAD_GORARI_X) < hSub
     }
+
+    fun surfaceAt(x: Float, y: Float, py: Float): SurfaceType {
+        for (h in houses) {
+            if (x > h.x + 2f && x < h.x + h.w - 2f &&
+                y > h.y + 2f && y < h.y + h.h - 2f &&
+                py < h.baseY + GameConst.ROOF_HEIGHT - 8f
+            ) return SurfaceType.INDOORS
+        }
+        for (hut in huts) {
+            if (x > hut.x + 2f && x < hut.x + hut.w - 2f &&
+                y > hut.y + 2f && y < hut.y + hut.h - 2f &&
+                py < hut.baseY + hut.height - 6f
+            ) return SurfaceType.INDOORS
+        }
+        return if (isRoad(x, y, 2f)) SurfaceType.ROAD else SurfaceType.GRASS
+    }
+
+    private var stormWarnPlayed: Boolean = false
+
+    fun unlockAudio() = soundEngine.unlock()
 
     private fun blocked(x: Float, y: Float, pad: Float): Boolean {
         for (o in houses) {
@@ -779,7 +801,7 @@ class GameEngine(
         )
         synchronized(lock) {
             config = clean
-            soundEngine.enabled = clean.snd
+            soundEngine.applyVolumes(clean.snd, clean.masterVol, clean.sfxVol, clean.ambientVol)
             preferences.saveConfig(clean)
             settingsOpen = false
         }
@@ -1033,7 +1055,7 @@ class GameEngine(
         if (p.parachuting) {
             if (!p.parachuteOpen) {
                 p.parachuteOpen = true
-                soundEngine.playTone(190f, 420f, 0.12f, 0.10f)
+                soundEngine.playParachuteOpen()
                 showToast("CHUTE OPENED")
             }
             return@synchronized
@@ -1166,7 +1188,7 @@ class GameEngine(
         if (p.reloadMsLeft > 0f || p.mag[w.id] >= w.magSize || p.reserveAmmo <= 0) return
         p.reloadMsLeft = w.reloadMs
         if (p.isPlayer) {
-            soundEngine.playTone(320f, 620f, 0.08f, 0.08f)
+            soundEngine.playReloadStart()
             showToast("RELOADING...")
         }
     }
@@ -1563,7 +1585,14 @@ class GameEngine(
 
     private fun fireWeapon(p: Combatant, rawAng: Float, rawPitch: Float) {
         val w = p.currentWeapon()
-        if (p.mag[w.id] <= 0) { startReload(p); return }
+        if (p.mag[w.id] <= 0) {
+            if (p.reserveAmmo > 0) {
+                startReload(p)
+            } else if (p.isPlayer) {
+                soundEngine.playEmptyMag()
+            }
+            return
+        }
         p.mag[w.id]--
         p.muzzleFlash = 0.065f
         p.recoilAnim = 1.0f
@@ -1614,7 +1643,7 @@ class GameEngine(
             )
         }
         if (p.isPlayer) {
-            soundEngine.playShot(w.id)
+            soundEngine.playShot(w.id, 0f, 1f)
             val isHeavy = w.id == 4 || w.id == 2
             spread = min(1.3f, spread + if (w.id == 2) 0.9f else 0.4f)
             shake = min(7.5f, shake + w.kick * if (isHeavy) 58f else 38f)
@@ -1624,6 +1653,14 @@ class GameEngine(
             recoilPending = (recoilPending + (newPitch - p.pitch)).coerceAtMost(0.16f)
             p.pitch = newPitch
             if (p.mag[w.id] == 0 && p.reserveAmmo > 0) startReload(p)
+        } else {
+            val listener = player
+            if (listener != null && !listener.dead) {
+                val sp = SoundEngine.spatialize(listener.x, listener.y, listener.ang, p.x, p.y, 1450f)
+                if (sp.gain > 0.04f) {
+                    soundEngine.playShot(w.id, sp.pan, sp.gain * 0.72f)
+                }
+            }
         }
     }
 
@@ -1760,6 +1797,8 @@ class GameEngine(
         phase = if (won) GamePhase.WIN else GamePhase.LOSE
         firing = false; scoped = false; joyActive = false; moveX = 0f; moveY = 0f
         soundEngine.updateEngineSound(false, 0f, 0)
+        soundEngine.updateAmbience(0f, 0f, 0f, 0.3f, 0f)
+        stormWarnPlayed = false
         val rank = if (won) 1 else (alive + 1).coerceIn(1, GameConst.NUM_PLAYERS)
         val isNewBest = stats.bestRank == 0 || rank < stats.bestRank
         stats = LifetimeStats(
@@ -1856,6 +1895,7 @@ class GameEngine(
 
         if (phase != GamePhase.PLAY || settingsOpen) {
             soundEngine.updateEngineSound(false, 0f, 0)
+            soundEngine.updateAmbience(0f, 0f, 0f, 0.3f, 0f)
             return@synchronized
         }
         val p = player ?: return@synchronized
@@ -1884,12 +1924,18 @@ class GameEngine(
 
         // Storm zone progression
         zone.timer += dt
+        if (!zone.shrinking && zone.timer >= GameConst.ZONE_HOLD - 10f && !stormWarnPlayed) {
+            stormWarnPlayed = true
+            soundEngine.playStormSiren()
+        }
         if (!zone.shrinking && zone.timer >= GameConst.ZONE_HOLD) {
             zone.shrinking = true
             zone.timer = 0f
             zone.fromR = zone.r
             zone.fromX = zone.x
             zone.fromY = zone.y
+            stormWarnPlayed = true
+            soundEngine.playStormSiren()
             showBanner("STORM CLOSING IN!")
         } else if (zone.shrinking) {
             val zt = (zone.timer / GameConst.ZONE_SHRINK).coerceIn(0f, 1f)
@@ -1898,6 +1944,7 @@ class GameEngine(
             zone.y = zone.fromY + (zone.nextY - zone.fromY) * zt
             if (zone.timer >= GameConst.ZONE_SHRINK) {
                 zone.shrinking = false
+                stormWarnPlayed = false
                 zone.timer = 0f
                 zone.phaseIndex = min(zone.phaseIndex + 1, GameConst.ZONE_RADII.lastIndex)
                 val nr = GameConst.ZONE_RADII[min(zone.phaseIndex + 1, GameConst.ZONE_RADII.lastIndex)]
@@ -2046,7 +2093,7 @@ class GameEngine(
                 val agl = max(0f, p.py - groundHere)
                 if (!p.parachuteOpen && agl <= 410f) {
                     p.parachuteOpen = true
-                    soundEngine.playTone(190f, 420f, 0.14f, 0.10f)
+                    soundEngine.playParachuteOpen()
                     showToast("CHUTE OPENED · FLARE ON LAND")
                 }
                 val targetChute = if (p.parachuteOpen) 1f else 0f
@@ -2117,7 +2164,7 @@ class GameEngine(
                     p.landImpact = 1.0f
                     shake = max(shake, 1.6f)
                     burst(p.x, p.y, safeFl + 4f, 12, 0.72f, 0.65f, 0.50f, 75f, soft = true, grow = 18f)
-                    soundEngine.playFootstep(0f, 0.14f)
+                    soundEngine.playFootstep(0f, 0.14f, surfaceAt(p.x, p.y, safeFl))
                     showToast("TOUCHDOWN!")
                 }
             } else if (v != null) {
@@ -2156,6 +2203,9 @@ class GameEngine(
                 }
                 val spdRatio = (abs(v.speed) / v.kind.maxSpeed).coerceIn(0f, 1.2f)
                 soundEngine.updateEngineSound(true, spdRatio, engineKindIdx)
+                if (abs(v.speed) > 130f && ((v.speed > 0f && th < -0.25f) || (v.speed < 0f && th > 0.25f))) {
+                    soundEngine.playVehicleBrake(spdRatio)
+                }
                 val dustChance = if (config.graphicsQuality == GraphicsQuality.LOW) 0.22f else 0.52f
                 if (abs(v.speed) > 55f && Random.nextFloat() < dustChance) {
                     val rx = -fy; val rz = fx
@@ -2225,7 +2275,7 @@ class GameEngine(
                             if (config.graphicsQuality != GraphicsQuality.LOW && particles.size < 160) {
                                 burst(p.x, p.y, fl + 3f, if (imp > 0.7f) 8 else 5, 0.72f, 0.66f, 0.54f, 48f * imp, soft = true, grow = 15f)
                             }
-                            soundEngine.playFootstep(0f, 0.08f + imp * 0.06f)
+                            soundEngine.playFootstep(0f, 0.08f + imp * 0.06f, surfaceAt(p.x, p.y, fl))
                         }
                         p.py = fl
                         p.vy = 0f
@@ -2250,7 +2300,7 @@ class GameEngine(
                 if (moveLen > 0.15f && p.py <= fl + 2f && stepCycle != p.lastStepCycle) {
                     p.lastStepCycle = stepCycle
                     val stepVol = when { crouch -> 0.03f; sprinting -> 0.085f; else -> 0.055f }
-                    soundEngine.playFootstep(0f, stepVol)
+                    soundEngine.playFootstep(0f, stepVol, surfaceAt(p.x, p.y, fl))
                     if (!crouch && config.graphicsQuality != GraphicsQuality.LOW && particles.size < 160) {
                         val side = if (stepCycle % 2 == 0) 4.5f else -4.5f
                         val px = p.x - sin(p.ang) * side
@@ -2274,6 +2324,47 @@ class GameEngine(
                 }
             }
             distTraveled += hypot(p.x - ox, p.y - oy)
+        }
+
+        // Continuous stereo ambience (airplane flyover/cabin, free-fall wind, storm wall wind)
+        run {
+            val plnGain: Float
+            val plnPan: Float
+            if (p.inPlane) {
+                plnGain = 0.85f
+                plnPan = 0f
+            } else if (plane.active) {
+                val sp = SoundEngine.spatialize(p.x, p.y, p.ang, plane.x, plane.y, 3800f)
+                plnGain = sp.gain * 0.78f
+                plnPan = sp.pan
+            } else {
+                plnGain = 0f
+                plnPan = 0f
+            }
+            val windGain: Float
+            val windBright: Float
+            if (p.parachuting) {
+                val fallSpd = abs(p.vy)
+                if (p.parachuteOpen) {
+                    windGain = (0.18f + (fallSpd / 85f) * 0.22f).coerceIn(0.16f, 0.42f)
+                    windBright = 0.34f
+                } else {
+                    val norm = ((fallSpd - 30f) / 90f).coerceIn(0f, 1f)
+                    windGain = 0.28f + norm * 0.68f
+                    windBright = 0.45f + norm * 0.55f
+                }
+            } else {
+                windGain = 0f
+                windBright = 0.3f
+            }
+            val distFromZone = hypot(p.x - zone.x, p.y - zone.y) - zone.r
+            val stormGain = when {
+                p.inPlane -> 0f
+                distFromZone > 0f -> (0.58f + (distFromZone / 900f) * 0.42f).coerceIn(0.58f, 1.0f)
+                distFromZone > -420f -> ((distFromZone + 420f) / 420f) * 0.34f
+                else -> 0f
+            }
+            soundEngine.updateAmbience(plnGain, plnPan, windGain, windBright, stormGain)
         }
 
         // Bot AI
@@ -2391,13 +2482,11 @@ class GameEngine(
             if (bMove > 0.2f && !p.dead && botStepCd <= 0f) {
                 val bStep = (b.stepPhase / 3.14159f).toInt()
                 val dp = hypot(b.x - p.x, b.y - p.y)
-                if (bStep != b.lastStepCycle && dp < 340f) {
+                if (bStep != b.lastStepCycle && dp < 420f) {
                     b.lastStepCycle = bStep
-                    val angTo = atan2(b.y - p.y, b.x - p.x)
-                    val pan = sin(angTo - p.ang).coerceIn(-1f, 1f)
-                    val vol = (1f - dp / 340f).coerceIn(0f, 1f) * 0.11f
-                    soundEngine.playFootstep(pan, vol)
-                    botStepCd = 0.28f
+                    val sp = SoundEngine.spatialize(p.x, p.y, p.ang, b.x, b.y, 420f)
+                    soundEngine.playFootstep(sp.pan, sp.gain * 0.14f, surfaceAt(b.x, b.y, b.py))
+                    botStepCd = 0.24f
                 }
             }
         }
@@ -2492,11 +2581,15 @@ class GameEngine(
                 if (bu.z < groundZ) {
                     burst(bu.x, bu.y, groundZ + 2f, 3, 0.66f, 0.58f, 0.44f, 60f, soft = true, grow = 18f)
                     burst(bu.x, bu.y, groundZ + 3f, 2, 1.0f, 0.80f, 0.34f, 135f, soft = false)
+                    val sp = SoundEngine.spatialize(p.x, p.y, p.ang, bu.x, bu.y, 520f)
+                    if (sp.gain > 0.08f) soundEngine.playBulletImpact(sp.pan, sp.gain * 0.52f)
                     gone = true
                 } else if (hitsSolid(bu.x, bu.y, bu.z)) {
                     // Bullet impact sparks + soft concrete/dust smoke puff
                     burst(bu.x - dx * 0.4f, bu.y - dy * 0.4f, bu.z - dz * 0.4f, 4, 1.0f, 0.78f, 0.28f, 155f, soft = false)
                     burst(bu.x - dx * 0.5f, bu.y - dy * 0.5f, bu.z - dz * 0.5f, 3, 0.74f, 0.72f, 0.68f, 42f, soft = true, grow = 22f)
+                    val sp = SoundEngine.spatialize(p.x, p.y, p.ang, bu.x, bu.y, 520f)
+                    if (sp.gain > 0.08f) soundEngine.playBulletImpact(sp.pan, sp.gain * 0.68f)
                     gone = true
                 }
             }
@@ -2537,7 +2630,8 @@ class GameEngine(
                 gr.vy *= 0.65f
             }
             if (gr.fuse <= 0f) {
-                soundEngine.playBoom()
+                val sp = SoundEngine.spatialize(p.x, p.y, p.ang, gr.x, gr.y, 1100f)
+                soundEngine.playBoom(sp.pan, max(0.18f, sp.gain))
                 burst(gr.x, gr.y, gr.z + 8f, 26, 1f, 0.56f, 0.14f, 220f)
                 burst(gr.x, gr.y, gr.z + 14f, 16, 0.35f, 0.32f, 0.30f, 120f)
                 for (gq in players) {

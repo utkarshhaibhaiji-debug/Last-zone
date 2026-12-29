@@ -129,6 +129,8 @@ data class HudLayout(
     )
 }
 
+enum class SurfaceType { GRASS, ROAD, INDOORS }
+
 data class GameConfig(
     val name: String = "GHOST_01",
     val diff: Difficulty = Difficulty.NORMAL,
@@ -136,6 +138,9 @@ data class GameConfig(
     val sens: Float = 1.0f,
     val hudScale: Float = 1.0f,
     val snd: Boolean = true,
+    val masterVol: Float = 1.0f,
+    val sfxVol: Float = 1.0f,
+    val ambientVol: Float = 0.75f,
     val aimAssist: Boolean = true,
     val graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
     val hudLayout: HudLayout = HudLayout(),

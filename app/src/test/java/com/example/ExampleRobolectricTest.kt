@@ -390,4 +390,50 @@ class ExampleRobolectricTest {
         assertEquals("addLookDelta must be blocked while HUD editor is open", angEditing, p.ang, 0.0001f)
         engine.setHudEditorOpen(false)
     }
+
+    @Test
+    fun `3d audio spatialization, surface detection, unlock, and volume prefs work`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.game.GamePreferences(context)
+        prefs.saveConfig(
+            com.example.game.GameConfig(
+                snd = false,
+                masterVol = 1.4f,
+                sfxVol = 0.65f,
+                ambientVol = -0.2f,
+            )
+        )
+        val loaded = prefs.loadConfig()
+        assertEquals(false, loaded.snd)
+        assertEquals(1.0f, loaded.masterVol, 0.001f)
+        assertEquals(0.65f, loaded.sfxVol, 0.001f)
+        assertEquals(0.0f, loaded.ambientVol, 0.001f)
+
+        // Spatialization checks: listener at origin facing +X (ang = 0f)
+        val right = com.example.game.SoundEngine.spatialize(0f, 0f, 0f, 0f, 200f, 1000f)
+        val left = com.example.game.SoundEngine.spatialize(0f, 0f, 0f, 0f, -200f, 1000f)
+        val far = com.example.game.SoundEngine.spatialize(0f, 0f, 0f, 1200f, 0f, 1000f)
+        assertTrue("Sound to the right should pan positive (${right.pan})", right.pan > 0.9f)
+        assertTrue("Sound to the left should pan negative (${left.pan})", left.pan < -0.9f)
+        assertTrue("Nearby sound should have positive gain (${right.gain})", right.gain > 0.5f)
+        assertEquals("Sound beyond maxDist must be silent", 0f, far.gain, 0.0001f)
+
+        // First-tap unlock & voice cap check
+        val snd = com.example.game.SoundEngine(context)
+        assertTrue("Audio should wait for first tap before unlocking", !snd.unlocked)
+        snd.unlock()
+        assertTrue("Audio should unlock after first tap", snd.unlocked)
+        assertEquals("Max concurrent SFX should stay capped for mid-range phones", 6, com.example.game.SoundEngine.MAX_CONCURRENT_SFX)
+
+        // Surface detection: road vs grass vs indoors
+        val engine = GameEngine(prefs, snd)
+        val roadSurface = engine.surfaceAt(5200f, com.example.game.GameConst.ROAD_EW_Y, com.example.game.terrainHeight(5200f, com.example.game.GameConst.ROAD_EW_Y))
+        assertEquals("Highway surface should be ROAD", com.example.game.SurfaceType.ROAD, roadSurface)
+        val grassSurface = engine.surfaceAt(500f, 500f, com.example.game.terrainHeight(500f, 500f))
+        assertEquals("Open field should be GRASS", com.example.game.SurfaceType.GRASS, grassSurface)
+        val h = engine.houses.first()
+        val indoorSurface = engine.surfaceAt(h.x + h.w * 0.5f, h.y + h.h * 0.5f, h.baseY + 8f)
+        assertEquals("Inside house should be INDOORS", com.example.game.SurfaceType.INDOORS, indoorSurface)
+        snd.release()
+    }
 }

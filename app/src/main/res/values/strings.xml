@@ -135,4 +135,10 @@
     <string name="hud_grp_utility">UTILITY</string>
     <string name="hud_grp_weapons">WEAPONS &amp; HP</string>
     <string name="cd_hud_editor_drag">Drag to reposition %1$s HUD group</string>
+    <string name="label_audio">AUDIO</string>
+    <string name="btn_mute_audio">MUTE</string>
+    <string name="btn_unmute_audio">UNMUTE</string>
+    <string name="label_master_vol_fmt">Master Volume: %1$d%%</string>
+    <string name="label_sfx_vol_fmt">SFX Volume: %1$d%%</string>
+    <string name="label_ambient_vol_fmt">Engine &amp; Wind: %1$d%%</string>
 </resources>
