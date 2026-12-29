@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.TextureView
 import com.example.game.GameEngine
 import com.example.game.GamePhase
+import com.example.game.GraphicsQuality
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -62,6 +63,7 @@ class GameSurfaceView(
             surfaceTexture = surface,
             initialWidth = width,
             initialHeight = height,
+            engine = engine,
             renderer = BattleGroundRenderer(engine),
             previousThread = prev,
         )
@@ -236,6 +238,7 @@ class GameSurfaceView(
         private val surfaceTexture: SurfaceTexture,
         initialWidth: Int,
         initialHeight: Int,
+        private val engine: GameEngine,
         private val renderer: BattleGroundRenderer,
         private val previousThread: EglRenderThread?,
     ) : Thread("BattleGroundGL") {
@@ -244,8 +247,11 @@ class GameSurfaceView(
         @Volatile private var running = true
         @Volatile private var paused = false
         @Volatile private var releaseSurfaceOnExit = false
+        private var rawWidth = initialWidth.coerceAtLeast(1)
+        private var rawHeight = initialHeight.coerceAtLeast(1)
         private var width = 1
         private var height = 1
+        private var lastQuality: GraphicsQuality = engine.config.graphicsQuality
         private var sizeDirty = true
 
         private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -253,14 +259,22 @@ class GameSurfaceView(
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
         init {
-            updateScaledDims(initialWidth, initialHeight)
+            updateScaledDims(initialWidth, initialHeight, lastQuality)
         }
 
-        private fun updateScaledDims(rawW: Int, rawH: Int) {
+        private fun maxAllowedForQuality(q: GraphicsQuality): Float = when (q) {
+            GraphicsQuality.LOW -> 960f
+            GraphicsQuality.MEDIUM -> 1280f
+            GraphicsQuality.HIGH -> 1600f
+        }
+
+        private fun updateScaledDims(rawW: Int, rawH: Int, quality: GraphicsQuality) {
             val safeW = rawW.coerceAtLeast(1)
             val safeH = rawH.coerceAtLeast(1)
+            rawWidth = safeW
+            rawHeight = safeH
             val maxDim = kotlin.math.max(safeW, safeH).toFloat()
-            val maxAllowed = 800f
+            val maxAllowed = maxAllowedForQuality(quality)
             if (maxDim > maxAllowed) {
                 val scale = maxAllowed / maxDim
                 width = (safeW * scale).toInt().coerceAtLeast(320)
@@ -275,7 +289,7 @@ class GameSurfaceView(
             synchronized(stateLock) {
                 val prevW = width
                 val prevH = height
-                updateScaledDims(w, h)
+                updateScaledDims(w, h, engine.config.graphicsQuality)
                 if (width != prevW || height != prevH) {
                     sizeDirty = true
                     stateLock.notifyAll()
@@ -346,6 +360,12 @@ class GameSurfaceView(
                             stateLock.wait(200L)
                         }
                         if (!running) return
+                        val curQ = engine.config.graphicsQuality
+                        if (curQ != lastQuality) {
+                            lastQuality = curQ
+                            updateScaledDims(rawWidth, rawHeight, curQ)
+                            sizeDirty = true
+                        }
                         if (sizeDirty) {
                             w = width
                             h = height
@@ -401,46 +421,64 @@ class GameSurfaceView(
             }
         }
 
-        private fun chooseConfig(): EGLConfig? {
-            val attempts = arrayOf(
-                intArrayOf(
+        private fun buildConfigAttempts(): Array<IntArray> {
+            fun cfg(r: Int, g: Int, b: Int, a: Int, depth: Int, samples: Int): IntArray {
+                val base = mutableListOf(
                     EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                    EGL14.EGL_RED_SIZE, 8,
-                    EGL14.EGL_GREEN_SIZE, 8,
-                    EGL14.EGL_BLUE_SIZE, 8,
-                    EGL14.EGL_ALPHA_SIZE, 8,
-                    EGL14.EGL_DEPTH_SIZE, 16,
-                    EGL14.EGL_NONE,
-                ),
-                intArrayOf(
-                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                    EGL14.EGL_RED_SIZE, 8,
-                    EGL14.EGL_GREEN_SIZE, 8,
-                    EGL14.EGL_BLUE_SIZE, 8,
-                    EGL14.EGL_DEPTH_SIZE, 16,
-                    EGL14.EGL_NONE,
-                ),
-                intArrayOf(
-                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                    EGL14.EGL_RED_SIZE, 5,
-                    EGL14.EGL_GREEN_SIZE, 6,
-                    EGL14.EGL_BLUE_SIZE, 5,
-                    EGL14.EGL_DEPTH_SIZE, 16,
-                    EGL14.EGL_NONE,
-                ),
-            )
-            val configs = arrayOfNulls<EGLConfig>(1)
-            val numConfigs = IntArray(1)
-            for (attribs in attempts) {
-                numConfigs[0] = 0
-                configs[0] = null
-                if (EGL14.eglChooseConfig(eglDisplay, attribs, 0, configs, 0, 1, numConfigs, 0) &&
-                    numConfigs[0] > 0 && configs[0] != null
-                ) {
-                    return configs[0]
+                    EGL14.EGL_RED_SIZE, r,
+                    EGL14.EGL_GREEN_SIZE, g,
+                    EGL14.EGL_BLUE_SIZE, b,
+                )
+                if (a > 0) {
+                    base.add(EGL14.EGL_ALPHA_SIZE); base.add(a)
                 }
+                base.add(EGL14.EGL_DEPTH_SIZE); base.add(depth)
+                if (samples > 0) {
+                    base.add(EGL14.EGL_SAMPLE_BUFFERS); base.add(1)
+                    base.add(EGL14.EGL_SAMPLES); base.add(samples)
+                }
+                base.add(EGL14.EGL_NONE)
+                return base.toIntArray()
             }
-            return null
+            return when (engine.config.graphicsQuality) {
+                GraphicsQuality.HIGH -> arrayOf(
+                    cfg(8, 8, 8, 8, 24, 4),
+                    cfg(8, 8, 8, 8, 24, 2),
+                    cfg(8, 8, 8, 8, 16, 4),
+                    cfg(8, 8, 8, 8, 16, 2),
+                    cfg(8, 8, 8, 8, 24, 0),
+                    cfg(8, 8, 8, 8, 16, 0),
+                    cfg(8, 8, 8, 0, 16, 0),
+                    cfg(5, 6, 5, 0, 16, 0),
+                )
+                GraphicsQuality.MEDIUM -> arrayOf(
+                    cfg(8, 8, 8, 8, 24, 2),
+                    cfg(8, 8, 8, 8, 16, 2),
+                    cfg(8, 8, 8, 8, 24, 0),
+                    cfg(8, 8, 8, 8, 16, 0),
+                    cfg(8, 8, 8, 0, 16, 0),
+                    cfg(5, 6, 5, 0, 16, 0),
+                )
+                GraphicsQuality.LOW -> arrayOf(
+                    cfg(8, 8, 8, 8, 24, 0),
+                    cfg(8, 8, 8, 8, 16, 0),
+                    cfg(8, 8, 8, 0, 16, 0),
+                    cfg(5, 6, 5, 0, 16, 0),
+                )
+            }
+        }
+
+        private fun cleanupPartialEgl() {
+            if (eglDisplay === EGL14.EGL_NO_DISPLAY) return
+            EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            if (eglSurface !== EGL14.EGL_NO_SURFACE) {
+                EGL14.eglDestroySurface(eglDisplay, eglSurface)
+                eglSurface = EGL14.EGL_NO_SURFACE
+            }
+            if (eglContext !== EGL14.EGL_NO_CONTEXT) {
+                EGL14.eglDestroyContext(eglDisplay, eglContext)
+                eglContext = EGL14.EGL_NO_CONTEXT
+            }
         }
 
         private fun initEgl(): Boolean {
@@ -455,29 +493,40 @@ class GameSurfaceView(
                 eglDisplay = EGL14.EGL_NO_DISPLAY
                 return false
             }
-            val config = chooseConfig()
-            if (config == null) {
-                Log.e(TAG, "eglChooseConfig failed for all fallback configs")
-                return false
-            }
             val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-            eglContext = EGL14.eglCreateContext(eglDisplay, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
-            if (eglContext === EGL14.EGL_NO_CONTEXT) {
-                Log.e(TAG, "eglCreateContext failed (err=0x${EGL14.eglGetError().toString(16)})")
-                return false
-            }
             val surfAttribs = intArrayOf(EGL14.EGL_NONE)
-            eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, config, surfaceTexture, surfAttribs, 0)
-            if (eglSurface === EGL14.EGL_NO_SURFACE) {
-                Log.e(TAG, "eglCreateWindowSurface failed (err=0x${EGL14.eglGetError().toString(16)})")
-                return false
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            for (attribs in buildConfigAttempts()) {
+                numConfigs[0] = 0
+                configs[0] = null
+                if (!EGL14.eglChooseConfig(eglDisplay, attribs, 0, configs, 0, 1, numConfigs, 0) ||
+                    numConfigs[0] <= 0 || configs[0] == null
+                ) {
+                    continue
+                }
+                val config = configs[0] ?: continue
+                eglContext = EGL14.eglCreateContext(eglDisplay, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+                if (eglContext === EGL14.EGL_NO_CONTEXT) {
+                    Log.w(TAG, "eglCreateContext failed (err=0x${EGL14.eglGetError().toString(16)}); trying fallback")
+                    continue
+                }
+                eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, config, surfaceTexture, surfAttribs, 0)
+                if (eglSurface === EGL14.EGL_NO_SURFACE) {
+                    Log.w(TAG, "eglCreateWindowSurface failed (err=0x${EGL14.eglGetError().toString(16)}); trying fallback")
+                    cleanupPartialEgl()
+                    continue
+                }
+                if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                    Log.w(TAG, "eglMakeCurrent failed (err=0x${EGL14.eglGetError().toString(16)}); trying fallback")
+                    cleanupPartialEgl()
+                    continue
+                }
+                EGL14.eglSwapInterval(eglDisplay, 1)
+                return true
             }
-            if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
-                Log.e(TAG, "eglMakeCurrent failed (err=0x${EGL14.eglGetError().toString(16)})")
-                return false
-            }
-            EGL14.eglSwapInterval(eglDisplay, 1)
-            return true
+            Log.e(TAG, "Failed to initialize EGL with all fallback configs")
+            return false
         }
 
         private fun releaseEgl() {

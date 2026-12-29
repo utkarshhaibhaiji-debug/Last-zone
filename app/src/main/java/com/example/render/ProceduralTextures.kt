@@ -32,8 +32,10 @@ class ProceduralTextures {
     val concrete: Int
     val brick: Int
     val corrugatedMetal: Int
+    private val maxAnisotropy: Float
 
     init {
+        maxAnisotropy = queryMaxAnisotropy()
         grass = makeTex(128) { buf, s ->
             val inv = 1f / s
             for (y in 0 until s) {
@@ -141,11 +143,11 @@ class ProceduralTextures {
                     }
                     val crack = (1f - ((f2 - f1) / 0.068f).coerceIn(0f, 1f)) * (0.35f + 0.65f * (wear * 0.5f + 0.5f))
                     val coldPatch = if (patch > 0.28f) ((patch - 0.28f) / 0.22f).coerceIn(0f, 1f) * 0.34f else 0f
-                    var valF = 72f + wear * 18f + grain * 17f + speckle
+                    var valF = 58f + wear * 14f + grain * 13f + speckle
                     valF *= (1f - coldPatch)
-                    valF *= (1f - crack * 0.62f)
-                    val c = valF.toInt()
-                    putRgb(buf, c + 1, c, c + 3)
+                    valF *= (1f - crack * 0.56f)
+                    val c = valF.toInt().coerceIn(24, 98)
+                    putRgb(buf, c, c, c)
                 }
             }
         }
@@ -539,7 +541,7 @@ class ProceduralTextures {
                 val crack = (1f - ((f2 - f1) / 0.068f).coerceIn(0f, 1f)) * (0.35f + 0.65f * (wear * 0.5f + 0.5f))
                 val h = (0.56f + wear * 0.14f + grain * 0.16f + micro * 0.06f - crack * 0.46f).coerceIn(0f, 1f)
                 roadH[idx] = h
-                roadR[idx] = (0.76f + wear * 0.12f - grain * 0.08f + crack * 0.14f).coerceIn(0.32f, 0.96f)
+                roadR[idx] = (0.91f + wear * 0.04f - grain * 0.03f + crack * 0.04f).coerceIn(0.86f, 0.99f)
             }
         }
         val roadNormBuf = ByteBuffer.allocateDirect(tn * 4)
@@ -701,6 +703,9 @@ class ProceduralTextures {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
         GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
+        if (maxAnisotropy > 1f) {
+            GLES20.glTexParameterf(GLES20.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, maxAnisotropy)
+        }
         return id
     }
 
@@ -719,6 +724,27 @@ class ProceduralTextures {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
         GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
+        if (maxAnisotropy > 1f) {
+            GLES20.glTexParameterf(GLES20.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, maxAnisotropy)
+        }
         return id
+    }
+
+    private fun queryMaxAnisotropy(): Float = try {
+        val exts = GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty()
+        if (exts.contains("GL_EXT_texture_filter_anisotropic")) {
+            val out = FloatArray(1)
+            GLES20.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, out, 0)
+            out[0].coerceIn(1f, 4f)
+        } else {
+            1f
+        }
+    } catch (_: Throwable) {
+        1f
+    }
+
+    companion object {
+        private const val GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE
+        private const val GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FF
     }
 }

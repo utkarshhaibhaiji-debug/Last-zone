@@ -115,6 +115,14 @@
     <string name="hud_open_chute">CHUTE</string>
     <string name="hud_drop_hint">DROP NOW · 8-WAY FLIGHT</string>
     <string name="hud_alt_fmt">ALT %1$dm</string>
+    <string name="hud_alt_speed_fmt">%1$d m/s</string>
+    <string name="hud_alt_plane">PLANE</string>
+    <string name="hud_alt_freefall">FALL</string>
+    <string name="hud_alt_chute">CHUTE</string>
+    <string name="hud_alt_gnd">GND</string>
+    <string name="hud_fall_hint">STEER · LOOK DOWN TO DIVE</string>
+    <string name="hud_chute_hint">CANOPY OPEN · STEER TO SPOT</string>
+    <string name="hud_flare_hint">FLARING · LANDING</string>
     <string name="cd_eject_plane">Jump out of airplane</string>
     <string name="cd_open_chute">Open parachute</string>
 </resources>

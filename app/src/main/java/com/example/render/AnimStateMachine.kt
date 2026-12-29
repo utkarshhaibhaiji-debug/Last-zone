@@ -16,9 +16,13 @@ internal enum class LocomotionState {
     IDLE,
     WALK,
     RUN,
+    SPRINT,
     CROUCH,
     JUMP,
+    SWIM,
+    THROW,
     EMOTE,
+    DEATH,
 }
 
 /**
@@ -86,8 +90,11 @@ internal class CharacterPose {
     var equipBlend = 0f
 
     var recoilBack = 0f
+    var recoilRoll = 0f
     var reloadCurve = 0f
+    var reloadMagInHand = false
     var backpackBob = 0f
+    var hairSway = 0f
     var showWeaponInRightHand = true
 }
 
@@ -106,9 +113,13 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
         var wIdle = 1f
         var wWalk = 0f
         var wRun = 0f
+        var wSprint = 0f
         var wCrouch = 0f
         var wJump = 0f
+        var wSwim = 0f
+        var wThrow = 0f
         var wEmote = 0f
+        var wDeath = 0f
         var landSpring = 0f
         var prevAir = 0f
         var smoothFootL = 0f
@@ -143,14 +154,21 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
     ) {
         val slot = slots[q.id.coerceIn(0, slots.lastIndex)]
         val mv = q.moveBlend.coerceIn(0f, 1f)
+        val spr = q.sprintBlend.coerceIn(0f, 1f)
         val air = q.airBlend.coerceIn(0f, 1f)
         val crouchFlag = q.crouch
-        val emotingFlag = q.emoteTimer > 0f && mv < 0.25f && air < 0.25f
+        val swimFlag = q.swimming && !q.dead
+        val throwFlag = q.throwAnim > 0.04f && !q.dead
+        val emotingFlag = q.emoteTimer > 0f && mv < 0.25f && air < 0.25f && !swimFlag && !throwFlag && !q.dead
 
         val nextState = when {
+            q.dead -> LocomotionState.DEATH
+            swimFlag -> LocomotionState.SWIM
             air > 0.25f -> LocomotionState.JUMP
+            throwFlag -> LocomotionState.THROW
             emotingFlag -> LocomotionState.EMOTE
             crouchFlag -> LocomotionState.CROUCH
+            spr > 0.55f && mv > 0.55f -> LocomotionState.SPRINT
             mv > 0.78f -> LocomotionState.RUN
             mv > 0.08f -> LocomotionState.WALK
             else -> LocomotionState.IDLE
@@ -162,9 +180,13 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
             slot.wIdle = if (nextState == LocomotionState.IDLE) 1f else 0f
             slot.wWalk = if (nextState == LocomotionState.WALK) 1f else 0f
             slot.wRun = if (nextState == LocomotionState.RUN) 1f else 0f
+            slot.wSprint = if (nextState == LocomotionState.SPRINT) 1f else 0f
             slot.wCrouch = if (nextState == LocomotionState.CROUCH) 1f else 0f
             slot.wJump = if (nextState == LocomotionState.JUMP) 1f else 0f
+            slot.wSwim = if (nextState == LocomotionState.SWIM) 1f else 0f
+            slot.wThrow = if (nextState == LocomotionState.THROW) 1f else 0f
             slot.wEmote = if (nextState == LocomotionState.EMOTE) 1f else 0f
+            slot.wDeath = if (nextState == LocomotionState.DEATH) 1f else 0f
             slot.smoothFootL = footDyL
             slot.smoothFootR = footDyR
         }
@@ -176,43 +198,62 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
             slot.stateTime += dt
         }
 
-        // Landing compression impulse on touchdown
+        // Landing compression impulse on touchdown (scaled stronger for high jumps / parachute landings)
         if (slot.prevAir > 0.40f && air <= 0.12f) {
-            slot.landSpring = 1.0f
+            slot.landSpring = max(slot.landSpring, 0.75f + q.landImpact * 0.65f)
+        }
+        if (q.landImpact > slot.landSpring * 0.75f) {
+            slot.landSpring = max(slot.landSpring, q.landImpact)
         }
         slot.prevAir = air
-        slot.landSpring *= exp(-9.5f * dt)
+        slot.landSpring *= exp(-8.5f * dt)
 
         // Smooth exponential state weight crossfading (normalized partition of unity)
         val rate = when (nextState) {
+            LocomotionState.DEATH -> 12f
+            LocomotionState.THROW -> 18f
             LocomotionState.JUMP -> 16f
+            LocomotionState.SWIM -> 9f
             LocomotionState.EMOTE -> 11f
             LocomotionState.CROUCH -> 12f
-            LocomotionState.RUN, LocomotionState.WALK -> 10f
+            LocomotionState.SPRINT, LocomotionState.RUN, LocomotionState.WALK -> 10f
             LocomotionState.IDLE -> 8.5f
         }
         val k = 1f - exp(-rate * dt)
         val tIdle = if (nextState == LocomotionState.IDLE) 1f else 0f
         val tWalk = if (nextState == LocomotionState.WALK) 1f else 0f
         val tRun = if (nextState == LocomotionState.RUN) 1f else 0f
+        val tSprint = if (nextState == LocomotionState.SPRINT) 1f else 0f
         val tCrouch = if (nextState == LocomotionState.CROUCH) 1f else 0f
         val tJump = if (nextState == LocomotionState.JUMP) 1f else 0f
+        val tSwim = if (nextState == LocomotionState.SWIM) 1f else 0f
+        val tThrow = if (nextState == LocomotionState.THROW) 1f else 0f
         val tEmote = if (nextState == LocomotionState.EMOTE) 1f else 0f
+        val tDeath = if (nextState == LocomotionState.DEATH) 1f else 0f
 
         slot.wIdle += (tIdle - slot.wIdle) * k
         slot.wWalk += (tWalk - slot.wWalk) * k
         slot.wRun += (tRun - slot.wRun) * k
+        slot.wSprint += (tSprint - slot.wSprint) * k
         slot.wCrouch += (tCrouch - slot.wCrouch) * k
         slot.wJump += (tJump - slot.wJump) * k
+        slot.wSwim += (tSwim - slot.wSwim) * k
+        slot.wThrow += (tThrow - slot.wThrow) * k
         slot.wEmote += (tEmote - slot.wEmote) * k
+        slot.wDeath += (tDeath - slot.wDeath) * k
 
-        val sumW = (slot.wIdle + slot.wWalk + slot.wRun + slot.wCrouch + slot.wJump + slot.wEmote).coerceAtLeast(0.0001f)
+        val sumW = (slot.wIdle + slot.wWalk + slot.wRun + slot.wSprint + slot.wCrouch +
+            slot.wJump + slot.wSwim + slot.wThrow + slot.wEmote + slot.wDeath).coerceAtLeast(0.0001f)
         val wIdle = slot.wIdle / sumW
         val wWalk = slot.wWalk / sumW
         val wRun = slot.wRun / sumW
+        val wSprint = slot.wSprint / sumW
         val wCrouch = slot.wCrouch / sumW
         val wJump = slot.wJump / sumW
+        val wSwim = slot.wSwim / sumW
+        val wThrow = slot.wThrow / sumW
         val wEmote = slot.wEmote / sumW
+        val wDeath = slot.wDeath / sumW
 
         // Filter terrain foot IK offsets smoothly so feet hug irregular Perlin ridges without jitter
         val ikFilter = 1f - exp(-18f * dt)
@@ -228,24 +269,62 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
         val ph = q.stepPhase
         val sinPh = sin(ph)
         val cosPh = cos(ph)
-        val locoBlend = (wWalk + wRun + wCrouch * mv).coerceIn(0f, 1f)
-        val runRatio = (wRun + wWalk * 0.45f).coerceIn(0f, 1f)
-        val grounded = (1f - wJump).coerceIn(0f, 1f)
+        val locoBlend = (wWalk + wRun + wSprint + wCrouch * mv).coerceIn(0f, 1f)
+        val grounded = (1f - wJump - wSwim - wDeath).coerceIn(0f, 1f)
+        val turnLean = (q.turnRate * 0.045f).coerceIn(-0.22f, 0.22f) * (0.25f + locoBlend * 0.75f) * (1f - wDeath)
 
-        // Subtle breathing & reload / flinch / recoil drivers
-        val breath = sin(worldT * 2.5f + q.id * 1.7f)
-        outPose.breathScale = 1f + breath * 0.025f * (1f - mv * 0.5f)
+        // Subtle breathing, head/hair wind sway & reload / flinch / recoil drivers
+        val breath = sin(worldT * 2.4f + q.id * 1.7f)
+        outPose.breathScale = 1f + breath * 0.028f * (1f - mv * 0.45f) * (1f - wDeath)
         outPose.breathTwist = breath * 0.018f * wIdle
+        outPose.hairSway = (sin(worldT * 2.6f + q.id * 1.3f) * 0.08f +
+            sin(worldT * 5.2f + q.x * 0.01f) * 0.04f +
+            mv * 0.14f * sinPh) * (1f - wDeath)
 
         val w = q.currentWeapon()
         val reloading = q.reloadMsLeft > 0f
         val reloadT = if (reloading) (1f - (q.reloadMsLeft / max(1f, w.reloadMs))).coerceIn(0f, 1f) else 0f
+        // 3-phase reload: (0..0.32) mag drop, (0.32..0.72) seat new mag, (0.72..1.0) rack bolt/slide
+        val reloadMagDrop = when {
+            !reloading -> 0f
+            reloadT < 0.32f -> sin((reloadT / 0.32f) * (PI.toFloat() * 0.5f))
+            reloadT < 0.72f -> 1f - 0.15f * sin(((reloadT - 0.32f) / 0.40f) * PI.toFloat())
+            else -> max(0f, 1f - (reloadT - 0.72f) / 0.28f)
+        }
+        val reloadRack = if (reloading && reloadT > 0.70f) {
+            sin(((reloadT - 0.70f) / 0.30f).coerceIn(0f, 1f) * PI.toFloat())
+        } else 0f
         val reloadCurve = if (reloading) sin(reloadT * PI.toFloat()) else 0f
         outPose.reloadCurve = reloadCurve
+        outPose.reloadMagInHand = reloading && reloadT in 0.24f..0.70f
 
         val rec = q.recoilAnim.coerceIn(0f, 1f)
-        outPose.recoilBack = rec * 2.4f
-        val flinch = if (q.hitFlash > 0f) 0.16f else 0f
+        val recScale = when (w.id) {
+            0 -> 0.85f  // P18C: snappy light kick
+            1 -> 0.65f  // MP5: tight rapid control
+            2 -> 1.55f  // M870: heavy buckshot kick
+            3 -> 1.05f  // AK-M: punchy rifle climb
+            else -> 1.75f // AWM: heavy sniper recoil
+        }
+        outPose.recoilBack = rec * 2.4f * recScale
+        outPose.recoilRoll = rec * 0.08f * recScale * sin(worldT * 31f + q.id)
+        val flinchStrength = if (q.hitFlash > 0f) (q.hitFlash / 0.14f).coerceIn(0f, 1f) else 0f
+        val flinchPitch = flinchStrength * cos(q.hitDir) * 0.18f
+        val flinchRoll = flinchStrength * sin(q.hitDir) * 0.16f
+
+        // Skydiving free-fall (belly-down X-pose) vs hanging upright under canopy
+        val skydiveW = if (q.parachuting && !q.dead) (1f - q.chuteOpenBlend).coerceIn(0f, 1f) else 0f
+        val canopyW = if (q.parachuting && !q.dead) q.chuteOpenBlend.coerceIn(0f, 1f) else 0f
+
+        // Smooth death collapse curve: knee buckle -> torso fall back flat
+        val dT = q.deathAnim.coerceIn(0f, 1f)
+        val dEase = dT * dT * (3f - 2f * dT)
+        val dDrop = dEase * 17.0f
+        val dPitch = -dEase * 1.48f
+
+        // Swimming breaststroke cycle
+        val swimT = worldT * 3.8f + q.id * 0.9f
+        val swimBob = sin(swimT * 0.7f) * 1.2f
 
         // Emote clip beat phase
         val et = slot.stateTime * 3.8f
@@ -257,16 +336,23 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
 
         // === PELVIS JOINT ===
         val slopeDrop = max(0f, -min(slot.smoothFootL, slot.smoothFootR)) * 0.58f * grounded
-        val strideAmpBob = (wWalk * 1.65f + wRun * 2.55f + wCrouch * mv * 0.9f)
+        val strideAmpBob = (wWalk * 1.65f + wRun * 2.55f + wSprint * 3.25f + wCrouch * mv * 0.9f)
         val strideBob = abs(sinPh) * strideAmpBob * grounded
         val crouchDrop = wCrouch * 4.8f
-        val landDrop = slot.landSpring * 2.7f * grounded
-        val pelvisY = 20.6f + strideBob - crouchDrop - slopeDrop - landDrop + emoteBounce + breath * 0.25f * wIdle
-        val hipYaw = -sinPh * (0.14f * wWalk + 0.22f * wRun + 0.09f * wCrouch * mv) +
-            (if (q.emoteKind == 2) sin(et * 1.6f) * 0.22f * wEmote else 0f)
-        val hipRoll = cosPh * (0.05f * wWalk + 0.085f * wRun) + groundRoll * 0.16f * grounded
-        val hipPitch = -(0.04f * wWalk + 0.10f * wRun + 0.19f * wCrouch + 0.12f * wJump) +
-            groundPitch * 0.28f * grounded - slot.landSpring * 0.12f
+        val landDrop = slot.landSpring * 3.4f * grounded
+        val pelvisY = (20.6f + strideBob - crouchDrop - slopeDrop - landDrop + emoteBounce + breath * 0.25f * wIdle) *
+            (1f - wSwim - wDeath) +
+            (11.5f + swimBob) * wSwim +
+            (20.6f - dDrop) * wDeath
+        val hipYaw = -sinPh * (0.14f * wWalk + 0.22f * wRun + 0.28f * wSprint + 0.09f * wCrouch * mv) +
+            (if (q.emoteKind == 2) sin(et * 1.6f) * 0.22f * wEmote else 0f) +
+            (if (wThrow > 0.01f) sin((1f - q.throwAnim) * PI.toFloat()) * -0.26f * wThrow else 0f)
+        val hipRoll = cosPh * (0.05f * wWalk + 0.085f * wRun + 0.10f * wSprint) +
+            groundRoll * 0.16f * grounded + turnLean * 0.45f
+        val hipPitch = -(0.04f * wWalk + 0.10f * wRun + 0.18f * wSprint + 0.19f * wCrouch + 0.12f * wJump) * (1f - wDeath - wSwim) +
+            groundPitch * 0.28f * grounded - slot.landSpring * 0.14f +
+            (-1.22f + sin(swimT) * 0.06f) * wSwim +
+            dPitch * wDeath
 
         outPose.pelvisY = pelvisY
         outPose.hipYaw = hipYaw
@@ -276,8 +362,8 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
         // === 2-BONE ANALYTICAL FOOT IK FOR SLOPE-ALIGNED PLACEMENT ===
         val thighLen = 8.8f
         val shinLen = 8.4f
-        val strideSpan = (wWalk * 7.6f + wRun * 10.2f + wCrouch * mv * 4.8f).coerceAtLeast(0.001f)
-        val liftAmp = (wWalk * 4.2f + wRun * 6.4f + wCrouch * mv * 2.8f)
+        val strideSpan = (wWalk * 7.6f + wRun * 10.2f + wSprint * 12.6f + wCrouch * mv * 4.8f).coerceAtLeast(0.001f)
+        val liftAmp = (wWalk * 4.2f + wRun * 6.4f + wSprint * 7.8f + wCrouch * mv * 2.8f)
 
         fun solveLeg(
             side: Float,
@@ -321,23 +407,38 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
             val emoteKnee = -0.18f - abs(emoteWide) * 0.6f
             val emoteAnkle = 0.10f + fPitch * 0.8f
 
-            val groundWeight = (wIdle + wWalk + wRun + wCrouch * mv * 0.45f).coerceIn(0f, 1f)
+            val swimKick = sin(swimT * 2.1f + if (side < 0f) 0f else PI.toFloat())
+            val swimHip = 0.22f + swimKick * 0.34f
+            val swimKnee = -0.35f - max(0f, -swimKick) * 0.30f
+            val swimAnkle = 0.38f
+
+            val deathHip = (if (side < 0f) 0.18f else 0.06f) * (1f - dEase * 0.65f)
+            val deathKnee = -0.45f * sin(dEase * PI.toFloat())
+            val deathAnkle = 0.25f * dEase
+
+            val groundWeight = (wIdle + wWalk + wRun + wSprint + wThrow + wCrouch * mv * 0.45f).coerceIn(0f, 1f)
             val hipAng = ikHip * groundWeight +
                 crouchHip * crouchIdleWeight +
                 jumpHip * wJump +
-                emoteHip * wEmote -
+                emoteHip * wEmote +
+                swimHip * wSwim +
+                deathHip * wDeath -
                 hipPitch * 0.62f * groundWeight +
-                slot.landSpring * 0.36f * grounded
+                slot.landSpring * 0.38f * grounded
             val kneeAng = ikKnee * groundWeight +
                 crouchKnee * crouchIdleWeight +
                 jumpKnee * wJump +
-                emoteKnee * wEmote -
-                slot.landSpring * 0.68f * grounded
+                emoteKnee * wEmote +
+                swimKnee * wSwim +
+                deathKnee * wDeath -
+                slot.landSpring * 0.72f * grounded
             val anklePitch = ikAnklePitch * groundWeight +
                 crouchAnkle * crouchIdleWeight +
                 jumpAnkle * wJump +
                 emoteAnkle * wEmote +
-                slot.landSpring * 0.32f * grounded
+                swimAnkle * wSwim +
+                deathAnkle * wDeath +
+                slot.landSpring * 0.34f * grounded
 
             return Triple(hipAng, kneeAng, anklePitch to ikAnkleRoll)
         }
@@ -357,23 +458,30 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
         outPose.rAnkleRoll = rSolved.third.second
         outPose.rHipAbduct = (0.04f + 0.055f * wCrouch + 0.08f * wEmote)
 
-        // === SPINE & CHEST BONES (counter-twist, forward sprint lean, emote pride/weave) ===
-        val totalSpineYaw = -hipYaw * 1.15f + (if (q.emoteKind == 2) -sin(et * 1.6f) * 0.25f * wEmote else 0f)
-        val totalSpinePitch = -(0.08f * wWalk + 0.22f * wRun + 0.16f * wCrouch) +
-            0.12f * rec + flinch - hipPitch * 0.50f +
+        // === SPINE & CHEST BONES (upper-body aim pitch distribution, counter-twist, sprint/turn lean, hit stagger, skydive, death) ===
+        val throwTwist = if (wThrow > 0.01f) cos((1f - q.throwAnim) * PI.toFloat()) * 0.44f * wThrow else 0f
+        val aimSpineShare = q.pitch * (1f - wDeath - wSwim - skydiveW)
+        val totalSpineYaw = -hipYaw * 1.15f + throwTwist +
+            (if (q.emoteKind == 2) -sin(et * 1.6f) * 0.25f * wEmote else 0f)
+        val totalSpinePitch = -(0.08f * wWalk + 0.22f * wRun + 0.32f * wSprint + 0.16f * wCrouch) +
+            aimSpineShare * 0.48f +
+            0.12f * rec * recScale + flinchPitch - hipPitch * 0.48f * (1f - wDeath) -
+            skydiveW * 0.92f + canopyW * 0.08f +
             (if (q.emoteKind == 0) 0.10f * wEmote else if (q.emoteKind == 1) 0.14f * sin(et * 1.4f) * wEmote else 0f)
-        val totalSpineRoll = -hipRoll * 0.78f + (if (q.emoteKind == 2) cos(et * 1.6f) * 0.12f * wEmote else 0f)
+        val totalSpineRoll = -hipRoll * 0.72f + turnLean * 0.78f + flinchRoll +
+            (if (q.emoteKind == 2) cos(et * 1.6f) * 0.12f * wEmote else 0f)
 
         outPose.spineYaw = totalSpineYaw * 0.45f
-        outPose.spinePitch = totalSpinePitch * 0.45f
+        outPose.spinePitch = totalSpinePitch * 0.42f
         outPose.spineRoll = totalSpineRoll * 0.50f
 
         outPose.chestYaw = totalSpineYaw * 0.55f
-        outPose.chestPitch = totalSpinePitch * 0.55f
+        outPose.chestPitch = totalSpinePitch * 0.58f
         outPose.chestRoll = totalSpineRoll * 0.50f
 
-        // === NECK & HEAD BONE ===
-        val idleScan = sin(worldT * 0.9f + q.id * 2.3f) * 0.08f * wIdle
+        // === NECK & HEAD BONE (aim tracking, idle breathing scan, run head bob, skydiving look-down) ===
+        val idleScan = sin(worldT * 0.9f + q.id * 2.3f) * 0.09f * wIdle
+        val runHeadBob = sin(ph * 2f) * (0.025f * wWalk + 0.048f * wRun + 0.068f * wSprint)
         val emoteHeadYaw = when (q.emoteKind) {
             0 -> -0.06f * wEmote
             1 -> sin(et * 1.4f) * 0.14f * wEmote
@@ -383,43 +491,82 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
             1 -> 0.18f * wEmote
             else -> 0f
         }
-        outPose.headYaw = -(hipYaw + totalSpineYaw) * 0.80f + idleScan + emoteHeadYaw
-        outPose.headPitch = -(hipPitch + totalSpinePitch) * 0.72f + q.pitch * 0.55f - flinch * 0.5f + emoteHeadPitch
-        outPose.headRoll = -totalSpineRoll * 0.45f
+        outPose.headYaw = (-(hipYaw + totalSpineYaw) * 0.78f + idleScan + emoteHeadYaw) * (1f - wDeath) +
+            dEase * 0.36f * wDeath
+        outPose.headPitch = (-(hipPitch + totalSpinePitch) * 0.48f + q.pitch * 0.52f - flinchPitch * 0.5f +
+            emoteHeadPitch + runHeadBob + skydiveW * 0.42f) * (1f - wDeath) + 0.38f * wSwim - 0.12f * dEase * wDeath
+        outPose.headRoll = -totalSpineRoll * 0.42f
 
-        // === ARMS & ARTICULATED HAND GESTURES (Weapon Grip + Draw + Reload + Emotes) ===
+        // === ARMS & ARTICULATED HAND GESTURES (Per-Weapon Posture + 3-Phase Reload + Switch + Throw + Skydive + Emotes + Death) ===
         val weaponId = w.id
         val isPistol = weaponId == 0
-        val eqCurve = sin(q.equipAnim.coerceIn(0f, 1f) * PI.toFloat())
+        val eqRaw = q.equipAnim.coerceIn(0f, 1f)
+        // Smooth weapon switch arc: holster dip -> sweep up -> quick chamber check
+        val eqDip = sin(eqRaw * PI.toFloat())
+        val eqRaise = if (eqRaw > 0.35f) sin(((eqRaw - 0.35f) / 0.65f) * PI.toFloat()) else 0f
         val pumpSlide = if (weaponId == 2 && q.fireCdMs > 280f) {
             sin(((q.fireCdMs - 280f) / 380f).coerceIn(0f, 1f) * PI.toFloat())
         } else 0f
+        val boltCycle = if (weaponId == 4 && q.fireCdMs > 420f) {
+            sin(((q.fireCdMs - 420f) / 560f).coerceIn(0f, 1f) * PI.toFloat())
+        } else 0f
 
-        val aimPitch = q.pitch * 0.72f + rec * 0.16f - (hipPitch + totalSpinePitch) * 0.75f
-        val weaponRunBob = sinPh * (0.045f * wWalk + 0.095f * wRun)
-        outPose.backpackBob = abs(sinPh) * (0.05f * wWalk + 0.09f * wRun)
+        val aimPitch = q.pitch * 0.76f + rec * 0.18f * recScale - (hipPitch + totalSpinePitch) * 0.74f
+        val weaponRunBob = sinPh * (0.045f * wWalk + 0.095f * wRun + 0.135f * wSprint)
+        outPose.backpackBob = abs(sinPh) * (0.05f * wWalk + 0.09f * wRun + 0.14f * wSprint)
 
-        // Combat right arm (tucked shoulder + bent trigger elbow + smooth equip/draw dip)
-        val combRShoulderPitch = aimPitch + weaponRunBob - 0.34f - reloadCurve * 0.18f - eqCurve * 0.56f
-        val combRShoulderYaw = 0.58f + reloadCurve * 0.16f - eqCurve * 0.26f
-        val combRElbowPitch = 0.54f + rec * 0.20f + eqCurve * 0.38f
-        val combRElbowYaw = -0.24f
+        // Weapon-specific shoulder tuck & elbow bracing
+        val wRPitchBias = when (weaponId) {
+            0 -> -0.30f; 1 -> -0.36f; 2 -> -0.33f; 3 -> -0.34f; else -> -0.29f
+        }
+        val wRYawBias = when (weaponId) {
+            0 -> 0.54f; 1 -> 0.64f; 2 -> 0.56f; 3 -> 0.58f; else -> 0.62f
+        }
+        val wRElbowBias = when (weaponId) {
+            0 -> 0.48f; 1 -> 0.62f; 2 -> 0.52f; 3 -> 0.54f; else -> 0.58f
+        }
 
-        // Combat left arm (Weaver cup on pistol vs forward foregrip C-clamp / pump rack on long guns)
+        val combRShoulderPitch = aimPitch + weaponRunBob + wRPitchBias - reloadMagDrop * 0.22f - eqDip * 0.62f + boltCycle * 0.12f
+        val combRShoulderYaw = wRYawBias + reloadMagDrop * 0.20f - eqDip * 0.28f
+        val combRElbowPitch = wRElbowBias + rec * 0.22f * recScale + eqDip * 0.42f + boltCycle * 0.24f
+        val combRElbowYaw = -0.24f - boltCycle * 0.16f
+
+        // Per-weapon support hand placement (Weaver cup / SMG C-clamp / Shotgun pump / Rifle grip / Sniper brace)
         val combLShoulderPitch: Float
         val combLShoulderYaw: Float
         val combLElbowPitch: Float
         val combLElbowYaw: Float
-        if (isPistol) {
-            combLShoulderPitch = aimPitch + weaponRunBob - 0.36f - reloadCurve * 0.78f - eqCurve * 0.42f
-            combLShoulderYaw = -0.82f - reloadCurve * 0.24f + eqCurve * 0.22f
-            combLElbowPitch = 0.60f + reloadCurve * 0.60f + eqCurve * 0.28f
-            combLElbowYaw = 0.26f
-        } else {
-            combLShoulderPitch = aimPitch + weaponRunBob - 0.28f - reloadCurve * 0.80f - eqCurve * 0.38f + pumpSlide * 0.10f
-            combLShoulderYaw = -0.66f - reloadCurve * 0.26f + eqCurve * 0.18f - pumpSlide * 0.12f
-            combLElbowPitch = 0.50f + reloadCurve * 0.62f + eqCurve * 0.24f - pumpSlide * 0.14f
-            combLElbowYaw = 0.20f + pumpSlide * 0.14f
+        when (weaponId) {
+            0 -> { // P18C Pistol: tight Weaver two-hand cup
+                combLShoulderPitch = aimPitch + weaponRunBob - 0.36f - reloadMagDrop * 0.88f + reloadRack * 0.28f - eqDip * 0.44f
+                combLShoulderYaw = -0.84f - reloadMagDrop * 0.28f + eqDip * 0.22f
+                combLElbowPitch = 0.62f + reloadMagDrop * 0.68f - reloadRack * 0.24f + eqDip * 0.28f
+                combLElbowYaw = 0.28f
+            }
+            1 -> { // MP5 SMG: compact high-ready C-clamp
+                combLShoulderPitch = aimPitch + weaponRunBob - 0.34f - reloadMagDrop * 0.82f + reloadRack * 0.24f - eqDip * 0.40f
+                combLShoulderYaw = -0.74f - reloadMagDrop * 0.24f + eqDip * 0.18f
+                combLElbowPitch = 0.62f + reloadMagDrop * 0.64f - reloadRack * 0.18f + eqDip * 0.26f
+                combLElbowYaw = 0.24f
+            }
+            2 -> { // M870 Shotgun: extended forend pump rack
+                combLShoulderPitch = aimPitch + weaponRunBob - 0.26f - reloadMagDrop * 0.72f + pumpSlide * 0.16f - eqDip * 0.38f
+                combLShoulderYaw = -0.58f - reloadMagDrop * 0.22f - pumpSlide * 0.18f + eqDip * 0.18f
+                combLElbowPitch = 0.42f + reloadMagDrop * 0.56f - pumpSlide * 0.22f + eqDip * 0.24f
+                combLElbowYaw = 0.18f + pumpSlide * 0.18f
+            }
+            4 -> { // AWM Sniper: steady braced cheek-weld foregrip
+                combLShoulderPitch = aimPitch + weaponRunBob - 0.24f - reloadMagDrop * 0.78f + reloadRack * 0.22f - eqDip * 0.42f
+                combLShoulderYaw = -0.60f - reloadMagDrop * 0.24f + eqDip * 0.20f
+                combLElbowPitch = 0.46f + reloadMagDrop * 0.58f + eqDip * 0.26f
+                combLElbowYaw = 0.16f
+            }
+            else -> { // AK-M Rifle: balanced mid-handguard grip + charging-handle rack
+                combLShoulderPitch = aimPitch + weaponRunBob - 0.28f - reloadMagDrop * 0.82f + reloadRack * 0.24f - eqDip * 0.38f
+                combLShoulderYaw = -0.66f - reloadMagDrop * 0.26f + eqDip * 0.18f
+                combLElbowPitch = 0.50f + reloadMagDrop * 0.62f - reloadRack * 0.16f + eqDip * 0.24f
+                combLElbowYaw = 0.20f
+            }
         }
 
         // Expressive Emote arm + hand clips
@@ -526,53 +673,108 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
             }
         }
 
-        val combW = 1f - wEmote
-        outPose.rShoulderPitch = combRShoulderPitch * combW + emoteRShoulderPitch * wEmote - wRun * 0.06f * locoBlend
-        outPose.rShoulderYaw = combRShoulderYaw * combW + emoteRShoulderYaw * wEmote
-        outPose.rShoulderRoll = emoteRShoulderRoll * wEmote
-        outPose.rElbowPitch = combRElbowPitch * combW + emoteRElbowPitch * wEmote
+        // Grenade throw arc (wind-up -> overhand whip -> follow-through)
+        val thT = (1f - q.throwAnim).coerceIn(0f, 1f)
+        val thWind = if (thT < 0.42f) thT / 0.42f else max(0f, 1f - (thT - 0.42f) / 0.25f)
+        val thWhip = if (thT > 0.35f) ((thT - 0.35f) / 0.65f).coerceIn(0f, 1f) else 0f
+        val throwRShoulderPitch = 0.85f * thWind - 0.45f * sin(thWhip * PI.toFloat())
+        val throwRShoulderYaw = -0.58f * thWind + 0.42f * thWhip
+        val throwRShoulderRoll = -0.35f * thWind
+        val throwRElbowPitch = 1.25f * thWind + 0.22f * thWhip
+        val throwLShoulderPitch = 0.18f * thWind - 0.30f * thWhip
+        val throwLShoulderYaw = 0.36f
+        val throwLElbowPitch = 0.68f
+
+        // Breaststroke swimming arm sweep
+        val stroke = sin(swimT)
+        val strokeOut = max(0f, cos(swimT))
+        val swimRShoulderPitch = 0.15f + stroke * 0.55f
+        val swimRShoulderYaw = -0.38f + strokeOut * 0.88f
+        val swimRElbowPitch = 0.42f + (1f - strokeOut) * 0.36f
+        val swimLShoulderPitch = swimRShoulderPitch
+        val swimLShoulderYaw = -swimRShoulderYaw
+        val swimLElbowPitch = swimRElbowPitch
+
+        // Slumped death collapse arm angles
+        val deathRShoulderPitch = -1.18f + dEase * 0.42f
+        val deathRShoulderYaw = -0.45f * dEase
+        val deathRShoulderRoll = 0.38f * dEase
+        val deathRElbowPitch = 0.25f * dEase
+        val deathLShoulderPitch = -1.12f + dEase * 0.36f
+        val deathLShoulderYaw = 0.42f * dEase
+        val deathLShoulderRoll = -0.34f * dEase
+        val deathLElbowPitch = 0.22f * dEase
+
+        // Skydiving spread-eagle arms & upright parachute riser-grip arms
+        val airArmW = (skydiveW + canopyW).coerceIn(0f, 1f)
+        val skydiveArmPitch = -0.18f + sin(worldT * 7.5f + q.id) * 0.06f
+        val skydiveArmYaw = -0.88f
+        val skydiveElbow = 0.58f
+        val canopyArmPitch = 0.96f
+        val canopyArmYaw = -0.22f
+        val canopyElbow = 0.36f
+
+        val combW = (1f - wEmote - wThrow - wSwim - wDeath - airArmW).coerceIn(0f, 1f)
+        outPose.rShoulderPitch = combRShoulderPitch * combW + emoteRShoulderPitch * wEmote +
+            throwRShoulderPitch * wThrow + swimRShoulderPitch * wSwim + deathRShoulderPitch * wDeath +
+            skydiveArmPitch * skydiveW + canopyArmPitch * canopyW -
+            (wRun * 0.06f + wSprint * 0.14f) * locoBlend
+        outPose.rShoulderYaw = combRShoulderYaw * combW + emoteRShoulderYaw * wEmote +
+            throwRShoulderYaw * wThrow + swimRShoulderYaw * wSwim + deathRShoulderYaw * wDeath +
+            skydiveArmYaw * skydiveW + canopyArmYaw * canopyW
+        outPose.rShoulderRoll = emoteRShoulderRoll * wEmote + throwRShoulderRoll * wThrow + deathRShoulderRoll * wDeath
+        outPose.rElbowPitch = combRElbowPitch * combW + emoteRElbowPitch * wEmote +
+            throwRElbowPitch * wThrow + swimRElbowPitch * wSwim + deathRElbowPitch * wDeath +
+            skydiveElbow * skydiveW + canopyElbow * canopyW
         outPose.rElbowYaw = combRElbowYaw * combW
 
-        outPose.lShoulderPitch = combLShoulderPitch * combW + emoteLShoulderPitch * wEmote
-        outPose.lShoulderYaw = combLShoulderYaw * combW + emoteLShoulderYaw * wEmote
-        outPose.lShoulderRoll = emoteLShoulderRoll * wEmote
-        outPose.lElbowPitch = combLElbowPitch * combW + emoteLElbowPitch * wEmote
+        outPose.lShoulderPitch = combLShoulderPitch * combW + emoteLShoulderPitch * wEmote +
+            throwLShoulderPitch * wThrow + swimLShoulderPitch * wSwim + deathLShoulderPitch * wDeath +
+            skydiveArmPitch * skydiveW + canopyArmPitch * canopyW
+        outPose.lShoulderYaw = combLShoulderYaw * combW + emoteLShoulderYaw * wEmote +
+            throwLShoulderYaw * wThrow + swimLShoulderYaw * wSwim + deathLShoulderYaw * wDeath -
+            skydiveArmYaw * skydiveW - canopyArmYaw * canopyW
+        outPose.lShoulderRoll = emoteLShoulderRoll * wEmote + deathLShoulderRoll * wDeath
+        outPose.lElbowPitch = combLElbowPitch * combW + emoteLElbowPitch * wEmote +
+            throwLElbowPitch * wThrow + swimLElbowPitch * wSwim + deathLElbowPitch * wDeath +
+            skydiveElbow * skydiveW + canopyElbow * canopyW
         outPose.lElbowYaw = combLElbowYaw * combW
 
         // Combat wrist & finger articulation blended smoothly into emote hand gestures
-        val combRWristPitch = 0.04f - eqCurve * 0.26f + rec * 0.14f
-        val combRWristRoll = 0.10f
+        val combRWristPitch = 0.04f - eqDip * 0.28f + rec * 0.16f * recScale
+        val combRWristRoll = 0.10f + outPose.recoilRoll
         val combRWristYaw = 0.06f
         val combRFingerCurl = 1.08f
-        val combRTriggerCurl = (0.24f + rec * 0.78f).coerceIn(0.18f, 1.25f)
+        val combRTriggerCurl = (0.24f + rec * 0.80f).coerceIn(0.18f, 1.25f)
         val combRThumbSpread = 0.34f
 
-        val combLWristPitch = 0.08f + reloadCurve * 0.24f
+        val combLWristPitch = 0.08f + reloadMagDrop * 0.28f - reloadRack * 0.18f
         val combLWristRoll = if (isPistol) -0.45f else -0.82f
         val combLWristYaw = 0.14f
-        val combLFingerCurl = ((if (isPistol) 0.88f else 0.76f) - reloadCurve * 0.38f).coerceIn(0.25f, 1.25f)
+        val combLFingerCurl = ((if (isPistol) 0.88f else 0.76f) - reloadMagDrop * 0.34f).coerceIn(0.25f, 1.25f)
         val combLIndexCurl = (combLFingerCurl - 0.10f).coerceIn(0.20f, 1.25f)
-        val combLThumbSpread = 0.36f + reloadCurve * 0.14f
+        val combLThumbSpread = 0.36f + reloadMagDrop * 0.16f
 
-        outPose.rWristPitch = combRWristPitch * combW + emoteRWristPitch * wEmote
-        outPose.rWristRoll = combRWristRoll * combW + emoteRWristRoll * wEmote
-        outPose.rWristYaw = combRWristYaw * combW + emoteRWristYaw * wEmote
-        outPose.rFingerCurl = combRFingerCurl * combW + emoteRFingerCurl * wEmote
-        outPose.rTriggerCurl = combRTriggerCurl * combW + emoteRTriggerCurl * wEmote
-        outPose.rThumbSpread = combRThumbSpread * combW + emoteRThumbSpread * wEmote
+        val restWristBlend = (1f - wEmote).coerceIn(0f, 1f)
+        outPose.rWristPitch = combRWristPitch * restWristBlend + emoteRWristPitch * wEmote
+        outPose.rWristRoll = combRWristRoll * restWristBlend + emoteRWristRoll * wEmote
+        outPose.rWristYaw = combRWristYaw * restWristBlend + emoteRWristYaw * wEmote
+        outPose.rFingerCurl = combRFingerCurl * restWristBlend + emoteRFingerCurl * wEmote
+        outPose.rTriggerCurl = combRTriggerCurl * restWristBlend + emoteRTriggerCurl * wEmote
+        outPose.rThumbSpread = combRThumbSpread * restWristBlend + emoteRThumbSpread * wEmote
 
-        outPose.lWristPitch = combLWristPitch * combW + emoteLWristPitch * wEmote
-        outPose.lWristRoll = combLWristRoll * combW + emoteLWristRoll * wEmote
-        outPose.lWristYaw = combLWristYaw * combW + emoteLWristYaw * wEmote
-        outPose.lFingerCurl = combLFingerCurl * combW + emoteLFingerCurl * wEmote
-        outPose.lIndexCurl = combLIndexCurl * combW + emoteLIndexCurl * wEmote
-        outPose.lThumbSpread = combLThumbSpread * combW + emoteLThumbSpread * wEmote
+        outPose.lWristPitch = combLWristPitch * restWristBlend + emoteLWristPitch * wEmote
+        outPose.lWristRoll = combLWristRoll * restWristBlend + emoteLWristRoll * wEmote
+        outPose.lWristYaw = combLWristYaw * restWristBlend + emoteLWristYaw * wEmote
+        outPose.lFingerCurl = combLFingerCurl * restWristBlend + emoteLFingerCurl * wEmote
+        outPose.lIndexCurl = combLIndexCurl * restWristBlend + emoteLIndexCurl * wEmote
+        outPose.lThumbSpread = combLThumbSpread * restWristBlend + emoteLThumbSpread * wEmote
 
-        outPose.weaponYawOffset = 0.14f - eqCurve * 0.26f
-        outPose.weaponPitchOffset = -0.04f + rec * 0.10f - eqCurve * 0.40f
-        outPose.weaponDropY = -eqCurve * 2.2f
-        outPose.equipBlend = eqCurve
-        outPose.showWeaponInRightHand = wEmote < 0.35f
+        outPose.weaponYawOffset = 0.14f - eqDip * 0.28f + eqRaise * 0.08f
+        outPose.weaponPitchOffset = -0.04f + rec * 0.12f * recScale - eqDip * 0.44f + eqRaise * 0.12f
+        outPose.weaponDropY = -eqDip * 2.5f + reloadMagDrop * 0.35f
+        outPose.equipBlend = eqDip
+        outPose.showWeaponInRightHand = wEmote < 0.35f && wThrow < 0.35f && wSwim < 0.35f && wDeath < 0.30f && airArmW < 0.35f
 
         // === EVALUATE 14-BONE DUAL-QUATERNION HIERARCHY ===
         outSkel.evalBone(SkeletonBones.PELVIS, -1, 0f, outPose.pelvisY, 0f, outPose.hipYaw, outPose.hipRoll, outPose.hipPitch)

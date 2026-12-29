@@ -340,8 +340,15 @@ internal object SkinnedCharacterMeshes {
                         disp += back * (spinalFurrow + erectors + scapulae + lats + traps)
                     }
 
-                    val px = cxB + ca * (rxB + disp)
-                    val pz = sa * (rzB + disp * 0.82f)
+                    // Subtle tactical combat shirt folds, collar yoke & waist blousing creases
+                    val collarRim = 0.42f * gauss(y, 33.75f, 0.38f)
+                    val clothFolds = (sin(y * 3.1f + sa * 2.4f) * 0.16f + sin(y * 5.2f - ca * 1.8f) * 0.08f) *
+                        smoothBand(y, 21.2f, 32.0f, 0.8f)
+                    val waistHem = 0.32f * gauss(y, 21.3f, 0.55f)
+                    val totalDisp = disp * 0.58f + collarRim + clothFolds + waistHem
+
+                    val px = cxB + ca * (rxB + 0.36f + totalDisp)
+                    val pz = sa * (rzB + 0.34f + totalDisp * 0.82f)
                     pos[ri][ci][0] = px
                     pos[ri][ci][1] = y
                     pos[ri][ci][2] = pz
@@ -381,7 +388,7 @@ internal object SkinnedCharacterMeshes {
                     fun emitTorso(r: Int, c: Int, u: Float) {
                         val p = pos[r][c]
                         val n = nrm[r][c]
-                        pushVert(skinVerts, p[0], p[1], p[2], n[0], n[1], n[2], u, vArr[r], b0Arr[r], b1Arr[r], w0Arr[r], w1Arr[r])
+                        pushVert(torsoVerts, p[0], p[1], p[2], n[0], n[1], n[2], u, vArr[r], b0Arr[r], b1Arr[r], w0Arr[r], w1Arr[r])
                     }
 
                     emitTorso(ri, ci, u0); emitTorso(ri + 1, ci, u0); emitTorso(ri, cj, u1)
@@ -390,25 +397,27 @@ internal object SkinnedCharacterMeshes {
             }
         }
 
-        // Sculpted Muscular Deltoid + Bicep/Tricep Upper Arms in skinParts connecting cleanly to Forearms
-        fun buildMuscularUpperArm(side: Float, shoulderX: Float, armLen: Float, upperB: Float, foreB: Float) {
+        // Tactical jacket upper-arm sleeves (with shoulder seam & rolled sleeve cuff) connecting cleanly to bare forearms
+        fun buildUpperArmSleeve(side: Float, shoulderX: Float, armLen: Float, upperB: Float, foreB: Float) {
             val zOff = side * 7.6f
             addLoftedTube(
-                skinVerts,
+                torsoVerts,
                 listOf(
-                    RingSpec(shoulderX - 1.5f, 32.6f, zOff * 0.80f, 0f, 3.05f, 2.85f, 0.00f, chs, upperB, 0.68f, 0.32f),
-                    RingSpec(shoulderX + 0.4f, 32.95f, zOff, 0f, 2.88f, 2.72f, 0.18f, upperB, chs, 0.72f, 0.28f),
-                    RingSpec(shoulderX + armLen * 0.32f, 32.70f, zOff, 0f, 2.18f, 2.02f, 0.40f, upperB, upperB, 1.00f, 0.00f),
-                    RingSpec(shoulderX + armLen * 0.60f, 32.95f, zOff, 0f, 2.38f, 2.12f, 0.62f, upperB, upperB, 1.00f, 0.00f),
-                    RingSpec(shoulderX + armLen * 0.86f, 32.82f, zOff, 0f, 1.88f, 1.80f, 0.86f, upperB, foreB, 0.74f, 0.26f),
-                    RingSpec(shoulderX + armLen, 32.80f, zOff, 0f, 1.66f, 1.66f, 1.00f, upperB, foreB, 0.54f, 0.46f),
+                    RingSpec(shoulderX - 1.5f, 32.6f, zOff * 0.80f, 0f, 3.25f, 3.05f, 0.00f, chs, upperB, 0.68f, 0.32f),
+                    RingSpec(shoulderX + 0.4f, 32.95f, zOff, 0f, 3.12f, 2.95f, 0.18f, upperB, chs, 0.72f, 0.28f),
+                    RingSpec(shoulderX + armLen * 0.32f, 32.72f, zOff, 0f, 2.48f, 2.34f, 0.40f, upperB, upperB, 1.00f, 0.00f),
+                    RingSpec(shoulderX + armLen * 0.62f, 32.92f, zOff, 0f, 2.66f, 2.44f, 0.64f, upperB, upperB, 1.00f, 0.00f),
+                    // Rolled tactical sleeve cuff
+                    RingSpec(shoulderX + armLen * 0.82f, 32.84f, zOff, 0f, 2.32f, 2.24f, 0.84f, upperB, foreB, 0.78f, 0.22f),
+                    RingSpec(shoulderX + armLen * 0.90f, 32.82f, zOff, 0f, 1.92f, 1.84f, 0.92f, upperB, foreB, 0.66f, 0.34f),
+                    RingSpec(shoulderX + armLen, 32.80f, zOff, 0f, 1.72f, 1.70f, 1.00f, upperB, foreB, 0.54f, 0.46f),
                 ),
                 seg = radSeg,
                 axis = 1,
             )
         }
-        buildMuscularUpperArm(side = -1f, shoulderX = 0.8f, armLen = 8.2f, upperB = lUa, foreB = lFa)
-        buildMuscularUpperArm(side = 1f, shoulderX = 0.6f, armLen = 7.0f, upperB = rUa, foreB = rFa)
+        buildUpperArmSleeve(side = -1f, shoulderX = 0.8f, armLen = 8.2f, upperB = lUa, foreB = lFa)
+        buildUpperArmSleeve(side = 1f, shoulderX = 0.6f, armLen = 7.0f, upperB = rUa, foreB = rFa)
 
         // =====================================================================
         // 2. PELVIS, CARGO PANTS & ARTICULATED LEGS + COMBAT BOOTS

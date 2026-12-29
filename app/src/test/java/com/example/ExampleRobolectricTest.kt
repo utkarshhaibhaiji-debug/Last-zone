@@ -124,7 +124,11 @@ class ExampleRobolectricTest {
             assertTrue("All bots must start in plane", engine.players.drop(1).all { it.inPlane })
         }
 
-        // Plane flies in a strictly straight line
+        // Plane flies in a strictly straight line at ~3x higher altitude
+        assertTrue("Drop plane should fly at high altitude (z=${engine.plane.z})", engine.plane.z >= 1600f)
+        val planeSnap = engine.snapshot()
+        assertTrue("dropMaxAltMeters should exceed 400m (got ${planeSnap.dropMaxAltMeters})", planeSnap.dropMaxAltMeters > 400)
+        assertTrue("autoChuteAltMeters should be in 100..150m (got ${planeSnap.autoChuteAltMeters})", planeSnap.autoChuteAltMeters in 100..150)
         val x0 = engine.plane.x
         val y0 = engine.plane.y
         val ang = engine.plane.ang
@@ -136,13 +140,41 @@ class ExampleRobolectricTest {
         val cross = kotlin.math.abs(dx * kotlin.math.sin(ang) - dy * kotlin.math.cos(ang))
         assertTrue("Plane path must remain strictly straight (cross=$cross)", cross < 0.5f)
 
-        // Player can jump out and open parachute
+        // Player can jump out, free-fall smoothly, dive faster, open parachute, and land cleanly
         engine.doJump()
-        assertTrue("Player should leave plane on jump", !engine.player!!.inPlane)
-        assertTrue("Player should be parachuting", engine.player!!.parachuting)
-        assertTrue("Chute starts closed before low altitude", !engine.player!!.parachuteOpen)
+        val p = engine.player!!
+        assertTrue("Player should leave plane on jump", !p.inPlane)
+        assertTrue("Player should be parachuting", p.parachuting)
+        assertTrue("Chute starts closed before low altitude", !p.parachuteOpen)
+        repeat(20) { engine.step(0.05f) }
+        val glideVy = p.vy
+        val fallSnap = engine.snapshot()
+        assertTrue("Free-fall speed should ease smoothly (vy=$glideVy)", kotlin.math.abs(glideVy) < 90f)
+        assertTrue("Descent speed telemetry should be positive (got ${fallSnap.descentSpeedMps})", fallSnap.descentSpeedMps > 0)
+        assertTrue("Landing target should remain finite", p.landTargetX.isFinite() && p.landTargetY.isFinite())
+
+        // Looking steep down and pushing forward dives faster than level glide
+        p.pitch = -1.08f
+        engine.keyW = true
+        repeat(20) { engine.step(0.05f) }
+        engine.keyW = false
+        val diveVy = p.vy
+        assertTrue("Diving should descend faster than level glide (dive=$diveVy glide=$glideVy)", kotlin.math.abs(diveVy) > kotlin.math.abs(glideVy))
+
+        // Open parachute -> blooms smoothly and slows descent
         engine.doJump()
-        assertTrue("Second jump tap opens chute", engine.player!!.parachuteOpen)
+        assertTrue("Second jump tap opens chute", p.parachuteOpen)
+        repeat(20) { engine.step(0.05f) }
+        assertTrue("Canopy deploy blend should animate open (${p.chuteOpenBlend})", p.chuteOpenBlend > 0.75f)
+        assertTrue("Open chute should descend slower than free-fall", kotlin.math.abs(p.vy) < kotlin.math.abs(glideVy))
+
+        // Simulate final approach to touchdown
+        p.py = engine.floorAt(p.x, p.y, p.py) + 12f
+        repeat(30) { engine.step(0.05f) }
+        assertTrue("Player should complete touchdown cleanly", !p.parachuting && !p.parachuteOpen)
+        assertTrue("Pitch should clamp back to combat range (${p.pitch})", p.pitch >= -0.781f && p.pitch <= 0.681f)
+        val landedFl = engine.floorAt(p.x, p.y, p.py + 6f)
+        assertEquals("Player should be firmly grounded on touchdown", landedFl, p.py, 1.5f)
     }
 
     @Test
@@ -194,5 +226,106 @@ class ExampleRobolectricTest {
         engine.step(0.016f)
         val pvd = kotlin.math.hypot(p.x - 5600f, p.y - 6400f)
         assertTrue("Player must be pushed outside vehicle body (dist=$pvd)", pvd > 12f)
+    }
+
+    @Test
+    fun `bots have distinct outfits and anim state machine blends all states cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = GameEngine(
+            com.example.game.GamePreferences(context),
+            com.example.game.SoundEngine(context),
+        )
+        engine.startMatch()
+        val bots = engine.players.drop(1)
+        assertTrue("Expected at least 19 bots", bots.size >= 19)
+        val distinctHelmets = bots.map { "${it.helmetColor[0]},${it.helmetColor[1]},${it.helmetColor[2]}" }.toSet()
+        val distinctOutfits = bots.map { "${it.bodyColor[0]},${it.pantsColor[0]},${it.vestColor[0]},${it.outfitStyle}" }.toSet()
+        assertTrue("Bots should wear varied helmet colors (found ${distinctHelmets.size})", distinctHelmets.size >= 6)
+        assertTrue("Bots should wear varied outfits (found ${distinctOutfits.size})", distinctOutfits.size >= 8)
+
+        val p = engine.player!!
+        engine.ejectFromPlane()
+        p.parachuting = false
+        p.parachuteOpen = false
+        p.py = com.example.game.terrainHeight(p.x, p.y)
+
+        // Throw frag triggers throwAnim and decays cleanly
+        engine.throwFrag()
+        assertTrue("throwFrag should trigger throwAnim", p.throwAnim > 0.8f)
+        repeat(10) { engine.step(0.032f) }
+        assertTrue("throwAnim should decay over time (${p.throwAnim})", p.throwAnim < 0.8f)
+
+        // Swimming detection near ocean rim
+        p.x = 60f
+        p.y = 60f
+        p.py = com.example.game.terrainHeight(60f, 60f)
+        engine.step(0.032f)
+        assertTrue("Shallow outer water should enable swimming state", p.swimming)
+
+        // Turn rate responds smoothly to yaw changes
+        p.x = 5200f
+        p.y = 6400f
+        p.py = com.example.game.terrainHeight(5200f, 6400f)
+        p.ang += 0.35f
+        engine.step(0.032f)
+        assertTrue("turnRate should be finite and non-zero on turn (${p.turnRate})", p.turnRate.isFinite() && kotlin.math.abs(p.turnRate) > 0.1f)
+
+        // Evaluate AnimStateMachine across IDLE, WALK, RUN, SPRINT, CROUCH, JUMP, SWIM, THROW, DEATH
+        val asm = com.example.render.AnimStateMachine()
+        val pose = com.example.render.CharacterPose()
+        val skel = com.example.render.DualQuatSkeleton()
+        fun evalAssertFinite(label: String) {
+            repeat(6) {
+                asm.evaluate(p, it * 0.1f, 0.032f, 0.1f, -0.05f, 0.5f, 0.1f, 0.05f, -0.5f, -0.05f, -0.05f, pose, skel)
+            }
+            assertTrue("$label: pelvisY must be finite", pose.pelvisY.isFinite())
+            assertTrue("$label: spinePitch must be finite", pose.spinePitch.isFinite())
+            assertTrue("$label: headYaw must be finite", pose.headYaw.isFinite())
+            assertTrue("$label: rShoulderPitch must be finite", pose.rShoulderPitch.isFinite())
+            assertTrue("$label: lKneePitch must be finite", pose.lKneePitch.isFinite())
+            assertTrue("$label: hairSway must be finite", pose.hairSway.isFinite())
+        }
+        p.swimming = false; p.moveBlend = 0f; p.sprintBlend = 0f; p.airBlend = 0f; p.crouch = false; p.throwAnim = 0f; p.dead = false
+        evalAssertFinite("IDLE")
+        p.moveBlend = 0.55f; evalAssertFinite("WALK")
+        p.moveBlend = 0.85f; evalAssertFinite("RUN")
+        p.moveBlend = 1.0f; p.sprintBlend = 1.0f; evalAssertFinite("SPRINT")
+        p.crouch = true; p.moveBlend = 0.4f; p.sprintBlend = 0f; evalAssertFinite("CROUCH")
+        p.crouch = false; p.airBlend = 1f; evalAssertFinite("JUMP")
+        p.airBlend = 0f; p.swimming = true; evalAssertFinite("SWIM")
+        p.swimming = false; p.throwAnim = 0.85f; evalAssertFinite("THROW")
+        p.throwAnim = 0f; p.dead = true; p.deathAnim = 0.75f; evalAssertFinite("DEATH")
+
+        // Verify upper-body aim pitch bends spine, chest, and head smoothly
+        p.dead = false; p.deathAnim = 0f; p.swimming = false; p.moveBlend = 0f; p.airBlend = 0f; p.throwAnim = 0f
+        p.pitch = 0.45f
+        repeat(6) { asm.evaluate(p, 1.0f, 0.032f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, pose, skel) }
+        val spineUp = pose.spinePitch + pose.chestPitch
+        p.pitch = -0.45f
+        repeat(6) { asm.evaluate(p, 1.2f, 0.032f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, pose, skel) }
+        val spineDown = pose.spinePitch + pose.chestPitch
+        assertTrue("Upper body spine/chest should pitch toward aim (up=$spineUp down=$spineDown)", spineUp > spineDown + 0.1f)
+
+        // Verify per-weapon recoil scaling (AWM heavier kick than MP5)
+        p.pitch = 0f; p.recoilAnim = 0.8f; p.slot0 = 1; p.activeSlot = 0
+        asm.evaluate(p, 1.3f, 0.032f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, pose, skel)
+        val mp5Recoil = pose.recoilBack
+        p.slot0 = 4; p.activeSlot = 0
+        asm.evaluate(p, 1.4f, 0.032f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, pose, skel)
+        val awmRecoil = pose.recoilBack
+        assertTrue("AWM recoil ($awmRecoil) should exceed MP5 recoil ($mp5Recoil)", awmRecoil > mp5Recoil)
+
+        // Verify 3-phase reload shows detached magazine in hand mid-reload
+        p.slot0 = 3; p.activeSlot = 0; p.reloadMsLeft = p.currentWeapon().reloadMs * 0.52f
+        asm.evaluate(p, 1.5f, 0.032f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, pose, skel)
+        assertTrue("Mid-reload should flag detached magazine in left hand", pose.reloadMagInHand)
+
+        // Verify skydiving vs open canopy poses stay finite and hide weapon
+        p.reloadMsLeft = 0f; p.parachuting = true; p.chuteOpenBlend = 0f
+        asm.evaluate(p, 1.6f, 0.032f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, pose, skel)
+        assertTrue("Skydiving should hide weapon and stay finite", !pose.showWeaponInRightHand && pose.chestPitch.isFinite())
+        p.chuteOpenBlend = 1f
+        asm.evaluate(p, 1.7f, 0.032f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, pose, skel)
+        assertTrue("Open canopy should hide weapon and raise arms to risers", !pose.showWeaponInRightHand && pose.rShoulderPitch > 0.3f)
     }
 }

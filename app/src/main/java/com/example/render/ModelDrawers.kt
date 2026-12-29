@@ -124,12 +124,23 @@ internal object ModelDrawers {
         worldT: Float,
         dt: Float,
         drawSkinnedLod: (CharacterMeshLod, FloatArray, FloatArray, FloatArray, PbrMat, PbrMat, PbrMat) -> Unit,
+        groundY: Float = q.py,
+        softShadowTex: Int = 0,
     ) {
         val fl = q.hitFlash > 0f
 
-        // Ground contact shadow (shrinks subtly while jumping)
-        val shRad = max(6.5f, 13.8f - q.py * 0.12f)
-        ops.draw(meshCylBase, q.x, q.py + 0.45f, q.y, shRad, 0.6f, shRad, 0f, cShadow, 0.46f, tex.stucco, 0f, 0f)
+        // Soft radial contact shadow grounded beneath character (fades & shrinks with height above ground)
+        val agl = max(0f, q.py - groundY)
+        if (agl < 180f) {
+            val fade = (1f - agl / 180f).coerceIn(0f, 1f)
+            val shRad = (13.8f + agl * 0.04f).coerceAtMost(20f) * (if (q.dead) 1.35f else 1f)
+            val shTex = if (softShadowTex != 0) softShadowTex else tex.stucco
+            val shMix = if (softShadowTex != 0) 0.96f else 0f
+            val shAlpha = 0.50f * fade * fade
+            if (shAlpha > 0.02f) {
+                ops.draw(meshCylBase, q.x, groundY + 0.45f, q.y, shRad, 0.35f, shRad, 0f, cShadow, shAlpha, shTex, shMix, 0f)
+            }
+        }
 
         fun drawPart(
             mesh: GpuMesh,
@@ -145,20 +156,25 @@ internal object ModelDrawers {
             )
         }
 
-        // === LOD 2: FAST DISTANT SILHOUETTE PROXY WITH SCULPTED PROPS ===
+        val vestCol = q.vestColor
+        val packCol = q.packColor
+        val accentCol = q.accentColor
+        val hairCol = q.hairColor
+
+        // === LOD 2: FAST DISTANT SILHOUETTE PROXY WITH DISTINCT OUTFIT COLORS ===
         if (lodLevel >= 2) {
             rig.resetRoot(q.x, q.py, q.y, q.ang)
             rig.push()
             rig.translate(0f, pose.pelvisY, 0f)
             rig.rotateY(pose.hipYaw)
+            rig.rotateX(pose.hipRoll)
             rig.rotateZ(pose.hipPitch)
 
-            // Left/Right legs
             fun proxyLeg(side: Float, hipA: Float, kneeA: Float) {
                 rig.push()
                 rig.translate(0f, -1.5f, side * 4.0f)
                 rig.rotateZ(hipA)
-                drawPart(props.capsule, 0f, -4.4f, 0f, 4.6f, 8.8f, 4.6f, cPants, tex.camo, matPantsMat)
+                drawPart(props.capsule, 0f, -4.4f, 0f, 4.6f, 8.8f, 4.6f, q.pantsColor, tex.camo, matPantsMat)
                 rig.translate(0f, -8.8f, 0f)
                 rig.rotateZ(kneeA)
                 drawPart(props.capsule, 0f, -4.4f, 0f, 4.0f, 8.8f, 4.0f, cBoot, tex.stucco, matLeather)
@@ -167,12 +183,14 @@ internal object ModelDrawers {
             proxyLeg(-1f, pose.lHipPitch, pose.lKneePitch)
             proxyLeg(1f, pose.rHipPitch, pose.rKneePitch)
 
-            // Contoured muscular Torso + Head + Gun (capsule chest instead of square box)
             rig.push()
             rig.translate(0f, 1.6f, 0f)
             rig.rotateY(pose.spineYaw + pose.chestYaw)
             rig.rotateZ(pose.spinePitch + pose.chestPitch)
-            drawPart(props.capsule, 0.2f, 6.4f, 0f, 8.8f, 13.0f, 13.4f, cSkin, tex.stucco, matSkin)
+            // Clothed tactical jacket torso + vest + backpack silhouette
+            drawPart(props.capsule, 0.2f, 6.4f, 0f, 8.8f, 13.0f, 13.6f, q.bodyColor, tex.camo, matFabric)
+            drawPart(props.chamferBox, 0.2f, 6.8f, 0f, 9.6f, 8.6f, 11.4f, vestCol, tex.camo, matVestPlate)
+            drawPart(props.chamferBox, -6.4f, 7.0f, 0f, 4.6f, 9.4f, 9.0f, packCol, tex.camo, matFabricSolid)
             drawPart(props.sphere, 0.2f, 16.0f, 0f, 7.6f, 8.2f, 7.4f, cSkin, tex.stucco, matSkin)
             drawPart(props.dome, -0.1f, 18.8f, 0f, 9.6f, 5.4f, 9.8f, q.helmetColor, tex.stucco, matHelmet)
             if (pose.showWeaponInRightHand) {
@@ -188,7 +206,7 @@ internal object ModelDrawers {
         drawSkinnedLod(
             skinLod,
             if (fl) cWhite else q.bodyColor,
-            if (fl) cWhite else cPants,
+            if (fl) cWhite else q.pantsColor,
             if (fl) cWhite else cSkin,
             if (fl) matHitFlash else matFabric,
             if (fl) matHitFlash else matPantsMat,
@@ -250,11 +268,59 @@ internal object ModelDrawers {
         rig.rotateX(pose.chestRoll)
         rig.rotateZ(pose.chestPitch)
 
-        // Slung unequipped secondary gun on muscular back when carrying two weapons
+        // === TACTICAL PLATE-CARRIER VEST (front/back armor plates, straps, mag pouches, radio) ===
+        val vestExtra = if (q.vestTier >= 2) 0.5f else 0f
+        drawPart(props.chamferBox, 4.0f, -0.6f, 0f, 2.2f + vestExtra, 9.2f, 11.4f, vestCol, tex.camo, matVestPlate)
+        drawPart(props.chamferBox, -3.9f, -0.4f, 0f, 2.0f + vestExtra, 9.0f, 11.2f, vestCol, tex.camo, matVestPlate)
+        // Shoulder carrier straps
+        drawPart(props.chamferBox, 0.2f, 4.7f, -4.1f, 8.6f, 1.3f, 2.1f, vestCol, tex.stucco, matFabricSolid)
+        drawPart(props.chamferBox, 0.2f, 4.7f, 4.1f, 8.6f, 1.3f, 2.1f, vestCol, tex.stucco, matFabricSolid)
+        if (lodLevel == 0) {
+            // Side cummerbund straps + front MOLLE magazine pouches + comms radio & antenna
+            drawPart(props.chamferBox, 0.1f, -2.2f, -6.2f, 8.0f, 3.8f, 1.2f, cBelt, tex.stucco, matLeather)
+            drawPart(props.chamferBox, 0.1f, -2.2f, 6.2f, 8.0f, 3.8f, 1.2f, cBelt, tex.stucco, matLeather)
+            drawPart(props.chamferBox, 5.4f, -3.0f, -3.0f, 1.5f, 3.4f, 2.3f, cVestPouch, tex.camo, matFabric)
+            drawPart(props.chamferBox, 5.4f, -3.0f, 0.0f, 1.5f, 3.4f, 2.3f, cVestPouch, tex.camo, matFabric)
+            drawPart(props.chamferBox, 5.4f, -3.0f, 3.0f, 1.5f, 3.4f, 2.3f, cVestPouch, tex.camo, matFabric)
+            // Distinct chest accent patch / bandana collar
+            drawPart(props.chamferBox, 5.3f, 2.0f, -3.1f, 0.9f, 1.5f, 2.4f, accentCol, tex.stucco, matFabricSolid)
+            drawPart(props.chamferBox, 4.9f, 1.8f, 4.3f, 1.7f, 3.3f, 1.5f, cGunBlack, tex.stucco, matGunBlack)
+            drawPart(props.capsule, 4.9f, 5.0f, 4.5f, 0.35f, 4.4f, 0.35f, cGunBlack, tex.stucco, matGunBlack)
+            // Scarf/collar wrap around neck base
+            drawPart(props.capsule, 0.3f, 5.6f, 0f, 5.6f, 2.1f, 7.6f, accentCol, tex.camo, matClothScarf)
+        }
+
+        // === TACTICAL BACKPACK WITH BEDROLL & DYNAMIC BOUNCE ===
+        val packBobY = pose.backpackBob * 6.5f
+        rig.push()
+        rig.translate(-6.8f, -0.4f + packBobY, 0f)
+        rig.rotateZ(pose.backpackBob * 0.45f)
+        drawPart(props.chamferBox, 0f, 0f, 0f, 4.8f, 9.6f, 8.8f, packCol, tex.camo, matFabricSolid)
+        if (lodLevel == 0) {
+            drawPart(props.chamferBox, -0.2f, 4.5f, 0f, 5.1f, 2.1f, 9.0f, cPackDark, tex.camo, matFabricSolid)
+            drawPart(props.chamferBox, -0.4f, -0.8f, -4.8f, 3.2f, 5.4f, 1.6f, cPackDark, tex.camo, matFabric)
+            drawPart(props.chamferBox, -0.4f, -0.8f, 4.8f, 3.2f, 5.4f, 1.6f, cPackDark, tex.camo, matFabric)
+            drawPart(props.chamferBox, -2.5f, 1.1f, 0f, 0.8f, 5.6f, 0.9f, cBelt, tex.stucco, matLeather)
+            // Horizontal rolled bedroll strapped under the pack
+            rig.push()
+            rig.translate(-0.6f, -5.6f, 0f)
+            rig.rotateX(PI.toFloat() * 0.5f)
+            drawPart(props.capsule, 0f, 0f, 0f, 3.0f, 9.4f, 3.0f, cBedroll, tex.camo, matFabric)
+            rig.pop()
+            // Swaying loose pack strap tail
+            rig.push()
+            rig.translate(-1.8f, -4.4f, 2.8f)
+            rig.rotateZ(pose.hairSway * 1.4f - 0.18f)
+            drawPart(props.chamferBox, -0.4f, -2.2f, 0f, 0.6f, 4.4f, 0.8f, cBelt, tex.stucco, matLeather)
+            rig.pop()
+        }
+        rig.pop()
+
+        // Slung unequipped secondary gun seated cleanly outside the backpack
         if (q.slot1 >= 0 && lodLevel <= 1) {
             val slungId = if (q.activeSlot == 1) q.slot0 else q.slot1
             rig.push()
-            rig.translate(-6.2f, 0.4f, 0.4f)
+            rig.translate(-9.8f, 0.6f + packBobY, 1.0f)
             rig.rotateY(PI.toFloat() * 0.5f)
             rig.rotateZ(0.84f)
             if (lodLevel == 0) {
@@ -268,7 +334,7 @@ internal object ModelDrawers {
             rig.pop()
         }
 
-        // Head gear (Contoured Dome Helmet, Sculpted Hair, Curved Visor, Comms / Level-3 Spetsnaz Shield)
+        // Head gear (Contoured Dome Helmet, Chinstrap, Sculpted Hair with sway, Curved Visor, Style Variants)
         rig.push()
         rig.translate(0.2f, 6.8f, 0f)
         rig.rotateY(pose.headYaw)
@@ -283,17 +349,55 @@ internal object ModelDrawers {
         }
         drawPart(props.dome, -0.2f, 9.2f, 0f, 10.8f, 6.2f, 10.6f, hColor, tex.stucco, matHelmet)
         if (lodLevel == 0) {
-            drawPart(props.sphere, -0.8f, 5.4f, 0f, 7.6f, 4.6f, 7.8f, cHair, tex.stucco, matFabricSolid)
+            // Sculpted hair base + subtly swaying rear hair tuft
+            drawPart(props.sphere, -0.8f, 5.4f, 0f, 7.6f, 4.6f, 7.8f, hairCol, tex.stucco, matFabricSolid)
+            rig.push()
+            rig.translate(-3.8f, 4.8f, 0f)
+            rig.rotateZ(pose.hairSway * 1.2f)
+            drawPart(props.capsule, -0.4f, -1.3f, 0f, 2.4f, 3.0f, 5.6f, hairCol, tex.stucco, matFabricSolid)
+            rig.pop()
+
+            // Helmet chinstrap (left & right cheek straps + chin cup buckle)
+            rig.push()
+            rig.translate(0.9f, 5.4f, -3.9f)
+            rig.rotateZ(-0.28f)
+            drawPart(props.chamferBox, 0f, -1.2f, 0f, 0.9f, 4.4f, 0.6f, cBelt, tex.stucco, matLeather)
+            rig.pop()
+            rig.push()
+            rig.translate(0.9f, 5.4f, 3.9f)
+            rig.rotateZ(-0.28f)
+            drawPart(props.chamferBox, 0f, -1.2f, 0f, 0.9f, 4.4f, 0.6f, cBelt, tex.stucco, matLeather)
+            rig.pop()
+            drawPart(props.chamferBox, 1.9f, 2.9f, 0f, 1.6f, 0.8f, 7.2f, cBelt, tex.stucco, matLeather)
+            drawPart(props.chamferBox, 2.5f, 2.9f, 0f, 0.7f, 1.0f, 1.6f, cGunSteel, tex.brushedMetal, matGunSteel)
+
+            // Face details: eyes/visor & nose bridge
             drawPart(props.capsule, 4.15f, 6.3f, 0f, 1.8f, 1.8f, 6.6f, cVisor, tex.stucco, matVisor)
             drawPart(props.sphere, 4.6f, 5.0f, 0f, 1.4f, 1.6f, 1.4f, cSkinDark, tex.stucco, matSkin)
             drawPart(props.chamferBox, -4.3f, 7.1f, 0f, 2.4f, 2.8f, 9.6f, hColor, tex.stucco, matHelmet)
             drawPart(props.chamferBox, 4.8f, 9.2f, 0f, 1.6f, 1.9f, 2.6f, cGunBlack, tex.stucco, matGunBlack)
-            if (q.helmetTier >= 3) {
-                drawPart(props.chamferBox, 4.8f, 6.1f, 0f, 2.1f, 6.4f, 9.0f, cHelmetT3, tex.stucco, matHelmet)
-                drawPart(props.chamferBox, 5.6f, 6.5f, 0f, 0.9f, 1.7f, 6.6f, cVisor, tex.stucco, matVisor)
-            } else if (q.helmetTier == 2) {
-                drawPart(props.capsule, 0.2f, 5.8f, -5.0f, 2.8f, 3.2f, 1.8f, cGunBlack, tex.stucco, matGunBlack)
-                drawPart(props.capsule, 0.2f, 5.8f, 5.0f, 2.8f, 3.2f, 1.8f, cGunBlack, tex.stucco, matGunBlack)
+
+            // Distinct helmet band/goggles/comms per bot outfitStyle
+            drawPart(props.chamferBox, 0.1f, 8.6f, 0f, 10.6f, 0.9f, 10.5f, accentCol, tex.stucco, matFabricSolid)
+            when {
+                q.helmetTier >= 3 -> {
+                    drawPart(props.chamferBox, 4.8f, 6.1f, 0f, 2.1f, 6.4f, 9.0f, cHelmetT3, tex.stucco, matHelmet)
+                    drawPart(props.chamferBox, 5.6f, 6.5f, 0f, 0.9f, 1.7f, 6.6f, cVisor, tex.stucco, matVisor)
+                }
+                q.helmetTier == 2 || q.outfitStyle == 1 -> {
+                    drawPart(props.capsule, 0.2f, 5.8f, -5.0f, 2.8f, 3.2f, 1.8f, cGunBlack, tex.stucco, matGunBlack)
+                    drawPart(props.capsule, 0.2f, 5.8f, 5.0f, 2.8f, 3.2f, 1.8f, cGunBlack, tex.stucco, matGunBlack)
+                }
+                q.outfitStyle == 2 -> {
+                    // Tactical goggles resting on helmet brow
+                    drawPart(props.chamferBox, 4.8f, 9.4f, -2.1f, 1.8f, 2.1f, 3.0f, cVisor, tex.stucco, matVisor)
+                    drawPart(props.chamferBox, 4.8f, 9.4f, 2.1f, 1.8f, 2.1f, 3.0f, cVisor, tex.stucco, matVisor)
+                }
+                q.outfitStyle == 3 -> {
+                    // Rear counterweight pouch + headset boom mic
+                    drawPart(props.chamferBox, -5.1f, 7.6f, 0f, 1.8f, 2.6f, 4.4f, cPackDark, tex.camo, matFabric)
+                    drawPart(props.capsule, 2.6f, 4.6f, -3.6f, 0.4f, 4.0f, 0.4f, cGunBlack, tex.stucco, matGunBlack)
+                }
             }
         }
         rig.pop()
@@ -328,9 +432,13 @@ internal object ModelDrawers {
             rig.translate(0.6f - pose.recoilBack * 0.55f, 0.8f + pose.weaponDropY, -0.25f)
             rig.rotateY(pose.weaponYawOffset)
             rig.rotateZ(pose.weaponPitchOffset + q.recoilAnim * 0.08f)
-            rig.rotateX(pose.reloadCurve * 0.48f)
+            rig.rotateX(pose.reloadCurve * 0.48f + pose.recoilRoll)
             drawWeaponInRig(rig, props, tex, q.currentWeapon().id, 1.0f, q.muzzleFlash > 0f, fl)
             rig.pop()
+        } else if (q.throwAnim > 0.50f && !q.dead) {
+            // Frag grenade visible in hand during throw wind-up
+            drawPart(props.sphere, 1.2f, 0.4f, 0f, 2.6f, 3.2f, 2.6f, cAwmGreen, tex.stucco, matGunSteel)
+            drawPart(props.chamferBox, 1.2f, 2.1f, 0f, 1.2f, 1.1f, 1.0f, cGunBlack, tex.stucco, matGunBlack)
         }
         rig.pop()
 
@@ -358,6 +466,11 @@ internal object ModelDrawers {
             thumbSpread = pose.lThumbSpread,
             hitFlash = fl,
         )
+        if (lodLevel == 0 && pose.reloadMagInHand && !q.dead) {
+            // Detached magazine held in support hand during reload mid-phase
+            val magCol = if (q.currentWeapon().id == 3) cBakelite else cGunBlack
+            drawPart(props.chamferBox, 1.1f, -1.6f, 0.2f, 1.6f, 4.4f, 0.9f, magCol, tex.stucco, matGunBlack)
+        }
         rig.pop()
 
         // Pop Chest, Spine, Pelvis

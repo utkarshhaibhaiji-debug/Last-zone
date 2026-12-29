@@ -205,6 +205,15 @@ internal class ClothSimulator(maxSlots: Int = 32) {
         return floatPtr / FLOATS_PER_VERT
     }
 
+    fun uploadHemOnly(qId: Int): Int {
+        val slot = slots[qId.coerceIn(0, slots.lastIndex)]
+        if (!slot.hem.initialized) return 0
+        val floatPtr = writeGridMesh(slot.hem, 0)
+        if (floatPtr == 0) return 0
+        uploadScratch(floatPtr)
+        return floatPtr / FLOATS_PER_VERT
+    }
+
     fun uploadScarfRibbons(qId: Int): Int {
         val slot = slots[qId.coerceIn(0, slots.lastIndex)]
         if (!slot.scarfL.initialized || !slot.scarfR.initialized) return 0

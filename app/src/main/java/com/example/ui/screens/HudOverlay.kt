@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.GameConfig
 import com.example.game.GameHudSnapshot
+import com.example.ui.components.AltitudeMeterCard
 import com.example.ui.components.CompassBar
 import com.example.ui.components.CrosshairOverlay
 import com.example.ui.components.DamageNumbersLayer
@@ -495,11 +496,11 @@ fun HudOverlay(
                 Surface(
                     color = TacticalGlass,
                     shape = RoundedCornerShape(99.dp),
-                    border = BorderStroke(1.dp, Cyan.copy(alpha = 0.85f)),
+                    border = BorderStroke(1.dp, (if (hud.parachuteOpen) Cyan else Amber).copy(alpha = 0.85f)),
                 ) {
                     Text(
-                        text = stringResource(R.string.hud_alt_fmt, hud.altitudeMeters),
-                        color = Cyan,
+                        text = "${stringResource(R.string.hud_alt_fmt, hud.altitudeMeters)} · ${stringResource(R.string.hud_alt_speed_fmt, hud.descentSpeedMps)}",
+                        color = if (hud.parachuteOpen) Cyan else Amber,
                         fontFamily = RajdhaniFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
@@ -507,6 +508,21 @@ fun HudOverlay(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
                     )
                 }
+                val landingHint = stringResource(
+                    when {
+                        hud.parachuteOpen && hud.altitudeMeters < 35 -> R.string.hud_flare_hint
+                        hud.parachuteOpen -> R.string.hud_chute_hint
+                        else -> R.string.hud_fall_hint
+                    },
+                )
+                Text(
+                    text = landingHint,
+                    color = if (hud.parachuteOpen && hud.altitudeMeters < 35) EmeraldLight else Color.White.copy(alpha = 0.86f),
+                    fontFamily = RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.9.sp,
+                )
                 if (!hud.parachuteOpen) {
                     val chuteCd = stringResource(R.string.cd_open_chute)
                     Button(
@@ -653,6 +669,16 @@ fun HudOverlay(
                     }
                 }
             }
+        }
+
+        // Right-Side: Clear vertical altitude meter while in airplane or parachuting
+        if (hud.inPlane || hud.parachuting) {
+            AltitudeMeterCard(
+                hud = hud,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp, top = 74.dp),
+            )
         }
 
         // Bottom-Right: Combat action cluster (hidden when driving, in plane, or parachuting)

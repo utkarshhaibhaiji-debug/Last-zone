@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -36,15 +39,19 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.game.GameConst
 import com.example.game.GameHudSnapshot
 import com.example.game.HitMarkerKind
 import com.example.ui.theme.Amber
 import com.example.ui.theme.Cyan
+import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.Foreground
 import com.example.ui.theme.Gold
 import com.example.ui.theme.InterFontFamily
@@ -569,6 +576,140 @@ fun StatPill(value: String, label: String) {
                 fontSize = 8.5.sp,
                 lineHeight = 10.sp,
                 letterSpacing = 0.6.sp,
+            )
+        }
+    }
+}
+
+@Composable
+fun AltitudeMeterCard(
+    hud: GameHudSnapshot,
+    modifier: Modifier = Modifier,
+) {
+    val maxAlt = hud.dropMaxAltMeters.coerceAtLeast(100)
+    val altFrac = (hud.altitudeMeters.toFloat() / maxAlt).coerceIn(0f, 1f)
+    val chuteFrac = (hud.autoChuteAltMeters.toFloat() / maxAlt).coerceIn(0.08f, 0.92f)
+    val accentColor = when {
+        hud.inPlane -> Amber
+        hud.parachuteOpen && hud.altitudeMeters < 45 -> EmeraldLight
+        hud.parachuteOpen -> Cyan
+        else -> Amber
+    }
+    val phaseLabel = stringResource(
+        when {
+            hud.inPlane -> R.string.hud_alt_plane
+            hud.parachuteOpen -> R.string.hud_alt_chute
+            else -> R.string.hud_alt_freefall
+        },
+    )
+
+    Surface(
+        modifier = modifier
+            .width(66.dp)
+            .testTag("hud_altitude_meter"),
+        color = TacticalGlass,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = phaseLabel,
+                color = accentColor,
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+            )
+            Text(
+                text = "${hud.altitudeMeters}m",
+                color = Foreground,
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                lineHeight = 16.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(118.dp),
+            ) {
+                // Vertical track
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .width(12.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color(0x99000000))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(99.dp)),
+                ) {
+                    // Active altitude fill rising from ground (bottom)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .fillMaxHeight(altFrac)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(accentColor, accentColor.copy(alpha = 0.55f)),
+                                ),
+                            ),
+                    )
+                }
+                // Tick marks + auto-open parachute threshold line
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    // Quarter elevation ticks
+                    for (t in 1..3) {
+                        val y = h * (1f - t * 0.25f)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.35f),
+                            start = Offset(0f, y),
+                            end = Offset(w * 0.22f, y),
+                            strokeWidth = 1.2f * density,
+                        )
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.35f),
+                            start = Offset(w * 0.78f, y),
+                            end = Offset(w, y),
+                            strokeWidth = 1.2f * density,
+                        )
+                    }
+                    // Auto-open parachute mark
+                    val chuteY = h * (1f - chuteFrac)
+                    drawLine(
+                        color = Cyan,
+                        start = Offset(0f, chuteY),
+                        end = Offset(w, chuteY),
+                        strokeWidth = 2.0f * density,
+                    )
+                    // Current altitude pointer chevron
+                    val curY = h * (1f - altFrac)
+                    drawCircle(
+                        color = Color.White,
+                        radius = 3.2f * density,
+                        center = Offset(w * 0.5f, curY),
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (hud.inPlane) {
+                    stringResource(R.string.hud_alt_gnd)
+                } else {
+                    stringResource(R.string.hud_alt_speed_fmt, hud.descentSpeedMps)
+                },
+                color = Color(0xFFD5E1DC),
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.5.sp,
+                lineHeight = 11.sp,
             )
         }
     }

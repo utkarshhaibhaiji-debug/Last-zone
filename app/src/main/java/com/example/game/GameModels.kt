@@ -266,6 +266,12 @@ class Combatant(
     var maxHp: Float,
     val bodyColor: FloatArray,
     val helmetColor: FloatArray,
+    val pantsColor: FloatArray = floatArrayOf(0.20f, 0.23f, 0.22f),
+    val vestColor: FloatArray = floatArrayOf(0.22f, 0.25f, 0.20f),
+    val packColor: FloatArray = floatArrayOf(0.32f, 0.26f, 0.18f),
+    val accentColor: FloatArray = floatArrayOf(0.88f, 0.38f, 0.14f),
+    val hairColor: FloatArray = floatArrayOf(0.14f, 0.11f, 0.09f),
+    val outfitStyle: Int = 0,
 ) {
     var py: Float = 0f
     var vy: Float = 0f
@@ -288,14 +294,23 @@ class Combatant(
     var kills: Int = 0
     var damageDealt: Float = 0f
     var hitFlash: Float = 0f
+    var hitDir: Float = 0f
     var muzzleFlash: Float = 0f
     var minimapBlip: Float = 0f
     var stepPhase: Float = 0f
     var lastStepCycle: Int = 0
     var moveBlend: Float = 0f
+    var sprintBlend: Float = 0f
     var recoilAnim: Float = 0f
     var equipAnim: Float = 0f
+    var throwAnim: Float = 0f
+    var deathAnim: Float = 0f
+    var deathStayT: Float = 0f
     var airBlend: Float = 0f
+    var landImpact: Float = 0f
+    var turnRate: Float = 0f
+    var prevAng: Float = ang
+    var swimming: Boolean = false
     var crouch: Boolean = false
     var emoteKind: Int = 0
     var emoteTimer: Float = 0f
@@ -313,6 +328,12 @@ class Combatant(
     var inPlane: Boolean = false
     var parachuting: Boolean = false
     var parachuteOpen: Boolean = false
+    var chuteOpenBlend: Float = 0f
+    var glideVx: Float = 0f
+    var glideVz: Float = 0f
+    var landingRollT: Float = 0f
+    var landTargetX: Float = GameConst.HALF_MAP
+    var landTargetY: Float = GameConst.HALF_MAP
     var dropJumpProgress: Float = 0.5f
     var dropTargetX: Float = GameConst.HALF_MAP
     var dropTargetY: Float = GameConst.HALF_MAP
@@ -534,6 +555,9 @@ data class GameHudSnapshot(
     val parachuting: Boolean = false,
     val parachuteOpen: Boolean = false,
     val altitudeMeters: Int = 0,
+    val descentSpeedMps: Int = 0,
+    val autoChuteAltMeters: Int = 128,
+    val dropMaxAltMeters: Int = 485,
     val planeActive: Boolean = false,
     val planeIsDrop: Boolean = false,
     val planeStartX: Float = 0f,
