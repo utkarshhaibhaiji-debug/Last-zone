@@ -28,6 +28,7 @@ import com.example.ui.GameViewModel
 import com.example.ui.components.VignetteAndDangerOverlay
 import com.example.ui.screens.BagModal
 import com.example.ui.screens.DevTeleportModal
+import com.example.ui.screens.HudEditorOverlay
 import com.example.ui.screens.HudOverlay
 import com.example.ui.screens.LobbyOverlay
 import com.example.ui.screens.PauseModal
@@ -72,6 +73,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
     val bagOpen by viewModel.bagOpen.collectAsStateWithLifecycle()
     val settingsOpen by viewModel.settingsOpen.collectAsStateWithLifecycle()
     val devMapOpen by viewModel.devMapOpen.collectAsStateWithLifecycle()
+    val hudEditorOpen by viewModel.hudEditorOpen.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val surfaceHolder = remember { arrayOfNulls<GameSurfaceView>(1) }
@@ -92,7 +94,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    BackHandler(enabled = hud.phase == GamePhase.PLAY && !bagOpen && !settingsOpen && !devMapOpen) {
+    BackHandler(enabled = hud.phase == GamePhase.PLAY && !bagOpen && !settingsOpen && !devMapOpen && !hudEditorOpen) {
         viewModel.pauseMatch()
     }
 
@@ -143,6 +145,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                     onToggleCrouch = viewModel::toggleCrouch,
                     onEmote = viewModel::emote,
                     onSetFiring = viewModel::setFiring,
+                    onLookDelta = viewModel::addLookDelta,
                     onDismissTutorial = viewModel::dismissTutorial,
                     onToggleFreeCam = viewModel::toggleFreeCam,
                     onCycleFreeCamSpeed = viewModel::cycleFreeCamSpeed,
@@ -179,7 +182,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                 onClose = viewModel::closeBag,
             )
         }
-        if (hud.phase == GamePhase.PAUSE && !settingsOpen) {
+        if (hud.phase == GamePhase.PAUSE && !settingsOpen && !hudEditorOpen) {
             PauseModal(
                 onResume = viewModel::resumeMatch,
                 onRestart = viewModel::startMatch,
@@ -191,6 +194,14 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                 config = config,
                 onCancel = viewModel::closeSettings,
                 onSave = viewModel::saveSettings,
+                onEditHud = viewModel::openHudEditor,
+            )
+        }
+        if (hudEditorOpen) {
+            HudEditorOverlay(
+                config = config,
+                onCancel = viewModel::closeHudEditor,
+                onSave = viewModel::saveHudLayout,
             )
         }
     }

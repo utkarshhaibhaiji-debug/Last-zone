@@ -105,6 +105,30 @@ val WEAPONS: List<WeaponDef> = listOf(
     WeaponDef(4, "AWM", "AWM Sniper", 78f, 2.2f, 1150f, 1480f, 1650f, 1, 0.004f, 5, 2100f, 0.048f, 17f, "8X", floatArrayOf(1.00f, 0.85f, 0.20f)),
 )
 
+data class HudLayout(
+    val combatX: Float = 0f,
+    val combatY: Float = 0f,
+    val utilityX: Float = 0f,
+    val utilityY: Float = 0f,
+    val weaponsX: Float = 0f,
+    val weaponsY: Float = 0f,
+    val fireX: Float = 0f,
+    val fireY: Float = 0f,
+    val fireScale: Float = 1.0f,
+) {
+    fun clamped(): HudLayout = HudLayout(
+        combatX = combatX.coerceIn(-220f, 40f),
+        combatY = combatY.coerceIn(-200f, 40f),
+        utilityX = utilityX.coerceIn(-30f, 240f),
+        utilityY = utilityY.coerceIn(-220f, 40f),
+        weaponsX = weaponsX.coerceIn(-180f, 180f),
+        weaponsY = weaponsY.coerceIn(-180f, 30f),
+        fireX = fireX.coerceIn(-140f, 30f),
+        fireY = fireY.coerceIn(-140f, 30f),
+        fireScale = fireScale.coerceIn(0.8f, 1.35f),
+    )
+}
+
 data class GameConfig(
     val name: String = "GHOST_01",
     val diff: Difficulty = Difficulty.NORMAL,
@@ -114,6 +138,7 @@ data class GameConfig(
     val snd: Boolean = true,
     val aimAssist: Boolean = true,
     val graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
+    val hudLayout: HudLayout = HudLayout(),
 )
 
 data class LifetimeStats(

@@ -775,6 +775,7 @@ class GameEngine(
             name = newCfg.name.trim().take(14).ifEmpty { "GHOST_01" },
             sens = newCfg.sens.coerceIn(0.5f, 1.8f),
             hudScale = newCfg.hudScale.coerceIn(0.85f, 1.2f),
+            hudLayout = newCfg.hudLayout.clamped(),
         )
         synchronized(lock) {
             config = clean
@@ -783,6 +784,14 @@ class GameEngine(
             settingsOpen = false
         }
         onConfigChanged?.invoke(clean)
+    }
+
+    @Volatile var hudEditorOpen: Boolean = false
+        private set
+
+    fun setHudEditorOpen(open: Boolean) = synchronized(lock) {
+        hudEditorOpen = open
+        if (open) firing = false
     }
 
     fun setSettingsOpen(open: Boolean) = synchronized(lock) {
@@ -1113,7 +1122,7 @@ class GameEngine(
     }
 
     fun addLookDelta(dx: Float, dy: Float) = synchronized(lock) {
-        if (phase != GamePhase.PLAY || settingsOpen || bagOpen || devMapOpen) return@synchronized
+        if (phase != GamePhase.PLAY || settingsOpen || bagOpen || devMapOpen || hudEditorOpen) return@synchronized
         if (freeCamEnabled) {
             val mult = config.sens
             freeCamAng += dx * 0.0058f * mult
@@ -2190,10 +2199,10 @@ class GameEngine(
                 if (ml > 1f) { sx /= ml; sy /= ml }
                 sprinting = sy < -0.82f && !crouch && !scoped
                 val speed = when {
-                    crouch -> 108f
-                    scoped -> 118f
-                    sprinting -> 252f
-                    else -> 178f
+                    crouch -> 78f
+                    scoped -> 86f
+                    sprinting -> 182f
+                    else -> 128f
                 }
                 val fx2 = cos(p.ang); val fz2 = sin(p.ang)
                 val mx = fx2 * -sy - fz2 * sx
@@ -2236,7 +2245,7 @@ class GameEngine(
                 p.swimming = terrainHeight(p.x, p.y) <= 16f && p.py <= 20f && !p.parachuting && !p.inPlane
                 val targetAir = if (!p.swimming && p.py > fl + 3f) 1f else 0f
                 p.airBlend += (targetAir - p.airBlend) * min(1f, 12f * dt)
-                p.stepPhase += moveLen * (speed / 145f) * dt * 8.5f
+                p.stepPhase += moveLen * (speed / 118f) * dt * 8.5f
                 val stepCycle = (p.stepPhase / 3.14159f).toInt()
                 if (moveLen > 0.15f && p.py <= fl + 2f && stepCycle != p.lastStepCycle) {
                     p.lastStepCycle = stepCycle
@@ -2367,8 +2376,8 @@ class GameEngine(
                     b.ang = atan2(bmy, bmx)
                 }
             }
-            b.x += bmx * 126f * dt
-            b.y += bmy * 126f * dt
+            b.x += bmx * 102f * dt
+            b.y += bmy * 102f * dt
             val bMove = hypot(bmx, bmy)
             b.moveBlend += (min(1f, bMove) * 0.72f - b.moveBlend) * min(1f, 8f * dt)
             val bSprint = if (best != null && bestD > 250f && bMove > 0.4f) 0.7f else 0f

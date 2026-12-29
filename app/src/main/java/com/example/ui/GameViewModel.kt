@@ -8,6 +8,7 @@ import com.example.game.GameConfig
 import com.example.game.GameEngine
 import com.example.game.GameHudSnapshot
 import com.example.game.GamePreferences
+import com.example.game.HudLayout
 import com.example.game.LifetimeStats
 import com.example.game.SoundEngine
 import kotlinx.coroutines.delay
@@ -40,6 +41,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _devMapOpen = MutableStateFlow(false)
     val devMapOpen: StateFlow<Boolean> = _devMapOpen.asStateFlow()
 
+    private val _hudEditorOpen = MutableStateFlow(false)
+    val hudEditorOpen: StateFlow<Boolean> = _hudEditorOpen.asStateFlow()
+
     init {
         engine.onConfigChanged = { _config.value = it }
         engine.onStatsChanged = { _stats.value = it }
@@ -60,17 +64,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startMatch() {
         engine.startMatch()
+        engine.setHudEditorOpen(false)
         _bagOpen.value = false
         _settingsOpen.value = false
         _devMapOpen.value = false
+        _hudEditorOpen.value = false
         _hud.value = engine.snapshot()
     }
 
     fun goLobby() {
         engine.goLobby()
+        engine.setHudEditorOpen(false)
         _bagOpen.value = false
         _settingsOpen.value = false
         _devMapOpen.value = false
+        _hudEditorOpen.value = false
         _hud.value = engine.snapshot()
     }
 
@@ -105,6 +113,29 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun saveSettings(cfg: GameConfig) {
         engine.applyConfig(cfg)
         _settingsOpen.value = false
+    }
+
+    fun openHudEditor() {
+        engine.setSettingsOpen(false)
+        engine.setHudEditorOpen(true)
+        _settingsOpen.value = false
+        _hudEditorOpen.value = true
+    }
+
+    fun closeHudEditor() {
+        engine.setHudEditorOpen(false)
+        _hudEditorOpen.value = false
+    }
+
+    fun saveHudLayout(layout: HudLayout, hudScale: Float) {
+        engine.applyConfig(
+            engine.config.copy(
+                hudScale = hudScale.coerceIn(0.85f, 1.2f),
+                hudLayout = layout.clamped(),
+            )
+        )
+        engine.setHudEditorOpen(false)
+        _hudEditorOpen.value = false
     }
 
     fun openBag() {
@@ -156,6 +187,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setFiring(active: Boolean) = engine.setFiringState(active)
+
+    fun addLookDelta(dx: Float, dy: Float) = engine.addLookDelta(dx, dy)
 
     fun dismissTutorial() {
         engine.dismissTutorial()

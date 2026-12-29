@@ -264,6 +264,7 @@ fun SettingsModal(
     config: GameConfig,
     onCancel: () -> Unit,
     onSave: (GameConfig) -> Unit,
+    onEditHud: () -> Unit,
 ) {
     var name by remember(config) { mutableStateOf(config.name) }
     var fpp by remember(config) { mutableStateOf(config.fpp) }
@@ -404,6 +405,13 @@ fun SettingsModal(
                         }
                     }
                 }
+
+                ModalButton(
+                    label = stringResource(R.string.btn_edit_hud),
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "settings_edit_hud",
+                    onClick = onEditHud,
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

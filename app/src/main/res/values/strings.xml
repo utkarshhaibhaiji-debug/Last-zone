@@ -125,4 +125,14 @@
     <string name="hud_flare_hint">FLARING · LANDING</string>
     <string name="cd_eject_plane">Jump out of airplane</string>
     <string name="cd_open_chute">Open parachute</string>
+    <string name="btn_edit_hud">EDIT HUD</string>
+    <string name="hud_editor_title">HUD LAYOUT</string>
+    <string name="hud_editor_hint">Drag any control box to move it</string>
+    <string name="hud_editor_reset">RESET</string>
+    <string name="label_fire_size_fmt">Fire Size: %1$d%%</string>
+    <string name="hud_grp_combat">COMBAT</string>
+    <string name="hud_grp_fire">FIRE</string>
+    <string name="hud_grp_utility">UTILITY</string>
+    <string name="hud_grp_weapons">WEAPONS &amp; HP</string>
+    <string name="cd_hud_editor_drag">Drag to reposition %1$s HUD group</string>
 </resources>

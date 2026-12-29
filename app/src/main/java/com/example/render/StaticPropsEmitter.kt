@@ -82,61 +82,6 @@ internal object StaticPropsEmitter {
         b.emit(StaticBucket.IRON_GLASS, cyl, x, y + height - 0.6f, z, radius * 0.92f, 1.2f, radius * 0.92f, 0f, cRustDark, 0.22f)
     }
 
-    fun emitWreckedCar(
-        b: StaticWorldBatcher.BatchBuilder,
-        box: FloatArray,
-        cyl: FloatArray,
-        x: Float, y: Float, z: Float,
-        ry: Float,
-        variant: Int,
-    ) {
-        val ca = cos(ry)
-        val sa = sin(ry)
-        fun lx(dx: Float, dz: Float): Float = x + ca * dx + sa * dz
-        fun lz(dx: Float, dz: Float): Float = z - sa * dx + ca * dz
-
-        val bodyCol = cWreckBodies[variant % cWreckBodies.size]
-        val hoodCol = if (variant % 2 == 0) cRustDark else cWreckPrimer
-        val tilt = if (variant % 2 == 0) 0.03f else -0.025f
-
-        // Ground shadow patch
-        b.emit(StaticBucket.SHADOW, cyl, x, y + 0.3f, z, 36f, 0.6f, 70f, ry, cShadow, 0f)
-
-        // Lower chassis sill & rusted underbody
-        b.emit(StaticBucket.METAL_RUST, box, x, y + 11f, z, 42f, 11f, 96f, ry, cRustDark, 0.72f, pitchZ = tilt)
-        // Main body beltline
-        b.emit(StaticBucket.STUCCO, box, x, y + 20f, z, 44f, 13f, 98f, ry, bodyCol, 0.68f, pitchZ = tilt)
-        // Faded/rusted hood & trunk panels
-        b.emit(StaticBucket.METAL_RUST, box, lx(0f, 30f), y + 25.5f, lz(0f, 30f), 41f, 4f, 32f, ry, hoodCol, 0.78f, pitchZ = tilt)
-        b.emit(StaticBucket.METAL_RUST, box, lx(0f, -34f), y + 25.0f, lz(0f, -34f), 41f, 4f, 24f, ry, hoodCol, 0.74f, pitchZ = tilt)
-
-        // Cabin dark broken glass core + rusted roof cap + A/B/C pillars
-        b.emit(StaticBucket.IRON_GLASS, box, lx(0f, -4f), y + 32f, lz(0f, -4f), 36f, 15f, 46f, ry, cCarGlass, 0.05f, pitchZ = tilt)
-        b.emit(StaticBucket.STUCCO, box, lx(0f, -5f), y + 40.5f, lz(0f, -5f), 38f, 3.8f, 44f, ry, bodyCol, 0.70f, pitchZ = tilt)
-        val pxOff = 18.2f
-        val pzOffs = floatArrayOf(18f, -4f, -26f)
-        for (sx in floatArrayOf(-1f, 1f)) {
-            for (pz in pzOffs) {
-                b.emit(StaticBucket.METAL_RUST, box, lx(sx * pxOff, pz), y + 32.5f, lz(sx * pxOff, pz), 3.4f, 15f, 4.2f, ry, cRustDark, 0.76f)
-            }
-        }
-
-        // Crooked rusted front & rear bumpers
-        b.emit(StaticBucket.IRON_GLASS, box, lx(0f, 50f), y + 10.5f, lz(0f, 50f), 44f, 5.2f, 4.8f, ry + 0.07f, cSteelDark, 0.35f)
-        b.emit(StaticBucket.IRON_GLASS, box, lx(0f, -50f), y + 11.2f, lz(0f, -50f), 43f, 5.0f, 4.6f, ry - 0.04f, cSteelDark, 0.35f)
-
-        // 4 deflated rubber wheels sunk slightly into dirt
-        for (sx in floatArrayOf(-1f, 1f)) {
-            for (sz in floatArrayOf(-30f, 30f)) {
-                val wx = lx(sx * 22.5f, sz)
-                val wz = lz(sx * 22.5f, sz)
-                val wg = terrainHeight(wx, wz)
-                b.emit(StaticBucket.STUCCO, box, wx, wg + 7.2f, wz, 7.2f, 15.2f, 16.5f, ry, cTireRubber, 0.30f)
-                b.emit(StaticBucket.METAL_RUST, box, lx(sx * 26.2f, sz), wg + 7.2f, lz(sx * 26.2f, sz), 1.6f, 7.5f, 7.5f, ry, cRustDark, 0.65f)
-            }
-        }
-    }
-
     fun emitUtilityPole(
         b: StaticWorldBatcher.BatchBuilder,
         box: FloatArray,
@@ -320,33 +265,7 @@ internal object StaticPropsEmitter {
             }
         }
 
-        // 4. Abandoned rusted wrecked cars tucked in safe roadside pull-offs & town yards
-        val wreckSpots = arrayOf(
-            floatArrayOf(gorX + 128f, roadY - 128f, 0.35f),
-            floatArrayOf(gorX - 134f, roadY + 132f, -1.25f),
-            floatArrayOf(bikX - 152f, roadY - 138f, 1.48f),
-            floatArrayOf(bikX + 148f, roadY + 140f, -0.22f),
-            floatArrayOf(5320f, roadY + 142f, 0.14f),
-            floatArrayOf(6180f, roadY - 146f, 2.86f),
-            floatArrayOf(2150f, roadY + 142f, -0.18f),
-            floatArrayOf(9960f, roadY - 142f, 3.02f),
-            floatArrayOf(bikX + 146f, 4380f, 1.38f),
-            floatArrayOf(bikX - 144f, 8480f, -1.72f),
-            floatArrayOf(gorX + 128f, 4620f, 1.78f),
-        )
-        for (wi in wreckSpots.indices) {
-            val sp = wreckSpots[wi]
-            val wx = sp[0]; val wz = sp[1]; val wry = sp[2]
-            if (isClearOfWorld(wx, wz, 34f, avoidRoads = true)) {
-                val gy = terrainHeight(wx, wz)
-                emitWreckedCar(cellFor(wx, wz), box, cyl, wx, gy, wz, wry, wi)
-                val sa = sin(wry); val ca = cos(wry)
-                colOut.add(com.example.game.SolidPropCircle(wx + sa * 24f, wz + ca * 24f, 23f, 44f, gy))
-                colOut.add(com.example.game.SolidPropCircle(wx - sa * 24f, wz - ca * 24f, 23f, 44f, gy))
-            }
-        }
-
-        // 5. Roadside electric utility poles along main E-W and N-S highways with sagging power wires
+        // 4. Roadside electric utility poles along main E-W and N-S highways with sagging power wires
         fun placePoleLine(alongX: Boolean, fixedCoord: Float, sideOff: Float, start: Float, end: Float, step: Float) {
             var prevValid = false
             var pxPrev = 0f; var pyPrev = 0f; var pzPrev = 0f

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -106,6 +108,7 @@ fun HudOverlay(
     onToggleCrouch: () -> Unit,
     onEmote: () -> Unit,
     onSetFiring: (Boolean) -> Unit,
+    onLookDelta: (Float, Float) -> Unit,
     onDismissTutorial: () -> Unit,
     onToggleFreeCam: () -> Unit,
     onCycleFreeCamSpeed: () -> Unit,
@@ -113,6 +116,7 @@ fun HudOverlay(
     onOpenDevMap: () -> Unit,
     onDropPlayerAtCam: () -> Unit,
 ) {
+    val hudLayout = config.hudLayout.clamped()
     // Fullscreen un-padded combat feedback layers
     if (!hud.freeCamEnabled) {
         ScopeOverlay(visible = hud.scoped, label = hud.scopeLabel)
@@ -403,7 +407,8 @@ fun HudOverlay(
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 8.dp)
+                        .offset(x = hudLayout.utilityX.dp, y = hudLayout.utilityY.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -449,6 +454,7 @@ fun HudOverlay(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .offset(x = hudLayout.weaponsX.dp, y = hudLayout.weaponsY.dp)
                 .widthIn(max = 260.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -687,6 +693,7 @@ fun HudOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
+                    .offset(x = hudLayout.combatX.dp, y = hudLayout.combatY.dp)
                     .graphicsLayer {
                         scaleX = clampedScale
                         scaleY = clampedScale
@@ -754,10 +761,16 @@ fun HudOverlay(
                 )
                 FireHoldButton(
                     onSetFiring = onSetFiring,
+                    onLookDelta = onLookDelta,
                     contentDesc = stringResource(R.string.cd_fire),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 4.dp, bottom = 4.dp),
+                        .padding(end = 4.dp, bottom = 4.dp)
+                        .offset(x = hudLayout.fireX.dp, y = hudLayout.fireY.dp)
+                        .graphicsLayer {
+                            scaleX = hudLayout.fireScale
+                            scaleY = hudLayout.fireScale
+                        },
                 )
             }
         }
@@ -941,6 +954,7 @@ private fun CircleHudButton(
 @Composable
 private fun FireHoldButton(
     onSetFiring: (Boolean) -> Unit,
+    onLookDelta: (Float, Float) -> Unit,
     contentDesc: String,
     modifier: Modifier = Modifier,
 ) {
@@ -961,12 +975,28 @@ private fun FireHoldButton(
             .testTag("btn_fire")
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val pointerId = down.id
                     pressed = true
                     onSetFiring(true)
-                    waitForUpOrCancellation()
-                    pressed = false
-                    onSetFiring(false)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            val delta = change.positionChange()
+                            if (delta.x != 0f || delta.y != 0f) {
+                                onLookDelta(delta.x, delta.y)
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        pressed = false
+                        onSetFiring(false)
+                    }
                 }
             },
         contentAlignment = Alignment.Center,

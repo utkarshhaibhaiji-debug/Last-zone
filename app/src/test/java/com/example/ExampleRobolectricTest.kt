@@ -328,4 +328,66 @@ class ExampleRobolectricTest {
         asm.evaluate(p, 1.7f, 0.032f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, pose, skel)
         assertTrue("Open canopy should hide weapon and raise arms to risers", !pose.showWeaponInRightHand && pose.rShoulderPitch > 0.3f)
     }
+
+    @Test
+    fun `reduced player speed, hud layout persistence, and fire look delta gating work`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.game.GamePreferences(context)
+        val rawLayout = com.example.game.HudLayout(
+            combatX = -999f,
+            combatY = 500f,
+            utilityX = 88f,
+            utilityY = -42f,
+            weaponsX = -24f,
+            weaponsY = -18f,
+            fireX = -32f,
+            fireY = -16f,
+            fireScale = 2.5f,
+        )
+        val clamped = rawLayout.clamped()
+        assertEquals(-220f, clamped.combatX, 0.01f)
+        assertEquals(40f, clamped.combatY, 0.01f)
+        assertEquals(1.35f, clamped.fireScale, 0.01f)
+
+        prefs.saveConfig(com.example.game.GameConfig(hudScale = 1.1f, hudLayout = rawLayout))
+        val loaded = prefs.loadConfig()
+        assertEquals(1.1f, loaded.hudScale, 0.01f)
+        assertEquals(clamped.combatX, loaded.hudLayout.combatX, 0.01f)
+        assertEquals(clamped.utilityX, loaded.hudLayout.utilityX, 0.01f)
+        assertEquals(clamped.utilityY, loaded.hudLayout.utilityY, 0.01f)
+        assertEquals(clamped.weaponsX, loaded.hudLayout.weaponsX, 0.01f)
+        assertEquals(clamped.fireX, loaded.hudLayout.fireX, 0.01f)
+        assertEquals(clamped.fireScale, loaded.hudLayout.fireScale, 0.01f)
+
+        val engine = GameEngine(prefs, com.example.game.SoundEngine(context))
+        engine.startMatch()
+        engine.ejectFromPlane()
+        val p = engine.player!!
+        p.parachuting = false
+        p.parachuteOpen = false
+        p.x = 5200f
+        p.y = 6400f
+        p.py = com.example.game.terrainHeight(p.x, p.y)
+        p.ang = 0f
+
+        // Moving forward at full sprint should stay around the reduced 182 u/s pace (well below old 252 u/s)
+        val x0 = p.x
+        engine.updateJoystick(true, 100f, 100f, 100f, 20f, 0f, -1f)
+        repeat(10) { engine.step(0.05f) }
+        val moved = p.x - x0
+        assertTrue("Reduced sprint speed should move smoothly (<115u in 0.5s, got $moved)", moved in 60f..115f)
+        engine.updateJoystick(false, 0f, 0f, 0f, 0f, 0f, 0f)
+
+        // Look delta rotates camera during play (supports drag-from-fire-button aim)
+        val angBefore = p.ang
+        engine.addLookDelta(60f, -20f)
+        assertTrue("addLookDelta should turn camera while playing", p.ang > angBefore + 0.1f)
+
+        // Look delta must be ignored while HUD editor is open
+        engine.setHudEditorOpen(true)
+        val angEditing = p.ang
+        engine.addLookDelta(60f, -20f)
+        assertEquals("addLookDelta must be blocked while HUD editor is open", angEditing, p.ang, 0.0001f)
+        engine.setHudEditorOpen(false)
+    }
 }

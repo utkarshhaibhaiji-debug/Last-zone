@@ -16,9 +16,21 @@ class GamePreferences(context: Context) {
         snd = prefs.getBoolean(KEY_SND, true),
         aimAssist = prefs.getBoolean(KEY_AIM, true),
         graphicsQuality = GraphicsQuality.fromKey(prefs.getString(KEY_GFX, GraphicsQuality.MEDIUM.key)),
+        hudLayout = HudLayout(
+            combatX = prefs.getFloat(KEY_HUD_COMBAT_X, 0f),
+            combatY = prefs.getFloat(KEY_HUD_COMBAT_Y, 0f),
+            utilityX = prefs.getFloat(KEY_HUD_UTILITY_X, 0f),
+            utilityY = prefs.getFloat(KEY_HUD_UTILITY_Y, 0f),
+            weaponsX = prefs.getFloat(KEY_HUD_WEAPONS_X, 0f),
+            weaponsY = prefs.getFloat(KEY_HUD_WEAPONS_Y, 0f),
+            fireX = prefs.getFloat(KEY_HUD_FIRE_X, 0f),
+            fireY = prefs.getFloat(KEY_HUD_FIRE_Y, 0f),
+            fireScale = prefs.getFloat(KEY_HUD_FIRE_SCALE, 1.0f),
+        ).clamped(),
     )
 
     fun saveConfig(cfg: GameConfig) {
+        val layout = cfg.hudLayout.clamped()
         prefs.edit()
             .putString(KEY_NAME, cfg.name.trim().take(14).ifEmpty { "GHOST_01" })
             .putString(KEY_DIFF, cfg.diff.key)
@@ -28,6 +40,15 @@ class GamePreferences(context: Context) {
             .putBoolean(KEY_SND, cfg.snd)
             .putBoolean(KEY_AIM, cfg.aimAssist)
             .putString(KEY_GFX, cfg.graphicsQuality.key)
+            .putFloat(KEY_HUD_COMBAT_X, layout.combatX)
+            .putFloat(KEY_HUD_COMBAT_Y, layout.combatY)
+            .putFloat(KEY_HUD_UTILITY_X, layout.utilityX)
+            .putFloat(KEY_HUD_UTILITY_Y, layout.utilityY)
+            .putFloat(KEY_HUD_WEAPONS_X, layout.weaponsX)
+            .putFloat(KEY_HUD_WEAPONS_Y, layout.weaponsY)
+            .putFloat(KEY_HUD_FIRE_X, layout.fireX)
+            .putFloat(KEY_HUD_FIRE_Y, layout.fireY)
+            .putFloat(KEY_HUD_FIRE_SCALE, layout.fireScale)
             .apply()
     }
 
@@ -63,6 +84,15 @@ class GamePreferences(context: Context) {
         private const val KEY_SND = "snd"
         private const val KEY_AIM = "aim"
         private const val KEY_GFX = "gfx_quality"
+        private const val KEY_HUD_COMBAT_X = "hud_combat_x"
+        private const val KEY_HUD_COMBAT_Y = "hud_combat_y"
+        private const val KEY_HUD_UTILITY_X = "hud_utility_x"
+        private const val KEY_HUD_UTILITY_Y = "hud_utility_y"
+        private const val KEY_HUD_WEAPONS_X = "hud_weapons_x"
+        private const val KEY_HUD_WEAPONS_Y = "hud_weapons_y"
+        private const val KEY_HUD_FIRE_X = "hud_fire_x"
+        private const val KEY_HUD_FIRE_Y = "hud_fire_y"
+        private const val KEY_HUD_FIRE_SCALE = "hud_fire_scale"
         private const val KEY_MATCHES = "matches"
         private const val KEY_WINS = "wins"
         private const val KEY_KILLS = "kills"
