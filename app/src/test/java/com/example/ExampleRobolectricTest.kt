@@ -79,5 +79,10 @@ class ExampleRobolectricTest {
             "Vertex shader must not dynamically index uniform arrays by non-constant b0/b1",
             !BattleGroundRenderer.WORLD_VS.contains("uDqR[b") && !BattleGroundRenderer.WORLD_VS.contains("uDqD[b"),
         )
+
+        val (tVsVectors, tVsNames) = parseVaryings(BattleGroundRenderer.TERRAIN_VS)
+        val (tFsVectors, tFsNames) = parseVaryings(BattleGroundRenderer.TERRAIN_FS)
+        assertEquals("Terrain vertex and fragment varyings must match", tVsNames, tFsNames)
+        assertTrue("Expected <= 6 terrain varying vectors for ES 2.0 safety, got $tVsVectors", tVsVectors <= 6)
     }
 }

@@ -195,8 +195,8 @@ fun terrainHeight(x: Float, z: Float): Float {
     // Multi-octave Perlin fBM rolling hills + ridged multifractal crests + micro-undulations
     val hills = PerlinNoise.fbm(wx * 3.1f + 1.4f, wz * 3.1f + 2.8f, octaves = 5, lacunarity = 2.06f, gain = 0.50f) * 240f
     val ridges = PerlinNoise.ridged(wx * 3.8f + 11.4f, wz * 3.8f + 5.2f, octaves = 3, lacunarity = 2.15f, gain = 0.46f) * 98f
-    val mounds = PerlinNoise.noise(nx * 8.6f - 2.7f, nz * 8.6f + 6.1f) * 34f
-    val detail = PerlinNoise.noise(nx * 17.5f + 4.2f, nz * 17.5f - 3.8f) * 14f
+    val mounds = PerlinNoise.noise(nx * 8.6f - 2.7f, nz * 8.6f + 6.1f) * 42f
+    val detail = PerlinNoise.noise(nx * 17.5f + 4.2f, nz * 17.5f - 3.8f) * 18f
 
     // Gentle drop right at the outer ocean rim while keeping inland valleys above sea level
     val edgeDist = kotlin.math.min(

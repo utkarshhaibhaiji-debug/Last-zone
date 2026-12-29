@@ -24,6 +24,10 @@ class ProceduralTextures {
     val crateWood: Int
     val grilleMesh: Int
     val roughMap: Int
+    val terrainGrass: Int
+    val terrainDirt: Int
+    val terrainRock: Int
+    val terrainNormRough: Int
 
     init {
         grass = makeTex(128) { buf, s ->
@@ -233,6 +237,204 @@ class ProceduralTextures {
                 }
             }
         }
+
+        // High-detail seamless 256x256 PBR terrain texture set (albedo + aligned normal/roughness/AO)
+        val ts = 256
+        val invT = 1f / ts
+        val tn = ts * ts
+        val crackGrid = 8
+        val pebbleGrid = 12
+        val crackPtsX = FloatArray(crackGrid * crackGrid)
+        val crackPtsY = FloatArray(crackGrid * crackGrid)
+        val pebPtsX = FloatArray(pebbleGrid * pebbleGrid)
+        val pebPtsY = FloatArray(pebbleGrid * pebbleGrid)
+        val pebTone = FloatArray(pebbleGrid * pebbleGrid)
+
+        fun hash01(seed: Int): Float {
+            var h = seed
+            h = (h xor (h ushr 16)) * 0x45d9f3b
+            h = (h xor (h ushr 16)) * 0x45d9f3b
+            h = h xor (h ushr 16)
+            return (h and 0x7FFFFF).toFloat() / 8388607f
+        }
+
+        for (cy in 0 until crackGrid) {
+            for (cx in 0 until crackGrid) {
+                val i = cy * crackGrid + cx
+                crackPtsX[i] = cx + 0.16f + hash01(i * 31 + 7) * 0.68f
+                crackPtsY[i] = cy + 0.16f + hash01(i * 31 + 19) * 0.68f
+            }
+        }
+        for (cy in 0 until pebbleGrid) {
+            for (cx in 0 until pebbleGrid) {
+                val i = cy * pebbleGrid + cx
+                pebPtsX[i] = cx + 0.18f + hash01(i * 53 + 11) * 0.64f
+                pebPtsY[i] = cy + 0.18f + hash01(i * 53 + 29) * 0.64f
+                pebTone[i] = 0.72f + hash01(i * 53 + 47) * 0.56f
+            }
+        }
+
+        val hMap = FloatArray(tn)
+        val rMap = FloatArray(tn)
+        val grassBuf = ByteBuffer.allocateDirect(tn * 4)
+        val dirtBuf = ByteBuffer.allocateDirect(tn * 4)
+        val rockBuf = ByteBuffer.allocateDirect(tn * 4)
+
+        for (y in 0 until ts) {
+            val v = y * invT
+            val row = y * ts
+            for (x in 0 until ts) {
+                val u = x * invT
+                val idx = row + x
+
+                val macro = PerlinNoise.tileableFbm(u, v, 4, 4, octaves = 3, gain = 0.52f)
+                val mid = PerlinNoise.tileableFbm(u + 0.41f, v + 0.19f, 8, 8, octaves = 3, gain = 0.50f)
+                val fine = PerlinNoise.tileable(u * 24f, v * 24f, 24, 24)
+                val grit = (hash01(idx * 17 + 3) - 0.5f) * 2f
+
+                // Fast wrapped Voronoi crack fissure distance (f2 - f1)
+                val fxC = u * crackGrid
+                val fyC = v * crackGrid
+                val icx = fxC.toInt()
+                val icy = fyC.toInt()
+                var f1C = 9f
+                var f2C = 9f
+                for (oy in -1..1) {
+                    val ny = (icy + oy + crackGrid) % crackGrid
+                    val offY = (icy + oy) - ny
+                    for (ox in -1..1) {
+                        val nx = (icx + ox + crackGrid) % crackGrid
+                        val offX = (icx + ox) - nx
+                        val pi = ny * crackGrid + nx
+                        val dx = (crackPtsX[pi] + offX) - fxC
+                        val dy = (crackPtsY[pi] + offY) - fyC
+                        val d = kotlin.math.sqrt(dx * dx + dy * dy)
+                        if (d < f1C) {
+                            f2C = f1C
+                            f1C = d
+                        } else if (d < f2C) {
+                            f2C = d
+                        }
+                    }
+                }
+                val edgeCrack = (f2C - f1C).coerceIn(0f, 1f)
+                val crackMask = (1f - (edgeCrack / 0.085f).coerceIn(0f, 1f)) * (0.45f + 0.55f * (macro * 0.5f + 0.5f).coerceIn(0f, 1f))
+
+                // Fast wrapped Voronoi rounded pebbles for gravel & soil grit
+                val fxP = u * pebbleGrid
+                val fyP = v * pebbleGrid
+                val ipx = fxP.toInt()
+                val ipy = fyP.toInt()
+                var f1P = 9f
+                var bestTone = 1f
+                for (oy in -1..1) {
+                    val ny = (ipy + oy + pebbleGrid) % pebbleGrid
+                    val offY = (ipy + oy) - ny
+                    for (ox in -1..1) {
+                        val nx = (ipx + ox + pebbleGrid) % pebbleGrid
+                        val offX = (ipx + ox) - nx
+                        val pi = ny * pebbleGrid + nx
+                        val dx = (pebPtsX[pi] + offX) - fxP
+                        val dy = (pebPtsY[pi] + offY) - fyP
+                        val d = kotlin.math.sqrt(dx * dx + dy * dy)
+                        if (d < f1P) {
+                            f1P = d
+                            bestTone = pebTone[pi]
+                        }
+                    }
+                }
+                val pebbleDome = (1f - (f1P / 0.44f).coerceIn(0f, 1f)).let { it * (2f - it) }
+
+                // 1. Patchy meadow grass albedo (deep clover green, olive tufts, dry straw flecks)
+                val patchT = (macro * 0.5f + 0.5f).coerceIn(0f, 1f)
+                val bladeStr = (fine * 0.65f + grit * 0.35f)
+                val clover = if (mid > 0.24f) (mid - 0.24f) * 1.1f else 0f
+                val dryStrand = if (mid < -0.20f && fine > 0.10f) 1f else 0f
+                var gR = 72f + patchT * 42f + bladeStr * 22f + dryStrand * 44f - clover * 16f
+                var gG = 114f + patchT * 36f + bladeStr * 26f + dryStrand * 24f + clover * 10f
+                var gB = 46f + patchT * 18f + bladeStr * 12f + dryStrand * 10f - clover * 12f
+                // Subtle dark root cavity micro-AO between clumps
+                val rootAo = (0.76f + 0.24f * (fine * 0.5f + 0.5f).coerceIn(0f, 1f))
+                gR *= rootAo; gG *= rootAo; gB *= rootAo
+                putRgb(grassBuf, gR.toInt(), gG.toInt(), gB.toInt())
+
+                // 2. Earthy dirt + dry mud cracks + occasional tiny dry-leaf & pebble flecks
+                val soilVar = (macro * 0.55f + mid * 0.45f)
+                val leafFleck = if (pebbleDome > 0.72f && bestTone > 1.12f && macro > -0.08f) 0.55f else 0f
+                val smallPebble = if (pebbleDome > 0.60f && bestTone < 0.88f) 0.45f else 0f
+                var dR = 136f + soilVar * 32f + fine * 14f + grit * 8f
+                var dG = 104f + soilVar * 26f + fine * 11f + grit * 6f
+                var dB = 72f + soilVar * 18f + fine * 8f + grit * 5f
+                if (leafFleck > 0f) {
+                    dR = dR * (1f - leafFleck) + 168f * leafFleck
+                    dG = dG * (1f - leafFleck) + 114f * leafFleck
+                    dB = dB * (1f - leafFleck) + 54f * leafFleck
+                }
+                if (smallPebble > 0f) {
+                    val pv = 148f * bestTone
+                    dR = dR * (1f - smallPebble) + pv * smallPebble
+                    dG = dG * (1f - smallPebble) + (pv - 4f) * smallPebble
+                    dB = dB * (1f - smallPebble) + (pv - 10f) * smallPebble
+                }
+                // Darken cracked soil fissures sharply
+                val crackDark = 1f - crackMask * 0.62f
+                dR *= crackDark; dG *= crackDark; dB *= crackDark
+                putRgb(dirtBuf, dR.toInt(), dG.toInt(), dB.toInt())
+
+                // 3. Gravel, pebbles & crushed stone albedo
+                val baseStone = (118f + macro * 28f + mid * 18f + fine * 14f + grit * 9f) * bestTone
+                val creviceDark = 0.56f + 0.44f * pebbleDome
+                val warmShift = (bestTone - 0.96f) * 26f
+                val rR = (baseStone + warmShift * 0.8f) * creviceDark
+                val rG = (baseStone + warmShift * 0.3f - 1f) * creviceDark
+                val rB = (baseStone - warmShift * 0.5f - 5f) * creviceDark
+                putRgb(rockBuf, rR.toInt(), rG.toInt(), rB.toInt())
+
+                // Combined physical height & roughness map (aligned cracks, pebbles & clods)
+                val h = (0.48f + macro * 0.16f + mid * 0.12f + fine * 0.08f + pebbleDome * 0.28f - crackMask * 0.40f + grit * 0.03f)
+                    .coerceIn(0f, 1f)
+                hMap[idx] = h
+                val rough = (0.86f - pebbleDome * 0.24f + crackMask * 0.12f + macro * 0.08f - grit * 0.03f)
+                    .coerceIn(0.36f, 0.98f)
+                rMap[idx] = rough
+            }
+        }
+
+        terrainGrass = uploadRgbaMip(ts, grassBuf)
+        terrainDirt = uploadRgbaMip(ts, dirtBuf)
+        terrainRock = uploadRgbaMip(ts, rockBuf)
+
+        // Sobel tangent-space normal map + B=roughness + A=height/cavity AO
+        val normBuf = ByteBuffer.allocateDirect(tn * 4)
+        val nStrength = 4.2f
+        for (y in 0 until ts) {
+            val ym = ((y - 1 + ts) % ts) * ts
+            val y0 = y * ts
+            val yp = ((y + 1) % ts) * ts
+            for (x in 0 until ts) {
+                val xm = (x - 1 + ts) % ts
+                val xp = (x + 1) % ts
+                val hL = hMap[y0 + xm]
+                val hR = hMap[y0 + xp]
+                val hD = hMap[ym + x]
+                val hU = hMap[yp + x]
+                val hDL = hMap[ym + xm]; val hDR = hMap[ym + xp]
+                val hUL = hMap[yp + xm]; val hUR = hMap[yp + xp]
+                val dx = ((hR - hL) * 2f + (hUR - hUL) + (hDR - hDL)) * nStrength
+                val dy = ((hU - hD) * 2f + (hUR - hDR) + (hUL - hDL)) * nStrength
+                var nx = -dx
+                var ny = -dy
+                var nz = 1f
+                val nl = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(0.0001f)
+                nx /= nl; ny /= nl; nz /= nl
+                val idx = y0 + x
+                normBuf.put(((nx * 0.5f + 0.5f).coerceIn(0f, 1f) * 255f).toInt().toByte())
+                normBuf.put(((ny * 0.5f + 0.5f).coerceIn(0f, 1f) * 255f).toInt().toByte())
+                normBuf.put((rMap[idx] * 255f).toInt().coerceIn(0, 255).toByte())
+                normBuf.put((hMap[idx] * 255f).toInt().coerceIn(0, 255).toByte())
+            }
+        }
+        terrainNormRough = uploadRgbaMip(ts, normBuf)
     }
 
     private fun putRgb(buf: ByteBuffer, r: Int, g: Int, b: Int) {
@@ -245,6 +447,10 @@ class ProceduralTextures {
     private fun makeTex(size: Int, fill: (ByteBuffer, Int) -> Unit): Int {
         val buf = ByteBuffer.allocateDirect(size * size * 4)
         fill(buf, size)
+        return uploadRgbaMip(size, buf)
+    }
+
+    private fun uploadRgbaMip(size: Int, buf: ByteBuffer): Int {
         buf.position(0)
         val ids = IntArray(1)
         GLES20.glGenTextures(1, ids, 0)
