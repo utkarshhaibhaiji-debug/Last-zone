@@ -5,7 +5,7 @@ import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.sin
 
-internal class GpuMesh(val vbo: Int, val vertexCount: Int)
+internal class GpuMesh(val vbo: Int, val vertexCount: Int, val hasVertColor: Boolean = false)
 
 internal class CharacterPropMeshes(
     val chamferBox: GpuMesh,
@@ -257,7 +257,14 @@ internal object ModelDrawers {
             rig.translate(-6.2f, 0.4f, 0.4f)
             rig.rotateY(PI.toFloat() * 0.5f)
             rig.rotateZ(0.84f)
-            drawWeaponInRig(rig, props, tex, slungId, 0.72f, muzzleFlash = false, hitFlash = fl)
+            if (lodLevel == 0) {
+                drawWeaponInRig(rig, props, tex, slungId, 0.72f, muzzleFlash = false, hitFlash = fl)
+            } else {
+                val scCol = if (fl) cWhite else cGunBlack
+                val scMat = if (fl) matHitFlash else matGunBlack
+                rig.draw(meshBox, 1.5f, 0.2f, 0f, 15.0f, 2.4f, 1.8f, scCol, tex.stucco, scMat)
+                rig.draw(meshBox, 11.0f, 0.6f, 0f, 9.5f, 1.1f, 1.1f, if (fl) cWhite else cGunSteel, tex.brushedMetal, if (fl) matHitFlash else matGunSteel)
+            }
             rig.pop()
         }
 
@@ -519,6 +526,7 @@ internal object ModelDrawers {
         scale: Float,
         muzzleFlash: Boolean,
         hitFlash: Boolean = false,
+        compact: Boolean = false,
     ) {
         fun wp(f: Float, r: Float, y: Float, sx: Float, sy: Float, sz: Float, col: FloatArray, spec: Float = 0.55f, tx: Int = tex.stucco, tm: Float = 0.04f) {
             ops.drawLocal(
@@ -527,6 +535,36 @@ internal object ModelDrawers {
                 sx * scale, sy * scale, sz * scale,
                 if (hitFlash) cWhite else col, 1f, tx, if (hitFlash) 0f else tm, spec,
             )
+        }
+
+        if (compact) {
+            when (weaponId) {
+                0 -> {
+                    wp(0f, 0f, -2.0f, 3.0f, 4.8f, 2.0f, cGunBlack, 0.35f)
+                    wp(3.6f, 0f, 1.2f, 9.8f, 2.2f, 2.2f, cGunSteel, 0.72f)
+                }
+                1 -> {
+                    wp(2.0f, 0f, 0.4f, 14.0f, 3.4f, 2.4f, cGunBlack, 0.52f)
+                    wp(14.0f, 0f, 0.5f, 8.0f, 1.5f, 1.5f, cGunSteel, 0.72f)
+                    wp(5.8f, 0f, -3.6f, 2.3f, 6.0f, 1.7f, cGunSteel, 0.58f)
+                }
+                2 -> {
+                    wp(-7.0f, 0f, -0.8f, 12.0f, 3.8f, 2.2f, cGunWood, 0.35f, tex.bark, 0.45f)
+                    wp(2.0f, 0f, 0.6f, 12.0f, 3.6f, 2.6f, cGunSteel, 0.68f)
+                    wp(16.0f, 0f, 1.4f, 20.0f, 1.8f, 1.8f, cGunBlack, 0.72f)
+                }
+                3 -> {
+                    wp(-7.5f, 0f, -0.6f, 12.5f, 3.8f, 2.2f, cGunWood, 0.34f, tex.bark, 0.48f)
+                    wp(4.0f, 0f, 0.5f, 16.0f, 3.6f, 2.5f, cGunBlack, 0.62f)
+                    wp(20.0f, 0f, 0.6f, 18.0f, 1.6f, 1.6f, cGunBlack, 0.75f)
+                }
+                else -> {
+                    wp(-4.0f, 0f, 0.0f, 26.0f, 4.0f, 2.5f, cAwmGreen, 0.32f)
+                    wp(23.0f, 0f, 1.3f, 24.0f, 1.8f, 1.8f, cGunBlack, 0.74f)
+                    wp(5.0f, 0f, 5.0f, 14.0f, 2.6f, 2.6f, cGunBlack, 0.65f)
+                }
+            }
+            return
         }
 
         val muzzleF: Float

@@ -225,20 +225,42 @@ class GameSurfaceView(
         private val stateLock = Object()
         @Volatile private var running = true
         @Volatile private var paused = false
-        private var width = initialWidth
-        private var height = initialHeight
+        private var width = 1
+        private var height = 1
         private var sizeDirty = true
 
         private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
+        init {
+            updateScaledDims(initialWidth, initialHeight)
+        }
+
+        private fun updateScaledDims(rawW: Int, rawH: Int) {
+            val safeW = rawW.coerceAtLeast(1)
+            val safeH = rawH.coerceAtLeast(1)
+            val maxDim = kotlin.math.max(safeW, safeH).toFloat()
+            val maxAllowed = 800f
+            if (maxDim > maxAllowed) {
+                val scale = maxAllowed / maxDim
+                width = (safeW * scale).toInt().coerceAtLeast(320)
+                height = (safeH * scale).toInt().coerceAtLeast(240)
+            } else {
+                width = safeW
+                height = safeH
+            }
+        }
+
         fun setSize(w: Int, h: Int) {
             synchronized(stateLock) {
-                width = w
-                height = h
-                sizeDirty = true
-                stateLock.notifyAll()
+                val prevW = width
+                val prevH = height
+                updateScaledDims(w, h)
+                if (width != prevW || height != prevH) {
+                    sizeDirty = true
+                    stateLock.notifyAll()
+                }
             }
         }
 
@@ -257,6 +279,9 @@ class GameSurfaceView(
         }
 
         override fun run() {
+            synchronized(stateLock) {
+                surfaceTexture.setDefaultBufferSize(width, height)
+            }
             if (!initEgl()) {
                 releaseEgl()
                 return
@@ -285,6 +310,7 @@ class GameSurfaceView(
                         }
                     }
                     if (resized) {
+                        surfaceTexture.setDefaultBufferSize(w, h)
                         renderer.onResize(w, h)
                     }
                     renderer.drawFrame()
@@ -306,8 +332,7 @@ class GameSurfaceView(
                     } else if (contextLostRetries > 0) {
                         contextLostRetries = 0
                     }
-                    // Yield slightly on super-fast loops to keep UI thread snappy
-                    sleep(1L)
+                    yield()
                 }
             } catch (_: InterruptedException) {
                 // Clean exit

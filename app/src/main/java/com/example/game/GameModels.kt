@@ -126,6 +126,8 @@ class House(
     val wallColor: FloatArray,
     val roofColor: FloatArray,
     val baseY: Float = 0f,
+    val minGroundY: Float = baseY,
+    val stepGroundY: Float = baseY,
 )
 
 class Hut(
@@ -138,6 +140,8 @@ class Hut(
     val height: Float,
     val baseY: Float,
     val style: Int,
+    val minGroundY: Float = baseY,
+    val stepGroundY: Float = baseY,
 )
 
 class Tower(
@@ -148,6 +152,7 @@ class Tower(
     val height: Float,
     val color: FloatArray,
     val baseY: Float = 0f,
+    val minGroundY: Float = baseY,
 )
 
 class ShippingContainer(
@@ -158,6 +163,7 @@ class ShippingContainer(
     val height: Float,
     val color: FloatArray,
     val baseY: Float = 0f,
+    val minGroundY: Float = baseY,
 )
 
 class Tree(val x: Float, val y: Float, val r: Float, val pine: Boolean, val baseY: Float = 0f)
@@ -215,6 +221,13 @@ class Vehicle(
     var wheelSpin: Float = 0f
     var steerAng: Float = 0f
     var driver: Combatant? = null
+    var cachedTerrainInit: Boolean = false
+    var cachedTerrainX: Float = 0f
+    var cachedTerrainY: Float = 0f
+    var cachedTerrainAng: Float = 0f
+    var cachedGroundY: Float = 0f
+    var cachedSlopePitch: Float = 0f
+    var cachedSlopeRoll: Float = 0f
 }
 
 class Pickup(val x: Float, val y: Float, val z: Float, val type: String, val rare: Boolean)
@@ -267,6 +280,12 @@ class Combatant(
     var wanderY: Float = GameConst.HALF_MAP
     var wanderTimer: Float = 0f
     var strafeDir: Float = 1f
+    var cachedSlopeInit: Boolean = false
+    var cachedSlopeX: Float = 0f
+    var cachedSlopeY: Float = 0f
+    var cachedSlopeAng: Float = 0f
+    var cachedGroundPitch: Float = 0f
+    var cachedGroundRoll: Float = 0f
 
     fun currentWeapon(): WeaponDef =
         WEAPONS[if (activeSlot == 1 && slot1 >= 0) slot1 else slot0]
@@ -311,6 +330,7 @@ class Particle(
     val g: Float,
     val b: Float,
     val gravity: Float,
+    val groundY: Float = 0f,
 )
 
 class SupplyDrop(

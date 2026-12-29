@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -58,27 +59,30 @@ import kotlin.math.sin
 
 @Composable
 fun VignetteAndDangerOverlay(dangerAlpha: Float) {
+    val vignetteBrush = remember {
+        Brush.radialGradient(
+            0.56f to Color.Transparent,
+            1.0f to Color(0x57000000),
+        )
+    }
+    val dangerBrush = remember {
+        Brush.radialGradient(
+            0.45f to Color.Transparent,
+            1.0f to TacticalRed.copy(alpha = 0.62f),
+        )
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    0.56f to Color.Transparent,
-                    1.0f to Color(0x57000000),
-                )
-            )
+            .background(vignetteBrush)
     )
     if (dangerAlpha > 0.01f) {
+        val clamped = dangerAlpha.coerceIn(0f, 1f)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(dangerAlpha.coerceIn(0f, 1f))
-                .background(
-                    Brush.radialGradient(
-                        0.45f to Color.Transparent,
-                        1.0f to TacticalRed.copy(alpha = 0.62f),
-                    )
-                )
+                .graphicsLayer { alpha = clamped }
+                .background(dangerBrush)
         )
     }
 }
@@ -291,6 +295,7 @@ fun CompassBar(headingDeg: Float, safeZoneBearingDeg: Float, modifier: Modifier 
             isFakeBoldText = true
         }
     }
+    val diamondPath = remember { Path() }
     Box(
         modifier = modifier
             .width(196.dp)
@@ -323,14 +328,13 @@ fun CompassBar(headingDeg: Float, safeZoneBearingDeg: Float, modifier: Modifier 
             while (sf > 180f) sf -= 360f
             while (sf < -180f) sf += 360f
             val sx = (cw * 0.5f + sf * (cw / 140f)).coerceIn(8f * density, cw - 8f * density)
-            val diamond = Path().apply {
-                moveTo(sx, 2f * density)
-                lineTo(sx + 5.5f * density, 7.5f * density)
-                lineTo(sx, 13f * density)
-                lineTo(sx - 5.5f * density, 7.5f * density)
-                close()
-            }
-            drawPath(diamond, Cyan)
+            diamondPath.reset()
+            diamondPath.moveTo(sx, 2f * density)
+            diamondPath.lineTo(sx + 5.5f * density, 7.5f * density)
+            diamondPath.lineTo(sx, 13f * density)
+            diamondPath.lineTo(sx - 5.5f * density, 7.5f * density)
+            diamondPath.close()
+            drawPath(diamondPath, Cyan)
             textPaint.textSize = 10f * density
             drawContext.canvas.nativeCanvas.drawText(
                 "${headingDeg.roundToInt()}°",
@@ -362,6 +366,8 @@ fun MinimapCard(hud: GameHudSnapshot, modifier: Modifier = Modifier) {
             color = android.graphics.Color.argb(225, 10, 18, 12)
         }
     }
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f) }
+    val conePath = remember { Path() }
     Box(
         modifier = modifier
             .size(118.dp)
@@ -425,19 +431,18 @@ fun MinimapCard(hud: GameHudSnapshot, modifier: Modifier = Modifier) {
                 )
             }
             // Next safe zone (dashed white) + line from player
-            val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
             drawCircle(
                 color = Color.White,
                 radius = hud.nextZoneR * sc,
                 center = Offset(hud.nextZoneX * sc, hud.nextZoneY * sc),
-                style = Stroke(width = 1.4f * density, pathEffect = dash),
+                style = Stroke(width = 1.4f * density, pathEffect = dashEffect),
             )
             drawLine(
                 color = Color.White.copy(alpha = 0.78f),
                 start = Offset(hud.playerX * sc, hud.playerY * sc),
                 end = Offset(hud.nextZoneX * sc, hud.nextZoneY * sc),
                 strokeWidth = 1.2f * density,
-                pathEffect = dash,
+                pathEffect = dashEffect,
             )
             // Current electric zone (cyan)
             drawCircle(
@@ -473,19 +478,18 @@ fun MinimapCard(hud: GameHudSnapshot, modifier: Modifier = Modifier) {
             val viewX = if (hud.freeCamEnabled) hud.freeCamX else hud.playerX
             val viewY = if (hud.freeCamEnabled) hud.freeCamZ else hud.playerY
             val viewAng = if (hud.freeCamEnabled) hud.freeCamAng else hud.playerAng
-            val cone = Path().apply {
-                moveTo(viewX * sc, viewY * sc)
-                lineTo(
-                    (viewX + cos(viewAng - 0.42f) * 1560f) * sc,
-                    (viewY + sin(viewAng - 0.42f) * 1560f) * sc,
-                )
-                lineTo(
-                    (viewX + cos(viewAng + 0.42f) * 1560f) * sc,
-                    (viewY + sin(viewAng + 0.42f) * 1560f) * sc,
-                )
-                close()
-            }
-            drawPath(cone, (if (hud.freeCamEnabled) Amber else Cyan).copy(alpha = 0.36f))
+            conePath.reset()
+            conePath.moveTo(viewX * sc, viewY * sc)
+            conePath.lineTo(
+                (viewX + cos(viewAng - 0.42f) * 1560f) * sc,
+                (viewY + sin(viewAng - 0.42f) * 1560f) * sc,
+            )
+            conePath.lineTo(
+                (viewX + cos(viewAng + 0.42f) * 1560f) * sc,
+                (viewY + sin(viewAng + 0.42f) * 1560f) * sc,
+            )
+            conePath.close()
+            drawPath(conePath, (if (hud.freeCamEnabled) Amber else Cyan).copy(alpha = 0.36f))
             // Player marker
             drawCircle(Color.White, radius = 3.8f * density, center = Offset(hud.playerX * sc, hud.playerY * sc))
             drawCircle(Cyan, radius = 2.2f * density, center = Offset(hud.playerX * sc, hud.playerY * sc))

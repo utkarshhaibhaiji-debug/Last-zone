@@ -123,6 +123,9 @@ class GameEngine(
     var onStatsChanged: ((LifetimeStats) -> Unit)? = null
 
     private var cachedMinimapHouses: List<MinimapHouse> = emptyList()
+    private var cachedMinimapVehicles: List<MinimapDot> = emptyList()
+    private var cachedMinimapDrops: List<MinimapDot> = emptyList()
+    private var minimapRefreshTimer: Float = 0f
 
     init {
         buildWorld()
@@ -131,6 +134,21 @@ class GameEngine(
 
     private fun rnd(a: Float, b: Float): Float = a + Random.nextFloat() * (b - a)
     private fun hypot3(a: Float, b: Float, c: Float): Float = sqrt(a * a + b * b + c * c)
+
+    private fun computeMinCornerHeight(x0: Float, z0: Float, x1: Float, z1: Float): Float {
+        val mx = (x0 + x1) * 0.5f
+        val mz = (z0 + z1) * 0.5f
+        var m = terrainHeight(x0, z0)
+        m = min(m, terrainHeight(x1, z0))
+        m = min(m, terrainHeight(x0, z1))
+        m = min(m, terrainHeight(x1, z1))
+        m = min(m, terrainHeight(mx, z0))
+        m = min(m, terrainHeight(mx, z1))
+        m = min(m, terrainHeight(x0, mz))
+        m = min(m, terrainHeight(x1, mz))
+        m = min(m, terrainHeight(mx, mz))
+        return m
+    }
 
     private fun isRoad(x: Float, y: Float, pad: Float = 0f): Boolean {
         val hMain = 76f + pad
@@ -269,6 +287,8 @@ class GameEngine(
             val hh = s[3].toFloat()
             val pal = s[4]
             val baseY = terrainHeight(hx + hw * 0.5f, hy)
+            val minGroundY = computeMinCornerHeight(hx, hy, hx + hw, hy + hh)
+            val stepGroundY = terrainHeight(hx + hw * 0.5f, hy - 22f)
             houses.add(
                 House(
                     x = hx, y = hy, w = hw, h = hh, wallT = 16f, doorW = 104f,
@@ -279,6 +299,8 @@ class GameEngine(
                     ),
                     wallColor = wallPal[pal], roofColor = roofPal[pal],
                     baseY = baseY,
+                    minGroundY = minGroundY,
+                    stepGroundY = stepGroundY,
                 )
             )
             pickups.add(Pickup(hx + hw * 0.34f, hy + hh * 0.42f, baseY + 4f, rollLoot(false), false))
@@ -313,11 +335,15 @@ class GameEngine(
             val hw = hs[2].toFloat()
             val hh = hs[3].toFloat()
             val baseY = terrainHeight(hx + hw * 0.5f, hy)
+            val minGroundY = computeMinCornerHeight(hx, hy, hx + hw, hy + hh)
+            val stepGroundY = terrainHeight(hx + hw * 0.5f, hy - 11f)
             huts.add(
                 Hut(
                     x = hx, y = hy, w = hw, h = hh,
                     wallT = 10f, doorW = 54f, height = 56f,
                     baseY = baseY, style = hs[4],
+                    minGroundY = minGroundY,
+                    stepGroundY = stepGroundY,
                 )
             )
             val insideLoot = rollLoot(hi % 4 == 0)
@@ -359,6 +385,7 @@ class GameEngine(
                     w = tw, h = th, height = rnd(185f, 300f),
                     color = floatArrayOf(sh * 0.94f, sh, sh * 1.08f),
                     baseY = terrainHeight(tx + tw * 0.5f, ty + th * 0.5f),
+                    minGroundY = computeMinCornerHeight(tx, ty, tx + tw, ty + th),
                 )
             )
         }
@@ -374,14 +401,15 @@ class GameEngine(
             val cy = rnd(700f, map - 700f)
             if (isRoad(cx, cy, 95f) || blocked(cx, cy, 70f)) continue
             val horiz = Random.nextFloat() < 0.5f
+            val cw = if (horiz) 128f else 52f
+            val ch = if (horiz) 52f else 128f
             containers.add(
                 ShippingContainer(
-                    cx, cy,
-                    if (horiz) 128f else 52f,
-                    if (horiz) 52f else 128f,
+                    cx, cy, cw, ch,
                     if (i % 5 == 0) 84f else 46f,
                     cCols[i % 4],
                     baseY = terrainHeight(cx, cy),
+                    minGroundY = computeMinCornerHeight(cx - cw * 0.5f, cy - ch * 0.5f, cx + cw * 0.5f, cy + ch * 0.5f),
                 )
             )
         }
@@ -1073,7 +1101,7 @@ class GameEngine(
         val dz = z1 - z0
         val dist = hypot3(dx, dy, dz)
         if (dist < 24f) return true
-        val steps = (dist / 22f).toInt().coerceIn(2, 48)
+        val steps = (dist / 36f).toInt().coerceIn(2, 28)
         for (s in 1 until steps) {
             val t = s.toFloat() / steps
             if (hitsSolid(x0 + dx * t, y0 + dy * t, z0 + dz * t)) return false
@@ -1084,6 +1112,7 @@ class GameEngine(
     private fun pushVehicleRect(v: Vehicle, rx: Float, ry: Float, rw: Float, rh: Float): Boolean {
         if (rw <= 0f || rh <= 0f) return false
         val r = v.kind.radius
+        if (v.x + r <= rx || v.x - r >= rx + rw || v.y + r <= ry || v.y - r >= ry + rh) return false
         val nx = v.x.coerceIn(rx, rx + rw)
         val ny = v.y.coerceIn(ry, ry + rh)
         val ex = v.x - nx
@@ -1113,10 +1142,12 @@ class GameEngine(
     }
 
     private fun pushVehicleCircle(v: Vehicle, cx: Float, cy: Float, cr: Float): Boolean {
-        val dx = v.x - cx
-        val dy = v.y - cy
-        val d = hypot(dx, dy)
         val minD = v.kind.radius + cr
+        val dx = v.x - cx
+        if (abs(dx) >= minD) return false
+        val dy = v.y - cy
+        if (abs(dy) >= minD) return false
+        val d = hypot(dx, dy)
         if (d < minD && d > 0.001f) {
             val ox = dx / d
             val oy = dy / d
@@ -1134,6 +1165,7 @@ class GameEngine(
 
     private fun resolveVehicle(v: Vehicle) {
         val preSpeed = abs(v.speed)
+        val vr = v.kind.radius
         var hit = false
         for (t in trees) {
             if (pushVehicleCircle(v, t.x, t.y, t.r * 0.48f)) hit = true
@@ -1148,6 +1180,7 @@ class GameEngine(
             if (pushVehicleRect(v, ct.x - ct.w * 0.5f, ct.y - ct.h * 0.5f, ct.w, ct.h)) hit = true
         }
         for (h in houses) {
+            if (v.x + vr <= h.x || v.x - vr >= h.x + h.w || v.y + vr <= h.y || v.y - vr >= h.y + h.h) continue
             val mx = h.x + h.w * 0.5f
             val my = h.y + h.h * 0.5f
             if (pushVehicleRect(v, h.x, h.y, mx - h.doorW * 0.5f - h.x, h.wallT)) hit = true
@@ -1335,6 +1368,7 @@ class GameEngine(
     }
 
     private fun burst(x: Float, y: Float, z: Float, n: Int, r: Float, g: Float, b: Float, speed: Float) {
+        val gy = terrainHeight(x, y)
         repeat(n) {
             val a = rnd(0f, 6.2832f)
             val s = speed * rnd(0.35f, 1.15f)
@@ -1343,7 +1377,7 @@ class GameEngine(
                     x = x, y = y, z = z,
                     vx = cos(a) * s, vy = sin(a) * s, vz = speed * rnd(0.15f, 0.8f),
                     size = rnd(4f, 9f), life = rnd(0.35f, 0.65f), maxLife = 0.65f,
-                    r = r, g = g, b = b, gravity = 240f,
+                    r = r, g = g, b = b, gravity = 240f, groundY = gy,
                 )
             )
         }
@@ -1490,7 +1524,7 @@ class GameEngine(
             pt.vz -= pt.gravity * dt
             pt.x += pt.vx * dt
             pt.y += pt.vy * dt
-            pt.z = max(terrainHeight(pt.x, pt.y) + 1f, pt.z + pt.vz * dt)
+            pt.z = max(pt.groundY + 1f, pt.z + pt.vz * dt)
         }
 
         if (phase != GamePhase.PLAY || settingsOpen) return@synchronized
@@ -1587,7 +1621,7 @@ class GameEngine(
                             x = sd.x + rnd(-4f, 4f), y = sd.y + rnd(-4f, 4f), z = sd.z + 26f,
                             vx = rnd(-7f, 7f), vy = rnd(-7f, 7f), vz = rnd(68f, 92f),
                             size = 11f, life = 2.2f, maxLife = 2.2f,
-                            r = 0.98f, g = 0.22f, b = 0.18f, gravity = 0f,
+                            r = 0.98f, g = 0.22f, b = 0.18f, gravity = 0f, groundY = sd.z,
                         )
                     )
                 }
@@ -1706,7 +1740,7 @@ class GameEngine(
                             x = v.x - fx * 34f, y = v.y - fy * 34f, z = dustZ,
                             vx = rnd(-14f, 14f), vy = rnd(-14f, 14f), vz = rnd(24f, 42f),
                             size = 10f, life = 0.65f, maxLife = 0.65f,
-                            r = 0.72f, g = 0.62f, b = 0.48f, gravity = 0f,
+                            r = 0.72f, g = 0.62f, b = 0.48f, gravity = 0f, groundY = dustZ - 6f,
                         )
                     )
                 }
@@ -1782,7 +1816,11 @@ class GameEngine(
             var bestD = 460f
             for (o in players) {
                 if (o === b || o.dead) continue
-                val d = hypot(o.x - b.x, o.y - b.y)
+                val ox = o.x - b.x
+                if (abs(ox) >= bestD) continue
+                val oy = o.y - b.y
+                if (abs(oy) >= bestD) continue
+                val d = hypot(ox, oy)
                 if (d < bestD) { bestD = d; best = o }
             }
             val inZ = hypot(b.x - zone.x, b.y - zone.y) < zone.r - 90f
@@ -1876,7 +1914,7 @@ class GameEngine(
             }
             for (k in pickups.lastIndex downTo 0) {
                 val it = pickups[k]
-                if (abs(q.py - it.z) > 30f || hypot(q.x - it.x, q.y - it.y) > q.r + 20f) continue
+                if (abs(q.x - it.x) > 38f || abs(q.y - it.y) > 38f || abs(q.py - it.z) > 30f || hypot(q.x - it.x, q.y - it.y) > q.r + 20f) continue
                 var took = false
                 when {
                     it.type == "med" && q.medkits < 6 -> { q.medkits++; took = true }
@@ -1921,18 +1959,26 @@ class GameEngine(
             val dx = bu.vx * dt; val dy = bu.vy * dt; val dz = bu.vz * dt
             bu.x += dx; bu.y += dy; bu.z += dz
             bu.life -= hypot3(dx, dy, dz)
-            val groundZ = terrainHeight(bu.x, bu.y)
-            val hitTerrain = bu.z < groundZ
-            var gone = bu.life <= 0f || hitTerrain || bu.x < 0f || bu.y < 0f ||
-                bu.x > GameConst.MAP || bu.y > GameConst.MAP || hitsSolid(bu.x, bu.y, bu.z)
-            if (hitTerrain) {
-                burst(bu.x, bu.y, groundZ + 2f, 3, 0.62f, 0.54f, 0.38f, 65f)
+            var gone = bu.life <= 0f || bu.x < 0f || bu.y < 0f || bu.x > GameConst.MAP || bu.y > GameConst.MAP
+            if (!gone) {
+                val groundZ = terrainHeight(bu.x, bu.y)
+                if (bu.z < groundZ) {
+                    burst(bu.x, bu.y, groundZ + 2f, 3, 0.62f, 0.54f, 0.38f, 65f)
+                    gone = true
+                } else if (hitsSolid(bu.x, bu.y, bu.z)) {
+                    gone = true
+                }
             }
             if (!gone) {
                 for (t in players) {
                     if (t.dead || t === bu.owner) continue
+                    val hitR = t.r + 7f
+                    val tx = bu.x - t.x
+                    if (abs(tx) >= hitR) continue
+                    val ty = bu.y - t.y
+                    if (abs(ty) >= hitR) continue
                     val bh = if (t.crouch) 30f else 43f
-                    if (hypot(bu.x - t.x, bu.y - t.y) < t.r + 7f && bu.z >= t.py - 6f && bu.z <= t.py + bh + 6f) {
+                    if (bu.z >= t.py - 6f && bu.z <= t.py + bh + 6f && hypot(tx, ty) < hitR) {
                         val hs = bu.z >= t.py + if (t.crouch) 22f else 31f
                         hurt(t, if (hs) bu.damage * bu.headMult else bu.damage, bu.owner, hs, bu.owner.currentWeapon().shortName)
                         burst(bu.x, bu.y, bu.z, if (hs) 9 else 5, if (hs) 1f else 0.92f, if (hs) 0.78f else 0.18f, 0.18f, 115f)
@@ -2030,6 +2076,13 @@ class GameEngine(
             }
         } else emptyList()
 
+        minimapRefreshTimer -= 0.045f
+        if (minimapRefreshTimer <= 0f || cachedMinimapVehicles.size != vehicles.size) {
+            minimapRefreshTimer = 0.24f
+            cachedMinimapVehicles = vehicles.map { MinimapDot(it.x, it.y) }
+            cachedMinimapDrops = drops.filter { !it.opened }.map { MinimapDot(it.x, it.y) }
+        }
+
         GameHudSnapshot(
             phase = phase,
             alive = alive,
@@ -2082,8 +2135,8 @@ class GameEngine(
             nextZoneY = zone.nextY,
             nextZoneR = zone.nextR,
             minimapHouses = cachedMinimapHouses,
-            minimapVehicles = vehicles.map { MinimapDot(it.x, it.y) },
-            minimapDrops = drops.filter { !it.opened }.map { MinimapDot(it.x, it.y) },
+            minimapVehicles = cachedMinimapVehicles,
+            minimapDrops = cachedMinimapDrops,
             minimapEnemies = enemyDots,
             joystickActive = joyActive,
             joystickOriginX = joyOriginX,

@@ -110,6 +110,7 @@ internal object VehicleDrawers {
         wheel: GpuMesh,
         tex: ProceduralTextures,
         v: Vehicle,
+        simpleLod: Boolean = false,
     ) {
         val x = v.x
         val y = v.y
@@ -169,23 +170,31 @@ internal object VehicleDrawers {
         b(23.8f, 0f, 19.8f, 24.5f, 3.2f, 33.4f, body, tex.metalPaint, matPaint, pz = -0.14f)
         b(22.2f, 0f, 21.4f, 17.5f, 1.2f, 16.0f, body, tex.metalPaint, matPaint, pz = -0.14f)
         // Hood front cowl vent strip & windshield wiper blades
-        b(12.2f, 0f, 21.8f, 3.2f, 1.4f, 29.0f, cBumper, tex.grilleMesh, matGrille)
-        b(11.6f, -6.2f, 22.8f, 1.1f, 0.9f, 9.2f, cBumper, tex.stucco, matPlasticTrim, yw = 0.25f)
-        b(11.6f, 4.8f, 22.8f, 1.1f, 0.9f, 9.2f, cBumper, tex.stucco, matPlasticTrim, yw = 0.25f)
+        if (!simpleLod) {
+            b(12.2f, 0f, 21.8f, 3.2f, 1.4f, 29.0f, cBumper, tex.grilleMesh, matGrille)
+            b(11.6f, -6.2f, 22.8f, 1.1f, 0.9f, 9.2f, cBumper, tex.stucco, matPlasticTrim, yw = 0.25f)
+            b(11.6f, 4.8f, 22.8f, 1.1f, 0.9f, 9.2f, cBumper, tex.stucco, matPlasticTrim, yw = 0.25f)
+        }
 
         // Front radiator grille, chrome mustache bar & emblem
         b(35.8f, 0f, 13.8f, 1.8f, 4.8f, 17.6f, cGrille, tex.grilleMesh, matGrille)
-        b(36.6f, 0f, 14.9f, 1.0f, 1.1f, 16.4f, cChrome, tex.brushedMetal, matChrome)
-        b(36.9f, 0f, 14.9f, 0.9f, 2.7f, 2.8f, cChrome, tex.brushedMetal, matChrome)
-        // Lower bumper intake slot & genuinely round chrome fog lamp bezels (using wheel mesh)
-        b(39.1f, 0f, 9.4f, 1.0f, 2.8f, 14.5f, cBumper, tex.grilleMesh, matGrille)
-        for (side in sides) {
-            ops.drawPart(wheel, x, y, ang, 39.2f, side * 12.8f, 9.4f, 3.2f, 3.2f, 1.4f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI)
-            ops.drawPart(wheel, x, y, ang, 39.6f, side * 12.8f, 9.4f, 2.2f, 2.2f, 0.9f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI)
-            // Sculpted headlight clusters (chrome reflector + warm-white glowing lens + amber turn signal)
-            b(35.8f, side * 12.4f, 15.6f, 2.8f, 4.0f, 7.2f, cChrome, tex.brushedMetal, matChrome)
-            b(36.9f, side * 11.6f, 15.6f, 1.2f, 3.1f, 5.2f, cHeadlight, tex.stucco, matLamp)
-            b(36.7f, side * 15.2f, 15.6f, 1.6f, 3.1f, 1.8f, cAmber, tex.stucco, matLamp)
+        if (!simpleLod) {
+            b(36.6f, 0f, 14.9f, 1.0f, 1.1f, 16.4f, cChrome, tex.brushedMetal, matChrome)
+            b(36.9f, 0f, 14.9f, 0.9f, 2.7f, 2.8f, cChrome, tex.brushedMetal, matChrome)
+            // Lower bumper intake slot & genuinely round chrome fog lamp bezels (using wheel mesh)
+            b(39.1f, 0f, 9.4f, 1.0f, 2.8f, 14.5f, cBumper, tex.grilleMesh, matGrille)
+            for (side in sides) {
+                ops.drawPart(wheel, x, y, ang, 39.2f, side * 12.8f, 9.4f, 3.2f, 3.2f, 1.4f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI)
+                ops.drawPart(wheel, x, y, ang, 39.6f, side * 12.8f, 9.4f, 2.2f, 2.2f, 0.9f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI)
+                // Sculpted headlight clusters (chrome reflector + warm-white glowing lens + amber turn signal)
+                b(35.8f, side * 12.4f, 15.6f, 2.8f, 4.0f, 7.2f, cChrome, tex.brushedMetal, matChrome)
+                b(36.9f, side * 11.6f, 15.6f, 1.2f, 3.1f, 5.2f, cHeadlight, tex.stucco, matLamp)
+                b(36.7f, side * 15.2f, 15.6f, 1.6f, 3.1f, 1.8f, cAmber, tex.stucco, matLamp)
+            }
+        } else {
+            for (side in sides) {
+                b(36.6f, side * 12.2f, 15.6f, 1.6f, 3.2f, 6.4f, cHeadlight, tex.stucco, matLamp)
+            }
         }
         // Front license plate
         b(39.2f, 0f, 11.4f, 0.9f, 2.8f, 9.2f, cPlate, tex.stucco, matPlate)
@@ -207,39 +216,47 @@ internal object VehicleDrawers {
             b(9.9f, side * 15.4f, 28.0f, 2.6f, 14.8f, 2.4f, body, tex.metalPaint, matPaint, pz = 0.42f)
             b(-6.2f, side * 15.55f, 27.6f, 2.6f, 13.0f, 1.9f, cBumper, tex.stucco, matPlasticTrim)
             b(-26.8f, side * 15.4f, 27.8f, 4.6f, 14.0f, 2.6f, body, tex.metalPaint, matPaint, pz = -0.26f)
-            // Body-colored side wing mirrors on black stalks + reflective mirror face
-            b(10.2f, side * 17.6f, 21.8f, 1.8f, 1.8f, 3.0f, cBumper, tex.stucco, matPlasticTrim)
-            b(10.0f, side * 19.6f, 22.8f, 3.2f, 2.7f, 4.0f, body, tex.metalPaint, matPaint)
-            b(8.4f, side * 19.7f, 22.8f, 0.5f, 2.1f, 3.2f, cMirror, tex.stucco, matMirror)
-            // 4 gleaming chrome door handles
-            b(1.8f, side * 18.25f, 18.0f, 4.0f, 0.9f, 1.1f, cChrome, tex.brushedMetal, matChrome)
-            b(-14.2f, side * 18.25f, 18.0f, 4.0f, 0.9f, 1.1f, cChrome, tex.brushedMetal, matChrome)
+            if (!simpleLod) {
+                // Body-colored side wing mirrors on black stalks + reflective mirror face
+                b(10.2f, side * 17.6f, 21.8f, 1.8f, 1.8f, 3.0f, cBumper, tex.stucco, matPlasticTrim)
+                b(10.0f, side * 19.6f, 22.8f, 3.2f, 2.7f, 4.0f, body, tex.metalPaint, matPaint)
+                b(8.4f, side * 19.7f, 22.8f, 0.5f, 2.1f, 3.2f, cMirror, tex.stucco, matMirror)
+                // 4 gleaming chrome door handles
+                b(1.8f, side * 18.25f, 18.0f, 4.0f, 0.9f, 1.1f, cChrome, tex.brushedMetal, matChrome)
+                b(-14.2f, side * 18.25f, 18.0f, 4.0f, 0.9f, 1.1f, cChrome, tex.brushedMetal, matChrome)
+            }
         }
-        // Fuel filler cap recess (right rear quarter)
-        b(-22.5f, 17.9f, 18.6f, 4.4f, 3.8f, 0.8f, body, tex.metalPaint, matPaintAccent)
-
         // Metallic painted flat roof + brushed chrome roof rack rails + antenna
         b(-9.6f, 0f, 34.4f, 38.6f, 2.6f, 31.2f, body, tex.metalPaint, matPaint)
-        b(-9.6f, 0f, 35.7f, 34.2f, 0.9f, 26.2f, body, tex.metalPaint, matPaint)
-        for (side in sides) {
-            c(-9.8f, side * 11.8f, 37.0f, 1.2f, 29.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
-            b(2.2f, side * 11.8f, 36.1f, 2.6f, 1.9f, 1.5f, cBumper, tex.stucco, matPlasticTrim)
-            b(-21.8f, side * 11.8f, 36.1f, 2.6f, 1.9f, 1.5f, cBumper, tex.stucco, matPlasticTrim)
+        if (!simpleLod) {
+            b(-22.5f, 17.9f, 18.6f, 4.4f, 3.8f, 0.8f, body, tex.metalPaint, matPaintAccent)
+            b(-9.6f, 0f, 35.7f, 34.2f, 0.9f, 26.2f, body, tex.metalPaint, matPaint)
+            for (side in sides) {
+                c(-9.8f, side * 11.8f, 37.0f, 1.2f, 29.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
+                b(2.2f, side * 11.8f, 36.1f, 2.6f, 1.9f, 1.5f, cBumper, tex.stucco, matPlasticTrim)
+                b(-21.8f, side * 11.8f, 36.1f, 2.6f, 1.9f, 1.5f, cBumper, tex.stucco, matPlasticTrim)
+            }
+            c(-2.0f, 0f, 38.4f, 0.45f, 7.6f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = 0.42f)
         }
-        c(-2.0f, 0f, 38.4f, 0.45f, 7.6f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = 0.42f)
 
         // Rear hatchback tailgate, chrome garnish strip, plate, rear wiper & vertical taillights
         b(-35.6f, 0f, 17.6f, 2.8f, 11.4f, 34.2f, body, tex.metalPaint, matPaint)
-        b(-37.2f, 0f, 17.4f, 1.0f, 1.5f, 12.6f, cChrome, tex.brushedMetal, matChrome)
-        b(-37.1f, 0f, 12.8f, 1.0f, 3.0f, 9.6f, cPlate, tex.stucco, matPlate)
-        b(-32.2f, 2.4f, 23.0f, 0.9f, 0.8f, 8.2f, cBumper, tex.stucco, matPlasticTrim)
-        for (side in sides) {
-            b(-36.4f, side * 13.8f, 18.6f, 2.4f, 6.2f, 4.4f, cTaillight, tex.stucco, matLamp)
-            b(-37.1f, side * 13.8f, 17.2f, 1.2f, 1.4f, 3.4f, cAmber, tex.stucco, matLamp)
-            b(-37.1f, side * 13.8f, 15.8f, 1.2f, 1.1f, 3.0f, cReverse, tex.stucco, matLamp)
+        if (!simpleLod) {
+            b(-37.2f, 0f, 17.4f, 1.0f, 1.5f, 12.6f, cChrome, tex.brushedMetal, matChrome)
+            b(-37.1f, 0f, 12.8f, 1.0f, 3.0f, 9.6f, cPlate, tex.stucco, matPlate)
+            b(-32.2f, 2.4f, 23.0f, 0.9f, 0.8f, 8.2f, cBumper, tex.stucco, matPlasticTrim)
+            for (side in sides) {
+                b(-36.4f, side * 13.8f, 18.6f, 2.4f, 6.2f, 4.4f, cTaillight, tex.stucco, matLamp)
+                b(-37.1f, side * 13.8f, 17.2f, 1.2f, 1.4f, 3.4f, cAmber, tex.stucco, matLamp)
+                b(-37.1f, side * 13.8f, 15.8f, 1.2f, 1.1f, 3.0f, cReverse, tex.stucco, matLamp)
+            }
+            // Chrome rear exhaust tailpipe
+            c(-38.0f, 9.6f, 6.8f, 2.5f, 7.5f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
+        } else {
+            for (side in sides) {
+                b(-36.4f, side * 13.8f, 18.2f, 2.4f, 5.8f, 4.4f, cTaillight, tex.stucco, matLamp)
+            }
         }
-        // Chrome rear exhaust tailpipe
-        c(-38.0f, 9.6f, 6.8f, 2.5f, 7.5f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
 
         // 4 round spinning rubber wheels with deep-dish metallic alloy rims, 5 spokes & brake discs
         for (fi in axlesSuv.indices) {
@@ -252,7 +269,8 @@ internal object VehicleDrawers {
                     fOff, side * 17.2f, 8.4f,
                     radius = 8.4f, width = 5.8f, sideSign = side,
                     steer = st, spin = spin,
-                    rimCol = cChrome, rimMat = matChrome, spokeCount = 5, hasDisc = true,
+                    rimCol = cChrome, rimMat = matChrome, spokeCount = 5, hasDisc = !simpleLod,
+                    simpleLod = simpleLod,
                 )
             }
         }
@@ -265,6 +283,7 @@ internal object VehicleDrawers {
         wheel: GpuMesh,
         tex: ProceduralTextures,
         v: Vehicle,
+        simpleLod: Boolean = false,
     ) {
         val x = v.x
         val y = v.y
@@ -296,6 +315,7 @@ internal object VehicleDrawers {
             radius = 9.2f, width = 3.8f, sideSign = 1f,
             steer = steer, spin = spin,
             rimCol = cChrome, rimMat = matChrome, spokeCount = 4, hasDisc = false, isMoped = true,
+            simpleLod = simpleLod,
         )
         drawDetailedWheel(
             ops, box, wheel, tex,
@@ -303,121 +323,136 @@ internal object VehicleDrawers {
             radius = 9.2f, width = 4.1f, sideSign = 1f,
             steer = 0f, spin = spin,
             rimCol = cChrome, rimMat = matChrome, spokeCount = 4, hasDisc = false, isMoped = true,
+            simpleLod = simpleLod,
         )
 
         // Step-through tubular steel main spine & flat cargo floorboard deck
         c(2.0f, 0f, 10.6f, 3.0f, 24.0f, body, tex.metalPaint, matPaint, pz = HALF_PI + 0.14f)
         b(3.5f, 0f, 8.2f, 22.0f, 2.1f, 11.8f, body, tex.metalPaint, matPaint)
         b(3.5f, 0f, 9.6f, 20.0f, 1.0f, 12.6f, cBumper, tex.asphalt, matRubber)
-        // Side tubular steel crash/footguard bars
-        for (side in sides) {
-            c(11.5f, side * 7.8f, 12.6f, 1.2f, 10.0f, cChrome, tex.brushedMetal, matChrome, pz = 0.25f)
-            c(5.0f, side * 7.8f, 8.0f, 1.2f, 14.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
-            // Rider foot pegs
-            c(-1.0f, side * 8.2f, 7.2f, 1.4f, 4.6f, cBumper, tex.stucco, matRubber, rx = HALF_PI)
+        // Side tubular steel crash/footguard bars & kickstand
+        if (!simpleLod) {
+            for (side in sides) {
+                c(11.5f, side * 7.8f, 12.6f, 1.2f, 10.0f, cChrome, tex.brushedMetal, matChrome, pz = 0.25f)
+                c(5.0f, side * 7.8f, 8.0f, 1.2f, 14.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
+                c(-1.0f, side * 8.2f, 7.2f, 1.4f, 4.6f, cBumper, tex.stucco, matRubber, rx = HALF_PI)
+            }
+            c(-3.2f, -4.8f, 4.8f, 1.0f, 6.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.55f)
+            c(-3.2f, 4.8f, 4.8f, 1.0f, 6.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.55f)
         }
-        // Deployed/tucked center kickstand underneath frame
-        c(-3.2f, -4.8f, 4.8f, 1.0f, 6.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.55f)
-        c(-3.2f, 4.8f, 4.8f, 1.0f, 6.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.55f)
 
         // Front angled steering column & painted leg shield apron (turns with steer)
         b(15.2f, 0f, 18.8f, 5.2f, 18.5f, 6.4f, body, tex.metalPaint, matPaint, pz = 0.28f, yw = steer)
-        b(17.2f, 0f, 18.8f, 2.0f, 13.0f, 10.6f, body, tex.metalPaint, matPaint, pz = 0.28f, yw = steer)
-        // Chrome front badge strip on steering apron
-        b(18.5f, 0f, 20.6f, 0.9f, 1.8f, 6.6f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = steer)
+        if (!simpleLod) {
+            b(17.2f, 0f, 18.8f, 2.0f, 13.0f, 10.6f, body, tex.metalPaint, matPaint, pz = 0.28f, yw = steer)
+            b(18.5f, 0f, 20.6f, 0.9f, 1.8f, 6.6f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = steer)
+        }
 
         // Twin telescopic chrome front forks + black rubber dust boots
         for (side in sides) {
             c(19.2f, side * 3.1f, 14.8f, 1.9f, 14.2f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = steer)
-            c(19.7f, side * 3.1f, 12.2f, 2.4f, 4.6f, cBumper, tex.stucco, matRubber, pz = 0.28f, yw = steer)
+            if (!simpleLod) {
+                c(19.7f, side * 3.1f, 12.2f, 2.4f, 4.6f, cBumper, tex.stucco, matRubber, pz = 0.28f, yw = steer)
+            }
         }
         // Curved painted metallic front mudguard fender hugging the wheel
         b(21.0f, 0f, 18.8f, 11.5f, 2.2f, 5.8f, body, tex.metalPaint, matPaint, pz = -0.05f, yw = steer)
-        b(16.0f, 0f, 16.4f, 6.0f, 2.0f, 5.6f, body, tex.metalPaint, matPaint, pz = 0.72f, yw = steer)
+        if (!simpleLod) {
+            b(16.0f, 0f, 16.4f, 6.0f, 2.0f, 5.6f, body, tex.metalPaint, matPaint, pz = 0.72f, yw = steer)
+        }
 
         // Classic round chrome headlamp bezel, glowing lens, amber indicators & speedometer pod
         ops.drawPart(wheel, x, y, ang, 20.6f, 0f, 24.4f, 6.4f, 6.4f, 4.8f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI + steer)
         ops.drawPart(wheel, x, y, ang, 23.1f, 0f, 24.4f, 5.2f, 5.2f, 1.0f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI + steer)
-        c(16.2f, 0f, 28.4f, 4.6f, 2.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.45f, yw = steer)
-        c(16.0f, 0f, 29.0f, 3.6f, 1.2f, cPlate, tex.stucco, matPlate, pz = -0.45f, yw = steer)
-        for (side in sides) {
-            c(19.8f, side * 5.2f, 23.6f, 0.9f, 3.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI, yw = steer)
-            ops.drawPart(wheel, x, y, ang, 20.2f, side * 6.8f, 23.6f, 2.1f, 2.1f, 1.8f, cAmber, tex.stucco, matLamp, yawY = HALF_PI + steer)
+        if (!simpleLod) {
+            c(16.2f, 0f, 28.4f, 4.6f, 2.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.45f, yw = steer)
+            c(16.0f, 0f, 29.0f, 3.6f, 1.2f, cPlate, tex.stucco, matPlate, pz = -0.45f, yw = steer)
+            for (side in sides) {
+                c(19.8f, side * 5.2f, 23.6f, 0.9f, 3.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI, yw = steer)
+                ops.drawPart(wheel, x, y, ang, 20.2f, side * 6.8f, 23.6f, 2.1f, 2.1f, 1.8f, cAmber, tex.stucco, matLamp, yawY = HALF_PI + steer)
+            }
         }
 
         // Wide swept chrome handlebar, rubber grips, levers & stalk rear-view mirrors
         c(14.0f, 0f, 30.2f, 1.7f, 25.0f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI, yw = steer)
-        for (side in sides) {
-            c(13.8f, side * 12.2f, 30.2f, 2.4f, 5.2f, cSeat, tex.stucco, matRubber, rx = HALF_PI, yw = steer)
-            b(14.9f, side * 10.6f, 29.6f, 1.0f, 0.7f, 4.4f, cChrome, tex.brushedMetal, matChrome, yw = steer)
-            c(14.2f, side * 9.6f, 33.4f, 0.75f, 5.4f, cChrome, tex.brushedMetal, matChrome, rx = side * 0.22f, yw = steer)
-            b(14.3f, side * 10.6f, 36.2f, 1.2f, 2.2f, 3.8f, cDarkSteel, tex.brushedMetal, matDarkSteel, yw = steer)
-            b(13.6f, side * 10.6f, 36.2f, 0.5f, 1.7f, 3.2f, cMirror, tex.stucco, matMirror, yw = steer)
+        if (!simpleLod) {
+            for (side in sides) {
+                c(13.8f, side * 12.2f, 30.2f, 2.4f, 5.2f, cSeat, tex.stucco, matRubber, rx = HALF_PI, yw = steer)
+                b(14.9f, side * 10.6f, 29.6f, 1.0f, 0.7f, 4.4f, cChrome, tex.brushedMetal, matChrome, yw = steer)
+                c(14.2f, side * 9.6f, 33.4f, 0.75f, 5.4f, cChrome, tex.brushedMetal, matChrome, rx = side * 0.22f, yw = steer)
+                b(14.3f, side * 10.6f, 36.2f, 1.2f, 2.2f, 3.8f, cDarkSteel, tex.brushedMetal, matDarkSteel, yw = steer)
+                b(13.6f, side * 10.6f, 36.2f, 0.5f, 1.7f, 3.2f, cMirror, tex.stucco, matMirror, yw = steer)
+            }
         }
 
         // Exposed 100cc horizontal finned engine block, crankcase & chain cover
         b(-6.0f, 0f, 10.4f, 13.5f, 6.2f, 8.8f, cEngineAlum, tex.brushedMetal, matEngineAlum)
-        c(-1.0f, 0f, 11.4f, 5.2f, 7.6f, cEngineAlum, tex.brushedMetal, matEngineAlum, pz = HALF_PI)
-        // Left-side painted chain guard housing
-        b(-13.8f, -3.4f, 9.6f, 15.0f, 4.0f, 2.4f, body, tex.metalPaint, matPaintAccent)
-        // Right-side chrome kickstarter lever
-        c(-7.2f, 5.4f, 10.2f, 0.9f, 5.0f, cChrome, tex.brushedMetal, matChrome, pz = 0.65f)
+        if (!simpleLod) {
+            c(-1.0f, 0f, 11.4f, 5.2f, 7.6f, cEngineAlum, tex.brushedMetal, matEngineAlum, pz = HALF_PI)
+            b(-13.8f, -3.4f, 9.6f, 15.0f, 4.0f, 2.4f, body, tex.metalPaint, matPaintAccent)
+            c(-7.2f, 5.4f, 10.2f, 0.9f, 5.0f, cChrome, tex.brushedMetal, matChrome, pz = 0.65f)
+        }
 
         // Under-seat painted metallic fuel tank with chrome cap & trim strip
         b(-5.2f, 0f, 15.6f, 17.5f, 8.6f, 10.2f, body, tex.metalPaint, matPaint)
-        c(-6.5f, 0f, 20.1f, 3.2f, 1.2f, cChrome, tex.brushedMetal, matChrome)
-        for (side in sides) {
-            b(-5.2f, side * 5.2f, 16.0f, 13.0f, 1.4f, 0.6f, cChrome, tex.brushedMetal, matChrome)
+        if (!simpleLod) {
+            c(-6.5f, 0f, 20.1f, 3.2f, 1.2f, cChrome, tex.brushedMetal, matChrome)
+            for (side in sides) {
+                b(-5.2f, side * 5.2f, 16.0f, 13.0f, 1.4f, 0.6f, cChrome, tex.brushedMetal, matChrome)
+            }
         }
 
         // Thick ribbed leatherette rider seat + chrome rear grab hoop
         b(-4.6f, 0f, 22.0f, 16.8f, 4.2f, 10.4f, cSeat, tex.stucco, matSeat)
-        b(-12.6f, 0f, 23.6f, 2.2f, 1.8f, 10.2f, cChrome, tex.brushedMetal, matChrome)
+        if (!simpleLod) {
+            b(-12.6f, 0f, 23.6f, 2.2f, 1.8f, 10.2f, cChrome, tex.brushedMetal, matChrome)
+        }
 
         // Painted rear mudguard fender & rear twin coilover shock absorbers
         b(-20.4f, 0f, 18.2f, 18.8f, 2.8f, 8.4f, body, tex.metalPaint, matPaint)
-        b(-28.4f, 0f, 14.0f, 2.2f, 8.0f, 7.6f, cBumper, tex.stucco, matRubber, pz = 0.35f)
-        for (side in sides) {
-            c(-19.2f, side * 4.8f, 15.2f, 1.2f, 11.4f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f)
-            c(-19.0f, side * 4.8f, 16.2f, 2.3f, 6.2f, cSpringRed, tex.metalPaint, matPaintAccent, pz = 0.28f)
-            // Twin side exhaust header pipes, dark mufflers & chrome heat shields
-            c(-4.2f, side * 5.8f, 7.8f, 1.6f, 12.0f, cExhaust, tex.brushedMetal, matDarkSteel, pz = HALF_PI + 0.15f)
-            c(-15.8f, side * 6.8f, 10.2f, 3.2f, 19.6f, cExhaust, tex.brushedMetal, matDarkSteel, pz = HALF_PI - 0.08f)
-            c(-15.6f, side * 7.6f, 10.8f, 3.5f, 12.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI - 0.08f)
+        if (!simpleLod) {
+            b(-28.4f, 0f, 14.0f, 2.2f, 8.0f, 7.6f, cBumper, tex.stucco, matRubber, pz = 0.35f)
+            for (side in sides) {
+                c(-19.2f, side * 4.8f, 15.2f, 1.2f, 11.4f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f)
+                c(-19.0f, side * 4.8f, 16.2f, 2.3f, 6.2f, cSpringRed, tex.metalPaint, matPaintAccent, pz = 0.28f)
+                c(-4.2f, side * 5.8f, 7.8f, 1.6f, 12.0f, cExhaust, tex.brushedMetal, matDarkSteel, pz = HALF_PI + 0.15f)
+                c(-15.8f, side * 6.8f, 10.2f, 3.2f, 19.6f, cExhaust, tex.brushedMetal, matDarkSteel, pz = HALF_PI - 0.08f)
+                c(-15.6f, side * 7.6f, 10.8f, 3.5f, 12.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI - 0.08f)
+            }
         }
 
         // === HEAVY-DUTY CARGO CARRIER RACK, WOODEN CRATE & PAINTED METAL PANNIERS ===
-        // Main welded brushed-steel cargo flatbed platform + diagonal support struts
         b(-20.8f, 0f, 22.0f, 22.5f, 2.0f, 16.4f, cSteel, tex.brushedMetal, matBrushedSteel)
         for (side in sides) {
-            // Side diagonal load-bearing steel braces bolted down to rear axle
-            c(-21.2f, side * 6.8f, 16.2f, 1.3f, 13.6f, cSteel, tex.brushedMetal, matBrushedSteel, pz = -0.35f)
-            // Chrome perimeter cargo guard rails
-            c(-20.8f, side * 8.1f, 24.4f, 1.2f, 22.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
-            b(-10.4f, side * 8.1f, 23.2f, 1.3f, 3.0f, 1.3f, cChrome, tex.brushedMetal, matChrome)
-            b(-31.2f, side * 8.1f, 23.2f, 1.3f, 3.0f, 1.3f, cChrome, tex.brushedMetal, matChrome)
-            // Painted metal side cargo pannier boxes with chrome trim & latches!
             b(-20.6f, side * 9.8f, 16.8f, 14.5f, 8.2f, 4.8f, body, tex.metalPaint, matPaintAccent)
-            b(-20.6f, side * 12.2f, 19.6f, 14.7f, 1.2f, 0.8f, cChrome, tex.brushedMetal, matChrome)
-            b(-20.6f, side * 12.3f, 17.8f, 2.2f, 1.6f, 0.8f, cChrome, tex.brushedMetal, matChrome)
+            if (!simpleLod) {
+                c(-21.2f, side * 6.8f, 16.2f, 1.3f, 13.6f, cSteel, tex.brushedMetal, matBrushedSteel, pz = -0.35f)
+                c(-20.8f, side * 8.1f, 24.4f, 1.2f, 22.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
+                b(-10.4f, side * 8.1f, 23.2f, 1.3f, 3.0f, 1.3f, cChrome, tex.brushedMetal, matChrome)
+                b(-31.2f, side * 8.1f, 23.2f, 1.3f, 3.0f, 1.3f, cChrome, tex.brushedMetal, matChrome)
+                b(-20.6f, side * 12.2f, 19.6f, 14.7f, 1.2f, 0.8f, cChrome, tex.brushedMetal, matChrome)
+                b(-20.6f, side * 12.3f, 17.8f, 2.2f, 1.6f, 0.8f, cChrome, tex.brushedMetal, matChrome)
+            }
         }
-        c(-31.4f, 0f, 24.4f, 1.2f, 16.4f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI)
-        c(-10.2f, 0f, 24.8f, 1.3f, 16.4f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI)
+        if (!simpleLod) {
+            c(-31.4f, 0f, 24.4f, 1.2f, 16.4f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI)
+            c(-10.2f, 0f, 24.8f, 1.3f, 16.4f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI)
+        }
 
         // Detailed slatted wooden cargo crate strapped securely on the flatbed
         b(-20.8f, 0f, 28.0f, 18.2f, 10.6f, 13.6f, cCrate, tex.crateWood, matCrateWood)
-        // Reinforced brushed-steel corner edge strips on wooden crate
-        for (cf in crateEnds) {
-            for (side in sides) {
-                b(cf, side * 6.8f, 28.0f, 1.2f, 11.0f, 1.2f, cSteel, tex.brushedMetal, matBrushedSteel)
+        if (!simpleLod) {
+            for (cf in crateEnds) {
+                for (side in sides) {
+                    b(cf, side * 6.8f, 28.0f, 1.2f, 11.0f, 1.2f, cSteel, tex.brushedMetal, matBrushedSteel)
+                }
             }
-        }
-        // Dual black tie-down cargo straps over the crate + chrome ratchet buckles
-        for (sf in crateStraps) {
-            b(sf, 0f, 33.4f, 1.5f, 0.6f, 14.2f, cStrap, tex.stucco, matRubber)
-            b(sf, -7.0f, 28.0f, 1.5f, 11.2f, 0.6f, cStrap, tex.stucco, matRubber)
-            b(sf, 7.0f, 28.0f, 1.5f, 11.2f, 0.6f, cStrap, tex.stucco, matRubber)
-            b(sf, 7.3f, 25.0f, 2.2f, 2.0f, 1.0f, cChrome, tex.brushedMetal, matChrome)
+            for (sf in crateStraps) {
+                b(sf, 0f, 33.4f, 1.5f, 0.6f, 14.2f, cStrap, tex.stucco, matRubber)
+                b(sf, -7.0f, 28.0f, 1.5f, 11.2f, 0.6f, cStrap, tex.stucco, matRubber)
+                b(sf, 7.0f, 28.0f, 1.5f, 11.2f, 0.6f, cStrap, tex.stucco, matRubber)
+                b(sf, 7.3f, 25.0f, 2.2f, 2.0f, 1.0f, cChrome, tex.brushedMetal, matChrome)
+            }
         }
 
         // Rear red tail lamp, amber turn blinkers & rear number plate
@@ -435,6 +470,7 @@ internal object VehicleDrawers {
         wheel: GpuMesh,
         tex: ProceduralTextures,
         v: Vehicle,
+        simpleLod: Boolean = false,
     ) {
         val x = v.x
         val y = v.y
@@ -462,76 +498,79 @@ internal object VehicleDrawers {
         // Heavy steel off-road axle arms & angled coilover shocks with bright red springs
         for (fOff in axlesBuggy) {
             c(fOff, 0f, 9.8f, 2.4f, 44.0f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
-            for (side in sides) {
-                c(fOff, side * 14.5f, 15.2f, 1.4f, 12.2f, cChrome, tex.brushedMetal, matChrome, rx = -side * 0.42f)
-                c(fOff, side * 14.8f, 16.0f, 2.9f, 6.8f, cSpringRed, tex.metalPaint, matPaintAccent, rx = -side * 0.42f)
+            if (!simpleLod) {
+                for (side in sides) {
+                    c(fOff, side * 14.5f, 15.2f, 1.4f, 12.2f, cChrome, tex.brushedMetal, matChrome, rx = -side * 0.42f)
+                    c(fOff, side * 14.8f, 16.0f, 2.9f, 6.8f, cSpringRed, tex.metalPaint, matPaintAccent, rx = -side * 0.42f)
+                }
             }
         }
 
         // Low sculpted metallic desert buggy tub chassis + brushed aluminum skid plate
         b(-0.5f, 0f, 10.6f, 62f, 5.4f, 26.8f, body, tex.metalPaint, matPaint)
-        b(32.0f, 0f, 9.8f, 10.0f, 1.6f, 18.0f, cSteel, tex.brushedMetal, matBrushedSteel, pz = 0.35f)
-        // Painted sloped desert front nose hood + intake louver
         b(20.8f, 0f, 15.6f, 24.5f, 4.0f, 21.0f, body, tex.metalPaint, matPaint, pz = -0.18f)
-        b(20.5f, 0f, 17.5f, 9.5f, 1.2f, 11.0f, cGrille, tex.grilleMesh, matGrille, pz = -0.18f)
-        // Side nerf bars (tubular dark steel)
-        for (side in sides) {
-            c(0f, side * 15.0f, 10.8f, 2.0f, 34f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = HALF_PI)
+        if (!simpleLod) {
+            b(32.0f, 0f, 9.8f, 10.0f, 1.6f, 18.0f, cSteel, tex.brushedMetal, matBrushedSteel, pz = 0.35f)
+            b(20.5f, 0f, 17.5f, 9.5f, 1.2f, 11.0f, cGrille, tex.grilleMesh, matGrille, pz = -0.18f)
+            for (side in sides) {
+                c(0f, side * 15.0f, 10.8f, 2.0f, 34f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = HALF_PI)
+            }
         }
 
         // Front tubular bullbar bumper + twin glowing round chrome rally headlights
         c(35.8f, 0f, 12.6f, 2.6f, 29f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
-        c(34.8f, -10.5f, 16.0f, 2.0f, 8.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.35f)
-        c(34.8f, 10.5f, 16.0f, 2.0f, 8.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.35f)
-        for (side in sides) {
-            ops.drawPart(wheel, x, y, ang, 33.2f, side * 6.5f, 18.2f, 4.6f, 4.6f, 2.8f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI)
-            ops.drawPart(wheel, x, y, ang, 34.7f, side * 6.5f, 18.2f, 3.7f, 3.7f, 0.9f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI)
+        if (!simpleLod) {
+            c(34.8f, -10.5f, 16.0f, 2.0f, 8.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.35f)
+            c(34.8f, 10.5f, 16.0f, 2.0f, 8.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.35f)
+            for (side in sides) {
+                ops.drawPart(wheel, x, y, ang, 33.2f, side * 6.5f, 18.2f, 4.6f, 4.6f, 2.8f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI)
+                ops.drawPart(wheel, x, y, ang, 34.7f, side * 6.5f, 18.2f, 3.7f, 3.7f, 0.9f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI)
+            }
         }
 
         // Open cockpit: dual sculpted bucket seats, center console, dash & steering wheel
-        for (side in sides) {
-            b(-3.5f, side * 6.4f, 15.2f, 10.5f, 3.0f, 8.4f, cSeat, tex.stucco, matSeat)
-            b(-7.8f, side * 6.4f, 21.0f, 3.0f, 11.2f, 8.2f, cSeat, tex.stucco, matSeat, pz = 0.22f)
+        if (!simpleLod) {
+            for (side in sides) {
+                b(-3.5f, side * 6.4f, 15.2f, 10.5f, 3.0f, 8.4f, cSeat, tex.stucco, matSeat)
+                b(-7.8f, side * 6.4f, 21.0f, 3.0f, 11.2f, 8.2f, cSeat, tex.stucco, matSeat, pz = 0.22f)
+            }
+            b(2.0f, 0f, 15.0f, 16.0f, 4.2f, 4.0f, cDarkSteel, tex.brushedMetal, matDarkSteel)
+            c(0.5f, 0f, 19.2f, 0.9f, 5.2f, cChrome, tex.brushedMetal, matChrome, pz = -0.3f)
+            b(9.8f, 0f, 18.8f, 4.4f, 4.8f, 22.0f, cBumper, tex.stucco, matPlasticTrim)
+            ops.drawPart(wheel, x, y, ang, 6.8f, -6.4f, 20.6f, 5.2f, 5.2f, 1.1f, cSeat, tex.stucco, matRubber, yawY = HALF_PI, rollX = 0.45f)
         }
-        b(2.0f, 0f, 15.0f, 16.0f, 4.2f, 4.0f, cDarkSteel, tex.brushedMetal, matDarkSteel)
-        c(0.5f, 0f, 19.2f, 0.9f, 5.2f, cChrome, tex.brushedMetal, matChrome, pz = -0.3f)
-        b(9.8f, 0f, 18.8f, 4.4f, 4.8f, 22.0f, cBumper, tex.stucco, matPlasticTrim)
-        ops.drawPart(wheel, x, y, ang, 6.8f, -6.4f, 20.6f, 5.2f, 5.2f, 1.1f, cSeat, tex.stucco, matRubber, yawY = HALF_PI, rollX = 0.45f)
 
         // Full angled tubular gunmetal steel roll cage + painted roof visor + LED light bar
         for (side in sides) {
-            // Front sloped A-pillar tube
             c(11.6f, side * 12.2f, 24.4f, 2.2f, 20.5f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = 0.34f)
-            // Rear vertical B-pillar tube
             c(-16.6f, side * 12.2f, 24.2f, 2.2f, 19.2f, cDarkSteel, tex.brushedMetal, matDarkSteel)
-            // Top roof rail tube
             c(-4.2f, side * 12.2f, 33.4f, 2.2f, 27.6f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = HALF_PI)
-            // Rear sloped diagonal cage brace
             c(-25.4f, side * 10.6f, 24.8f, 2.0f, 22.0f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.78f)
         }
-        // Upper crossbars
-        c(9.2f, 0f, 33.4f, 2.2f, 26.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
-        c(-16.6f, 0f, 33.4f, 2.2f, 26.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
-        // Metallic painted roof visor panel & bright LED light bar
+        if (!simpleLod) {
+            c(9.2f, 0f, 33.4f, 2.2f, 26.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
+            c(-16.6f, 0f, 33.4f, 2.2f, 26.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
+            b(9.6f, 0f, 35.0f, 2.0f, 1.6f, 15.6f, cDarkSteel, tex.brushedMetal, matDarkSteel)
+            b(10.7f, 0f, 35.0f, 0.8f, 1.1f, 14.4f, cHeadlight, tex.stucco, matLamp)
+        }
         b(-3.8f, 0f, 34.6f, 24.0f, 1.4f, 22.8f, body, tex.metalPaint, matPaint)
-        b(9.6f, 0f, 35.0f, 2.0f, 1.6f, 15.6f, cDarkSteel, tex.brushedMetal, matDarkSteel)
-        b(10.7f, 0f, 35.0f, 0.8f, 1.1f, 14.4f, cHeadlight, tex.stucco, matLamp)
 
         // Exposed rear brushed-aluminum engine block, chrome valve covers & twin upright exhausts
         b(-22.8f, 0f, 16.0f, 16.8f, 8.6f, 18.2f, cEngineAlum, tex.brushedMetal, matEngineAlum)
-        for (side in sides) {
-            b(-22.8f, side * 6.8f, 17.6f, 12.6f, 3.2f, 4.6f, cChrome, tex.brushedMetal, matChrome, rx = side * 0.25f)
-            c(-30.2f, side * 6.4f, 21.8f, 2.6f, 12.2f, cChrome, tex.brushedMetal, matChrome, pz = -0.25f)
-        }
-        // Air intake cone filter
-        c(-18.2f, 0f, 21.4f, 4.4f, 5.2f, cSpringRed, tex.grilleMesh, matGrille, pz = HALF_PI)
-
-        // Rear brake lights + angled rear-mounted rounded spare tire on rack (using wheel mesh)
-        for (side in sides) {
-            b(-32.2f, side * 11.2f, 13.8f, 2.2f, 3.0f, 4.6f, cTaillight, tex.stucco, matLamp)
+        if (!simpleLod) {
+            for (side in sides) {
+                b(-22.8f, side * 6.8f, 17.6f, 12.6f, 3.2f, 4.6f, cChrome, tex.brushedMetal, matChrome, rx = side * 0.25f)
+                c(-30.2f, side * 6.4f, 21.8f, 2.6f, 12.2f, cChrome, tex.brushedMetal, matChrome, pz = -0.25f)
+            }
+            c(-18.2f, 0f, 21.4f, 4.4f, 5.2f, cSpringRed, tex.grilleMesh, matGrille, pz = HALF_PI)
+            for (side in sides) {
+                b(-32.2f, side * 11.2f, 13.8f, 2.2f, 3.0f, 4.6f, cTaillight, tex.stucco, matLamp)
+            }
         }
         ops.drawPart(wheel, x, y, ang, -33.4f, 0f, 18.8f, 16.0f, 16.0f, 5.8f, cTire, tex.tireTread, matTire, yawY = HALF_PI, rollX = -0.52f)
-        ops.drawPart(wheel, x, y, ang, -33.8f, 0f, 19.2f, 8.2f, 8.2f, 6.2f, cGold, tex.brushedMetal, matAlloyGold, yawY = HALF_PI, rollX = -0.52f)
+        if (!simpleLod) {
+            ops.drawPart(wheel, x, y, ang, -33.8f, 0f, 19.2f, 8.2f, 8.2f, 6.2f, cGold, tex.brushedMetal, matAlloyGold, yawY = HALF_PI, rollX = -0.52f)
+        }
 
         // 4 oversized chunky off-road rounded wheels with metallic gold beadlock rims & 6 rotating spokes
         for (fi in axlesBuggy.indices) {
@@ -544,7 +583,8 @@ internal object VehicleDrawers {
                     fOff, side * 22.8f, 10.6f,
                     radius = 10.6f, width = 9.2f, sideSign = side,
                     steer = st, spin = spin,
-                    rimCol = cGold, rimMat = matAlloyGold, spokeCount = 6, hasDisc = true,
+                    rimCol = cGold, rimMat = matAlloyGold, spokeCount = 6, hasDisc = !simpleLod,
+                    simpleLod = simpleLod,
                 )
             }
         }
@@ -567,6 +607,7 @@ internal object VehicleDrawers {
         rimCol: FloatArray, rimMat: PbrMat,
         spokeCount: Int, hasDisc: Boolean,
         isMoped: Boolean = false,
+        simpleLod: Boolean = false,
     ) {
         val dia = radius * 2f
         val rollAng = -spin
@@ -577,6 +618,16 @@ internal object VehicleDrawers {
             cTire, tex.tireTread, matTire,
             pitchZ = rollAng, yawY = steer,
         )
+        val rimRatio = if (isMoped) 0.72f else 0.58f
+        if (simpleLod) {
+            ops.drawPart(
+                wheel, ox, oz, ang, f, r, y,
+                dia * rimRatio, dia * rimRatio, width * 1.08f,
+                rimCol, tex.brushedMetal, rimMat,
+                pitchZ = rollAng, yawY = steer,
+            )
+            return
+        }
         // Rounded pneumatic sidewall shoulder ring
         ops.drawPart(
             wheel, ox, oz, ang, f, r, y,
@@ -585,7 +636,6 @@ internal object VehicleDrawers {
             pitchZ = rollAng, yawY = steer,
         )
         // Metallic outer alloy wheel rim hoop
-        val rimRatio = if (isMoped) 0.72f else 0.58f
         ops.drawPart(
             wheel, ox, oz, ang, f, r, y,
             dia * rimRatio, dia * rimRatio, width * 1.08f,

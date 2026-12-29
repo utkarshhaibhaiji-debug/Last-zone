@@ -46,11 +46,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             while (isActive) {
-                _hud.value = engine.snapshot()
+                val snap = engine.snapshot()
+                _hud.value = snap
                 _bagOpen.value = engine.bagOpen
                 _settingsOpen.value = engine.settingsOpen
                 _devMapOpen.value = engine.devMapOpen
-                delay(45L)
+                val active = snap.joystickActive || snap.hitMarkerAlpha > 0.01f ||
+                    snap.hurtAlpha > 0.01f || snap.damageNumbers.isNotEmpty()
+                delay(if (active) 45L else 80L)
             }
         }
     }
