@@ -40,6 +40,7 @@ class GameEngine(
     val rocks = ArrayList<Rock>()
     val fences = ArrayList<Fence>()
     val mountains = ArrayList<Mountain>()
+    val propColliders = ArrayList<SolidPropCircle>()
     val vehicles = ArrayList<Vehicle>()
     val pickups = ArrayList<Pickup>()
     val players = ArrayList<Combatant>()
@@ -590,12 +591,74 @@ class GameEngine(
         alive = GameConst.NUM_PLAYERS
     }
 
+    private fun launchPlane8Way(isDropPlane: Boolean) {
+        val dirIdx = Random.nextInt(8)
+        val ang = dirIdx * 0.7853982f // Exact 8 compass directions (45° steps)
+        val ca = cos(ang)
+        val sa = sin(ang)
+        val cx: Float
+        val cy: Float
+        val halfDist: Float
+        if (isDropPlane) {
+            cx = GameConst.HALF_MAP
+            cy = GameConst.HALF_MAP
+            halfDist = GameConst.HALF_MAP * 0.92f
+            plane.z = 560f
+            plane.dropX = cx
+            plane.dropY = cy
+            plane.dropped = true
+        } else {
+            cx = (zone.x + rnd(-0.35f, 0.35f) * zone.r).coerceIn(450f, GameConst.MAP - 450f)
+            cy = (zone.y + rnd(-0.35f, 0.35f) * zone.r).coerceIn(450f, GameConst.MAP - 450f)
+            halfDist = 3400f
+            plane.z = 440f
+            plane.dropX = cx
+            plane.dropY = cy
+            plane.dropped = false
+        }
+        plane.isDropPlane = isDropPlane
+        plane.dirIndex = dirIdx
+        plane.ang = ang
+        plane.startX = (cx - ca * halfDist).coerceIn(120f, GameConst.MAP - 120f)
+        plane.startY = (cy - sa * halfDist).coerceIn(120f, GameConst.MAP - 120f)
+        plane.endX = (cx + ca * halfDist).coerceIn(120f, GameConst.MAP - 120f)
+        plane.endY = (cy + sa * halfDist).coerceIn(120f, GameConst.MAP - 120f)
+        plane.x = plane.startX
+        plane.y = plane.startY
+        plane.flightDist = max(1f, hypot(plane.endX - plane.startX, plane.endY - plane.startY))
+        plane.flightTraveled = 0f
+        plane.active = true
+    }
+
+    private fun ejectCombatantFromPlane(q: Combatant) {
+        if (!q.inPlane || q.dead) return
+        q.inPlane = false
+        q.parachuting = true
+        q.parachuteOpen = false
+        q.x = (plane.x + rnd(-10f, 10f)).coerceIn(80f, GameConst.MAP - 80f)
+        q.y = (plane.y + rnd(-10f, 10f)).coerceIn(80f, GameConst.MAP - 80f)
+        q.py = plane.z - 26f
+        q.vy = -85f
+        q.crouch = false
+        q.emoteTimer = 0f
+        if (q.isPlayer) {
+            crouch = false
+            scoped = false
+            firing = false
+            soundEngine.playTone(260f, 140f, 0.14f, 0.10f)
+            showToast("SKYDIVE · STEER TO LAND")
+        }
+    }
+
+    fun ejectFromPlane() = synchronized(lock) {
+        player?.let { ejectCombatantFromPlane(it) }
+    }
+
     fun startMatch() = synchronized(lock) {
         buildWorld()
         spawnPlayers()
         bullets.clear(); grenades.clear(); particles.clear(); drops.clear()
         feed.clear(); damageNumbers.clear()
-        plane.active = false
         scoped = false; crouch = false; sprinting = false; firing = false
         bagOpen = false; settingsOpen = false; devMapOpen = false
         freeCamEnabled = false; freeCamAltInput = 0f
@@ -616,12 +679,33 @@ class GameEngine(
         zone.phaseIndex = 0
         zone.timer = 0f
         zone.shrinking = false
-        zoneTick = 0f; airdropCd = 24f; matchT = 0f; distTraveled = 0f
+        zoneTick = 0f; airdropCd = 42f; matchT = 0f; distTraveled = 0f
         shake = 0f; fovPunch = 0f; recoilPending = 0f; vehicleBumpCd = 0f; botStepCd = 0f
         spread = 0f; hitT = 0f; hurtT = 0f
         hitKind = HitMarkerKind.NONE
+
+        launchPlane8Way(isDropPlane = true)
+        for (i in players.indices) {
+            val q = players[i]
+            q.inPlane = true
+            q.parachuting = false
+            q.parachuteOpen = false
+            q.x = plane.x
+            q.y = plane.y
+            q.py = plane.z - 22f
+            q.vy = 0f
+            if (q.isPlayer) {
+                q.ang = plane.ang
+                q.pitch = -0.34f
+            } else {
+                val town = if (i % 3 == 0) GameConst.TOWN_GORARI else GameConst.TOWN_BIKRAMGANJ
+                q.dropJumpProgress = rnd(0.14f, 0.84f)
+                q.dropTargetX = (town.centerX + rnd(-town.halfW * 1.15f, town.halfW * 1.15f)).coerceIn(320f, GameConst.MAP - 320f)
+                q.dropTargetY = (town.centerY + rnd(-town.halfH * 1.15f, town.halfH * 1.15f)).coerceIn(320f, GameConst.MAP - 320f)
+            }
+        }
         phase = GamePhase.PLAY
-        showBanner("DROP IN · ${config.diff.name}")
+        showBanner("TAP JUMP TO LAND")
     }
 
     fun goLobby() = synchronized(lock) {
@@ -865,7 +949,7 @@ class GameEngine(
 
     fun throwFrag() = synchronized(lock) {
         val p = player ?: return@synchronized
-        if (p.dead || p.vehicle != null || p.frags <= 0) return@synchronized
+        if (p.dead || p.vehicle != null || p.inPlane || p.parachuting || p.frags <= 0) return@synchronized
         p.frags--
         val pitch = (p.pitch + 0.34f).coerceIn(0.18f, 0.85f)
         grenades.add(
@@ -887,7 +971,7 @@ class GameEngine(
 
     fun toggleVehicle() = synchronized(lock) {
         val p = player ?: return@synchronized
-        if (p.dead) return@synchronized
+        if (p.dead || p.inPlane || p.parachuting) return@synchronized
         val currentV = p.vehicle
         if (currentV != null) {
             currentV.driver = null
@@ -912,7 +996,20 @@ class GameEngine(
 
     fun doJump() = synchronized(lock) {
         val p = player ?: return@synchronized
-        if (!p.dead && p.vehicle == null && p.py <= floorAt(p.x, p.y, p.py) + 2f) {
+        if (p.dead || p.vehicle != null) return@synchronized
+        if (p.inPlane) {
+            ejectCombatantFromPlane(p)
+            return@synchronized
+        }
+        if (p.parachuting) {
+            if (!p.parachuteOpen) {
+                p.parachuteOpen = true
+                soundEngine.playTone(190f, 420f, 0.12f, 0.10f)
+                showToast("CHUTE OPENED")
+            }
+            return@synchronized
+        }
+        if (p.py <= floorAt(p.x, p.y, p.py) + 2f) {
             crouch = false
             p.crouch = false
             p.emoteTimer = 0f
@@ -922,25 +1019,29 @@ class GameEngine(
     }
 
     fun triggerReload() = synchronized(lock) {
-        player?.let { startReload(it) }
+        val p = player ?: return@synchronized
+        if (p.inPlane || p.parachuting) return@synchronized
+        startReload(p)
     }
 
     fun toggleScope() = synchronized(lock) {
         val p = player ?: return@synchronized
-        if (!p.dead && p.vehicle == null) {
+        if (!p.dead && p.vehicle == null && !p.inPlane && !p.parachuting) {
             scoped = !scoped
             if (scoped) p.emoteTimer = 0f
         }
     }
 
     fun toggleCrouch() = synchronized(lock) {
+        val p = player ?: return@synchronized
+        if (p.inPlane || p.parachuting) return@synchronized
         crouch = !crouch
-        player?.emoteTimer = 0f
+        p.emoteTimer = 0f
     }
 
     fun triggerEmote() = synchronized(lock) {
         val p = player ?: return@synchronized
-        if (phase != GamePhase.PLAY || p.dead || p.vehicle != null) return@synchronized
+        if (phase != GamePhase.PLAY || p.dead || p.vehicle != null || p.inPlane || p.parachuting) return@synchronized
         if (p.emoteTimer > 0f) {
             p.emoteKind = (p.emoteKind + 1) % 3
         } else {
@@ -1192,6 +1293,18 @@ class GameEngine(
         return false
     }
 
+    private fun vehicleCircleOffset(kind: VehicleKind): Float = when (kind) {
+        VehicleKind.MARUTI -> 19f
+        VehicleKind.BUGGY -> 18f
+        VehicleKind.XL100 -> 16f
+    }
+
+    private fun vehicleCircleRadius(kind: VehicleKind): Float = when (kind) {
+        VehicleKind.MARUTI -> 19f
+        VehicleKind.BUGGY -> 21f
+        VehicleKind.XL100 -> 10.5f
+    }
+
     private fun resolveVehicle(v: Vehicle) {
         val preSpeed = abs(v.speed)
         val vr = v.kind.radius
@@ -1201,6 +1314,54 @@ class GameEngine(
         }
         for (r in rocks) {
             if (pushVehicleCircle(v, r.x, r.y, r.r * 0.85f)) hit = true
+        }
+        for (c in propColliders) {
+            if (pushVehicleCircle(v, c.x, c.y, c.r)) hit = true
+        }
+        // Solid vehicle-to-vehicle collision using dual rotated body circles
+        val vOff = vehicleCircleOffset(v.kind)
+        val vRad = vehicleCircleRadius(v.kind)
+        val vCa = cos(v.ang); val vSa = sin(v.ang)
+        for (o in vehicles) {
+            if (o === v) continue
+            val maxReach = v.kind.length * 0.55f + o.kind.length * 0.55f + 16f
+            if (abs(v.x - o.x) > maxReach || abs(v.y - o.y) > maxReach) continue
+            val oOff = vehicleCircleOffset(o.kind)
+            val oRad = vehicleCircleRadius(o.kind)
+            val oCa = cos(o.ang); val oSa = sin(o.ang)
+            val minD = vRad + oRad
+            for (sv in -1..1 step 2) {
+                val vx = v.x + vCa * (vOff * sv)
+                val vy = v.y + vSa * (vOff * sv)
+                for (so in -1..1 step 2) {
+                    val ox = o.x + oCa * (oOff * so)
+                    val oy = o.y + oSa * (oOff * so)
+                    val dx = vx - ox
+                    val dy = vy - oy
+                    if (abs(dx) >= minD || abs(dy) >= minD) continue
+                    val d = hypot(dx, dy)
+                    if (d < minD) {
+                        val nx = if (d > 0.001f) dx / d else 1f
+                        val ny = if (d > 0.001f) dy / d else 0f
+                        val overlap = minD - d
+                        if (o.driver == null) {
+                            v.x += nx * overlap * 0.78f
+                            v.y += ny * overlap * 0.78f
+                            o.x = (o.x - nx * overlap * 0.22f).coerceIn(60f, GameConst.MAP - 60f)
+                            o.y = (o.y - ny * overlap * 0.22f).coerceIn(60f, GameConst.MAP - 60f)
+                        } else {
+                            v.x += nx * overlap
+                            v.y += ny * overlap
+                        }
+                        val vn = v.vx * nx + v.vy * ny
+                        if (vn < 0f) {
+                            v.vx -= nx * vn * 1.08f
+                            v.vy -= ny * vn * 1.08f
+                        }
+                        hit = true
+                    }
+                }
+            }
         }
         for (t in towers) {
             if (pushVehicleRect(v, t.x, t.y, t.w, t.h)) hit = true
@@ -1264,6 +1425,46 @@ class GameEngine(
             if (abs(ry) >= rm) continue
             val rd = hypot(rx, ry)
             if (rd < rm && rd > 0f) { p.x = r.x + rx / rd * rm; p.y = r.y + ry / rd * rm }
+        }
+        for (c in propColliders) {
+            if (p.py >= c.baseY + c.h - 4f) continue
+            val m = pr + c.r
+            val dx = p.x - c.x
+            if (abs(dx) >= m) continue
+            val dy = p.y - c.y
+            if (abs(dy) >= m) continue
+            val d = hypot(dx, dy)
+            if (d < m) {
+                val nx = if (d > 0.001f) dx / d else 1f
+                val ny = if (d > 0.001f) dy / d else 0f
+                p.x = c.x + nx * m
+                p.y = c.y + ny * m
+            }
+        }
+        for (v in vehicles) {
+            if (p.vehicle === v) continue
+            val vMaxReach = v.kind.length * 0.6f + pr + 14f
+            if (abs(p.x - v.x) > vMaxReach || abs(p.y - v.y) > vMaxReach) continue
+            val vGroundY = if (v.cachedTerrainInit) v.cachedGroundY else terrainHeight(v.x, v.y)
+            if (p.py >= vGroundY + 38f) continue
+            val vOff = vehicleCircleOffset(v.kind)
+            val vRad = vehicleCircleRadius(v.kind)
+            val ca = cos(v.ang); val sa = sin(v.ang)
+            val minD = pr + vRad
+            for (sv in -1..1 step 2) {
+                val cx = v.x + ca * (vOff * sv)
+                val cy = v.y + sa * (vOff * sv)
+                val dx = p.x - cx
+                val dy = p.y - cy
+                if (abs(dx) >= minD || abs(dy) >= minD) continue
+                val d = hypot(dx, dy)
+                if (d < minD) {
+                    val nx = if (d > 0.001f) dx / d else 1f
+                    val ny = if (d > 0.001f) dy / d else 0f
+                    p.x = cx + nx * minD
+                    p.y = cy + ny * minD
+                }
+            }
         }
         for (t in towers) {
             if (p.x + pr > t.x && p.x - pr < t.x + t.w && p.y + pr > t.y && p.y - pr < t.y + t.h) {
@@ -1551,8 +1752,11 @@ class GameEngine(
         worldT += dt
 
         if (plane.active) {
-            plane.x += cos(plane.ang) * 290f * dt
-            plane.y += sin(plane.ang) * 290f * dt
+            val pSpeed = if (plane.isDropPlane) 330f else 290f
+            plane.x += cos(plane.ang) * pSpeed * dt
+            plane.y += sin(plane.ang) * pSpeed * dt
+            plane.flightTraveled += pSpeed * dt
+            val planeProg = (plane.flightTraveled / max(1f, plane.flightDist)).coerceIn(0f, 1f)
             // Soft fading white exhaust contrails from both wing-mounted engines
             if (config.graphicsQuality != GraphicsQuality.LOW && Random.nextFloat() < 0.52f) {
                 val ca = cos(plane.ang); val sa = sin(plane.ang)
@@ -1574,12 +1778,30 @@ class GameEngine(
                     }
                 }
             }
-            if (!plane.dropped && hypot(plane.x - plane.dropX, plane.y - plane.dropY) < 90f) {
-                plane.dropped = true
-                drops.add(SupplyDrop(plane.dropX, plane.dropY, plane.z - 25f))
-            }
-            if (hypot(plane.x - GameConst.HALF_MAP, plane.y - GameConst.HALF_MAP) > GameConst.HALF_MAP * 1.72f) {
-                plane.active = false
+            if (plane.isDropPlane) {
+                for (q in players) {
+                    if (q.dead || !q.inPlane) continue
+                    q.x = plane.x
+                    q.y = plane.y
+                    q.py = plane.z - 22f
+                    if (!q.isPlayer && planeProg >= q.dropJumpProgress) {
+                        ejectCombatantFromPlane(q)
+                    } else if (planeProg >= 0.96f) {
+                        ejectCombatantFromPlane(q)
+                    }
+                }
+                if (planeProg >= 1.0f) {
+                    plane.active = false
+                    plane.isDropPlane = false
+                }
+            } else {
+                if (!plane.dropped && hypot(plane.x - plane.dropX, plane.y - plane.dropY) < 90f) {
+                    plane.dropped = true
+                    drops.add(SupplyDrop(plane.dropX, plane.dropY, plane.z - 25f))
+                }
+                if (hypot(plane.x - GameConst.HALF_MAP, plane.y - GameConst.HALF_MAP) > GameConst.HALF_MAP * 1.72f) {
+                    plane.active = false
+                }
             }
         }
 
@@ -1654,25 +1876,18 @@ class GameEngine(
         if (zoneTick >= 1f) {
             zoneTick -= 1f
             for (q in players) {
-                if (!q.dead && hypot(q.x - zone.x, q.y - zone.y) > zone.r) {
+                if (!q.dead && !q.inPlane && hypot(q.x - zone.x, q.y - zone.y) > zone.r) {
                     hurt(q, 2.5f + zone.phaseIndex * 2.8f, null, false, "ZONE")
                 }
             }
         }
 
-        // Supply drop plane
+        // Supply drop plane (strictly 8 straight compass headings)
         if (!plane.active) {
             airdropCd -= dt
             if (airdropCd <= 0f) {
                 airdropCd = 58f
-                val ang = rnd(0f, 6.2832f)
-                val dx = (zone.x + rnd(-0.35f, 0.35f) * zone.r).coerceIn(450f, GameConst.MAP - 450f)
-                val dy = (zone.y + rnd(-0.35f, 0.35f) * zone.r).coerceIn(450f, GameConst.MAP - 450f)
-                plane.active = true; plane.ang = ang
-                plane.dropX = dx; plane.dropY = dy
-                plane.x = dx - cos(ang) * 3400f
-                plane.y = dy - sin(ang) * 3400f
-                plane.z = 440f; plane.dropped = false
+                launchPlane8Way(isDropPlane = false)
                 showBanner("SUPPLY DROP INBOUND")
             }
         }
@@ -1776,7 +1991,49 @@ class GameEngine(
             if (keyDown) p.pitch = max(-0.78f, p.pitch - 1.4f * dt)
 
             val v = p.vehicle
-            if (v != null) {
+            if (p.inPlane) {
+                soundEngine.updateEngineSound(false, 0f, 0)
+                firing = false; sprinting = false; scoped = false
+                p.moveBlend = 0f
+                p.airBlend = 1f
+                if (keySpace) ejectCombatantFromPlane(p)
+            } else if (p.parachuting) {
+                soundEngine.updateEngineSound(false, 0f, 0)
+                firing = false; sprinting = false; scoped = false
+                val ml = hypot(sx, sy)
+                if (ml > 1f) { sx /= ml; sy /= ml }
+                val groundHere = terrainHeight(p.x, p.y)
+                val agl = p.py - groundHere
+                if (!p.parachuteOpen && agl <= 195f) {
+                    p.parachuteOpen = true
+                    soundEngine.playTone(190f, 420f, 0.12f, 0.10f)
+                    showToast("CHUTE OPENED")
+                }
+                val glideSpd = if (p.parachuteOpen) 225f else 295f
+                val fallSpd = if (p.parachuteOpen) 72f else 165f
+                val fwdIn = if (ml < 0.08f) 0.25f else -sy
+                val fx2 = cos(p.ang); val fz2 = sin(p.ang)
+                val mx = fx2 * fwdIn - fz2 * sx
+                val my = fz2 * fwdIn + fx2 * sx
+                p.x = (p.x + mx * glideSpd * dt).coerceIn(60f, GameConst.MAP - 60f)
+                p.y = (p.y + my * glideSpd * dt).coerceIn(60f, GameConst.MAP - 60f)
+                p.py -= fallSpd * dt
+                p.vy = -fallSpd
+                p.moveBlend = 0f
+                p.airBlend = 1f
+                val fl = floorAt(p.x, p.y, p.py)
+                if (p.py <= fl + 2f) {
+                    p.py = fl
+                    p.vy = 0f
+                    p.parachuting = false
+                    p.parachuteOpen = false
+                    p.airBlend = 0f
+                    resolve(p)
+                    burst(p.x, p.y, fl + 4f, 8, 0.72f, 0.65f, 0.50f, 65f, soft = true, grow = 16f)
+                    soundEngine.playFootstep(0f, 0.12f)
+                    showToast("TOUCHDOWN!")
+                }
+            } else if (v != null) {
                 val th = -sy
                 val ts = when {
                     th > 0.08f -> th * v.kind.maxSpeed
@@ -1920,12 +2177,40 @@ class GameEngine(
         val diff = config.diff
         for (i in 1 until players.size) {
             val b = players[i]
-            if (b.dead) continue
+            if (b.dead || b.inPlane) continue
+            if (b.parachuting) {
+                val gHere = terrainHeight(b.x, b.y)
+                if (!b.parachuteOpen && b.py - gHere <= 195f) b.parachuteOpen = true
+                val dxT = b.dropTargetX - b.x
+                val dyT = b.dropTargetY - b.y
+                val dT = hypot(dxT, dyT)
+                val glide = if (b.parachuteOpen) 215f else 280f
+                val fall = if (b.parachuteOpen) 72f else 165f
+                if (dT > 24f) {
+                    val nx = dxT / dT; val ny = dyT / dT
+                    b.x = (b.x + nx * glide * dt).coerceIn(60f, GameConst.MAP - 60f)
+                    b.y = (b.y + ny * glide * dt).coerceIn(60f, GameConst.MAP - 60f)
+                    b.ang = atan2(ny, nx)
+                }
+                b.py -= fall * dt
+                b.airBlend = 1f
+                b.moveBlend = 0f
+                val bfl = floorAt(b.x, b.y, b.py)
+                if (b.py <= bfl + 2f) {
+                    b.py = bfl
+                    b.vy = 0f
+                    b.parachuting = false
+                    b.parachuteOpen = false
+                    b.airBlend = 0f
+                    resolve(b)
+                }
+                continue
+            }
             b.fireCdMs -= dt * 1000f
             var best: Combatant? = null
             var bestD = 460f
             for (o in players) {
-                if (o === b || o.dead) continue
+                if (o === b || o.dead || o.inPlane || o.parachuting) continue
                 val ox = o.x - b.x
                 if (abs(ox) >= bestD) continue
                 val oy = o.y - b.y
@@ -2022,6 +2307,7 @@ class GameEngine(
                     if (q.isPlayer && take > 0) soundEngine.playReloadDone()
                 }
             }
+            if (q.inPlane || q.parachuting) continue
             for (k in pickups.lastIndex downTo 0) {
                 val it = pickups[k]
                 if (abs(q.x - it.x) > 38f || abs(q.y - it.y) > 38f || abs(q.py - it.z) > 30f || hypot(q.x - it.x, q.y - it.y) > q.r + 20f) continue
@@ -2085,7 +2371,7 @@ class GameEngine(
             }
             if (!gone) {
                 for (t in players) {
-                    if (t.dead || t === bu.owner) continue
+                    if (t.dead || t.inPlane || t === bu.owner) continue
                     val hitR = t.r + 7f
                     val tx = bu.x - t.x
                     if (abs(tx) >= hitR) continue
@@ -2125,7 +2411,7 @@ class GameEngine(
                 burst(gr.x, gr.y, gr.z + 14f, 16, 0.35f, 0.32f, 0.30f, 120f)
                 for (gq in players) {
                     val gd = hypot(gq.x - gr.x, gq.y - gr.y)
-                    if (!gq.dead && gd < 215f) {
+                    if (!gq.dead && !gq.inPlane && gd < 215f) {
                         hurt(gq, 115f * (1f - gd / 215f), gr.owner, false, "FRAG")
                     }
                 }
@@ -2265,6 +2551,19 @@ class GameEngine(
             freeCamSpeedIdx = freeCamSpeedIdx,
             result = lastResult,
             showTutorial = showTutorial,
+            inPlane = p.inPlane,
+            parachuting = p.parachuting,
+            parachuteOpen = p.parachuteOpen,
+            altitudeMeters = max(0, ((p.py - terrainHeight(p.x, p.y)) / 3.2f).roundToInt()),
+            planeActive = plane.active,
+            planeIsDrop = plane.isDropPlane,
+            planeStartX = plane.startX,
+            planeStartY = plane.startY,
+            planeEndX = plane.endX,
+            planeEndY = plane.endY,
+            planeX = plane.x,
+            planeY = plane.y,
+            planeAng = plane.ang,
         )
     }
 }

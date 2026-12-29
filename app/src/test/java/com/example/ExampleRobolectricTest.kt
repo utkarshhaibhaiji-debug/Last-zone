@@ -106,4 +106,93 @@ class ExampleRobolectricTest {
             com.example.game.GraphicsQuality.fromKey(null),
         )
     }
+
+    @Test
+    fun `match starts inside 8-way straight plane and ejects to parachute`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = GameEngine(
+            com.example.game.GamePreferences(context),
+            com.example.game.SoundEngine(context),
+        )
+        repeat(16) {
+            engine.startMatch()
+            assertTrue("Plane must be active drop plane", engine.plane.active && engine.plane.isDropPlane)
+            assertTrue("dirIndex must be in 0..7", engine.plane.dirIndex in 0..7)
+            val expectedAng = engine.plane.dirIndex * 0.7853982f
+            assertEquals("Plane angle must match exact 45-degree step", expectedAng, engine.plane.ang, 0.001f)
+            assertTrue("Player must start in plane", engine.player!!.inPlane)
+            assertTrue("All bots must start in plane", engine.players.drop(1).all { it.inPlane })
+        }
+
+        // Plane flies in a strictly straight line
+        val x0 = engine.plane.x
+        val y0 = engine.plane.y
+        val ang = engine.plane.ang
+        repeat(20) { engine.step(0.05f) }
+        val dx = engine.plane.x - x0
+        val dy = engine.plane.y - y0
+        val dist = kotlin.math.hypot(dx, dy)
+        assertTrue("Plane should move forward", dist > 200f)
+        val cross = kotlin.math.abs(dx * kotlin.math.sin(ang) - dy * kotlin.math.cos(ang))
+        assertTrue("Plane path must remain strictly straight (cross=$cross)", cross < 0.5f)
+
+        // Player can jump out and open parachute
+        engine.doJump()
+        assertTrue("Player should leave plane on jump", !engine.player!!.inPlane)
+        assertTrue("Player should be parachuting", engine.player!!.parachuting)
+        assertTrue("Chute starts closed before low altitude", !engine.player!!.parachuteOpen)
+        engine.doJump()
+        assertTrue("Second jump tap opens chute", engine.player!!.parachuteOpen)
+    }
+
+    @Test
+    fun `poles and vehicles block players and vehicles from passing through`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = GameEngine(
+            com.example.game.GamePreferences(context),
+            com.example.game.SoundEngine(context),
+        )
+        engine.startMatch()
+        engine.ejectFromPlane()
+        val p = engine.player!!
+        val gy = com.example.game.terrainHeight(5200f, 6400f)
+        p.parachuting = false
+        p.parachuteOpen = false
+        p.x = 5202f
+        p.y = 6401f
+        p.py = gy
+
+        // Place a solid utility rod/pole right next to player
+        engine.propColliders.clear()
+        engine.propColliders.add(com.example.game.SolidPropCircle(5200f, 6400f, 8.6f, 166f, gy))
+        // Step engine with neutral input -> resolve() runs and pushes player out
+        engine.step(0.016f)
+        val pd = kotlin.math.hypot(p.x - 5200f, p.y - 6400f)
+        assertTrue("Player must be pushed outside pole radius (dist=$pd)", pd >= p.r + 8.6f - 0.1f)
+
+        // Place a vehicle overlapping the same pole and verify resolveVehicle pushes it out
+        val v = engine.vehicles.first()
+        v.driver = p
+        p.vehicle = v
+        v.x = 5204f
+        v.y = 6402f
+        v.speed = 120f
+        engine.step(0.016f)
+        val vd = kotlin.math.hypot(v.x - 5200f, v.y - 6400f)
+        assertTrue("Vehicle must be pushed outside pole radius (dist=$vd)", vd >= v.kind.radius + 8.6f - 1.0f)
+
+        // Verify player cannot pass through a parked vehicle
+        p.vehicle = null
+        v.driver = null
+        v.x = 5600f
+        v.y = 6400f
+        v.ang = 0f
+        v.cachedTerrainInit = false
+        p.x = 5602f
+        p.y = 6401f
+        p.py = com.example.game.terrainHeight(5600f, 6400f)
+        engine.step(0.016f)
+        val pvd = kotlin.math.hypot(p.x - 5600f, p.y - 6400f)
+        assertTrue("Player must be pushed outside vehicle body (dist=$pvd)", pvd > 12f)
+    }
 }

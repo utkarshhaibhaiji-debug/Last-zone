@@ -310,6 +310,12 @@ class Combatant(
     var cachedSlopeAng: Float = 0f
     var cachedGroundPitch: Float = 0f
     var cachedGroundRoll: Float = 0f
+    var inPlane: Boolean = false
+    var parachuting: Boolean = false
+    var parachuteOpen: Boolean = false
+    var dropJumpProgress: Float = 0.5f
+    var dropTargetX: Float = GameConst.HALF_MAP
+    var dropTargetY: Float = GameConst.HALF_MAP
 
     fun currentWeapon(): WeaponDef =
         WEAPONS[if (activeSlot == 1 && slot1 >= 0) slot1 else slot0]
@@ -369,12 +375,28 @@ class SupplyDrop(
     var smokeTimer: Float = 0f
 }
 
+class SolidPropCircle(
+    val x: Float,
+    val y: Float,
+    val r: Float,
+    val h: Float,
+    val baseY: Float,
+)
+
 class CargoPlane {
     var active: Boolean = false
+    var isDropPlane: Boolean = false
     var x: Float = 0f
     var y: Float = 0f
     var z: Float = 440f
     var ang: Float = 0f
+    var dirIndex: Int = 0
+    var startX: Float = 0f
+    var startY: Float = 0f
+    var endX: Float = 0f
+    var endY: Float = 0f
+    var flightDist: Float = 1f
+    var flightTraveled: Float = 0f
     var dropX: Float = 0f
     var dropY: Float = 0f
     var dropped: Boolean = false
@@ -508,4 +530,17 @@ data class GameHudSnapshot(
     val freeCamSpeedIdx: Int = 1,
     val result: MatchResult? = null,
     val showTutorial: Boolean = false,
+    val inPlane: Boolean = false,
+    val parachuting: Boolean = false,
+    val parachuteOpen: Boolean = false,
+    val altitudeMeters: Int = 0,
+    val planeActive: Boolean = false,
+    val planeIsDrop: Boolean = false,
+    val planeStartX: Float = 0f,
+    val planeStartY: Float = 0f,
+    val planeEndX: Float = 0f,
+    val planeEndY: Float = 0f,
+    val planeX: Float = 0f,
+    val planeY: Float = 0f,
+    val planeAng: Float = 0f,
 )

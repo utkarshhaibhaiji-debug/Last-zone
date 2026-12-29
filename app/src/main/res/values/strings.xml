@@ -111,4 +111,10 @@
     <string name="cd_dev_alt_down">Hold to descend camera</string>
     <string name="cd_dev_speed">Cycle free camera flight speed</string>
     <string name="cd_dev_drop_here">Drop player at current camera location</string>
+    <string name="hud_jump_plane">JUMP</string>
+    <string name="hud_open_chute">CHUTE</string>
+    <string name="hud_drop_hint">DROP NOW · 8-WAY FLIGHT</string>
+    <string name="hud_alt_fmt">ALT %1$dm</string>
+    <string name="cd_eject_plane">Jump out of airplane</string>
+    <string name="cd_open_chute">Open parachute</string>
 </resources>

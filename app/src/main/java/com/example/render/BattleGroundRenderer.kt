@@ -592,10 +592,12 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         val p = engine.player ?: return
         val isLob = engine.phase == GamePhase.LOBBY
         val freeCam = !isLob && engine.freeCamEnabled
-        val hideSelf = !isLob && !freeCam && (engine.scoped || engine.config.fpp || p.vehicle != null)
+        val hideSelf = !isLob && !freeCam && (engine.scoped || engine.config.fpp || p.vehicle != null || p.inPlane)
         val baseFov = when {
             isLob -> 54f
             freeCam -> 64f
+            p.inPlane -> 66f
+            p.parachuting -> 64f
             engine.scoped -> p.currentWeapon().scopeFov
             engine.sprinting -> 66f
             p.vehicle != null -> 64f
@@ -645,26 +647,50 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 }
             }
             eye = smoothEye; tgt = smoothTgt
+        } else if (p.inPlane && engine.plane.active) {
+            val pln = engine.plane
+            val fx = cos(p.ang); val fz = sin(p.ang)
+            val cosP = cos(p.pitch)
+            val cb = 310f
+            rawEye[0] = pln.x - fx * cb * cosP
+            rawEye[1] = max(terrainHeight(rawEye[0], pln.y - fz * cb * cosP) + 40f, pln.z + 110f - sin(p.pitch) * 160f)
+            rawEye[2] = pln.y - fz * cb * cosP
+            rawTgt[0] = pln.x + fx * 190f
+            rawTgt[1] = pln.z - 8f + sin(p.pitch) * 260f
+            rawTgt[2] = pln.y + fz * 190f
+            if (!camInit) {
+                smoothEye[0] = rawEye[0]; smoothEye[1] = rawEye[1]; smoothEye[2] = rawEye[2]
+                smoothTgt[0] = rawTgt[0]; smoothTgt[1] = rawTgt[1]; smoothTgt[2] = rawTgt[2]
+                camInit = true
+            } else {
+                val ck = 0.28f
+                for (ci in 0..2) {
+                    smoothEye[ci] += (rawEye[ci] - smoothEye[ci]) * ck
+                    smoothTgt[ci] += (rawTgt[ci] - smoothTgt[ci]) * ck
+                }
+            }
+            eye = smoothEye; tgt = smoothTgt
         } else {
             val a = p.ang
             val fx = cos(a); val fz = sin(a)
             val rx = -fz; val rz = fx
             val sh = if (engine.shake > 0.2f) sin(worldT * 90f) * engine.shake else 0f
             val cb = when {
+                p.parachuting -> 168f
                 p.vehicle != null -> 205f
                 engine.scoped -> -8f
                 engine.config.fpp -> -6f
                 else -> 136f
             }
-            val cr = if (hideSelf) 0f else 19f
+            val cr = if (hideSelf || p.parachuting) 0f else 19f
             val crouchDrop = if (p.crouch) 11f else 0f
-            val cy = (if (p.vehicle != null) 94f else if (hideSelf) 35f else 70f) + p.py - crouchDrop
+            val cy = (if (p.parachuting) 88f else if (p.vehicle != null) 94f else if (hideSelf) 35f else 70f) + p.py - crouchDrop
             rawEye[0] = p.x - fx * cb + rx * cr + sh
             val eyeGround = terrainHeight(rawEye[0], p.y - fz * cb + rz * cr + sh)
             rawEye[1] = max(cy, eyeGround + 16f)
             rawEye[2] = p.y - fz * cb + rz * cr + sh
             rawTgt[0] = p.x + fx * 200f + rx * cr
-            rawTgt[1] = (if (hideSelf) 33f else 28f) + p.py - crouchDrop + sin(p.pitch) * 185f
+            rawTgt[1] = (if (p.parachuting) 24f else if (hideSelf) 33f else 28f) + p.py - crouchDrop + sin(p.pitch) * 185f
             rawTgt[2] = p.y + fz * 200f + rz * cr
             if (!camInit) {
                 smoothEye[0] = rawEye[0]; smoothEye[1] = rawEye[1]; smoothEye[2] = rawEye[2]
@@ -1229,6 +1255,11 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 dt = lastDt,
                 drawSkinnedLod = drawSkinnedLodFn,
             )
+            if (q.parachuting && q.parachuteOpen) {
+                GLES20.glDisable(GLES20.GL_CULL_FACE)
+                draw(meshParachute, q.x, q.py + 44f, q.y, 32f, 30f, 32f, -q.ang, cWhite, 0.96f, tex.camo, 0.12f, 0f)
+                GLES20.glEnable(GLES20.GL_CULL_FACE)
+            }
         }
         activeSkinPlayer = null
 

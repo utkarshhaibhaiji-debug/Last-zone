@@ -356,6 +356,7 @@ fun MinimapCard(hud: GameHudSnapshot, modifier: Modifier = Modifier) {
     }
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f) }
     val conePath = remember { Path() }
+    val planePath = remember { Path() }
     Box(
         modifier = modifier
             .size(118.dp)
@@ -439,6 +440,32 @@ fun MinimapCard(hud: GameHudSnapshot, modifier: Modifier = Modifier) {
                 center = Offset(hud.zoneX * sc, hud.zoneY * sc),
                 style = Stroke(width = 2f * density),
             )
+            // Straight 8-way airplane flight path & live aircraft marker
+            if (hud.planeActive) {
+                val pColor = if (hud.planeIsDrop) Amber else Color(0xFFFFB74D)
+                drawLine(
+                    color = pColor.copy(alpha = 0.85f),
+                    start = Offset(hud.planeStartX * sc, hud.planeStartY * sc),
+                    end = Offset(hud.planeEndX * sc, hud.planeEndY * sc),
+                    strokeWidth = (if (hud.planeIsDrop) 1.8f else 1.2f) * density,
+                    pathEffect = dashEffect,
+                )
+                val px = hud.planeX * sc
+                val py = hud.planeY * sc
+                val ca = cos(hud.planeAng)
+                val sa = sin(hud.planeAng)
+                val nx = -sa
+                val ny = ca
+                val sz = 5.2f * density
+                planePath.reset()
+                planePath.moveTo(px + ca * sz * 1.15f, py + sa * sz * 1.15f)
+                planePath.lineTo(px - ca * sz * 0.65f + nx * sz * 0.95f, py - sa * sz * 0.65f + ny * sz * 0.95f)
+                planePath.lineTo(px - ca * sz * 0.30f, py - sa * sz * 0.30f)
+                planePath.lineTo(px - ca * sz * 0.65f - nx * sz * 0.95f, py - sa * sz * 0.65f - ny * sz * 0.95f)
+                planePath.close()
+                drawPath(planePath, pColor)
+                drawPath(planePath, Color.White, style = Stroke(width = 0.8f * density))
+            }
             // Enemies (nearby or firing)
             for (e in hud.minimapEnemies) {
                 drawCircle(

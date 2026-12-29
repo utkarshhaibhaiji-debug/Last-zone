@@ -245,6 +245,9 @@ internal object StaticPropsEmitter {
             return true
         }
 
+        val colOut = engine.propColliders
+        colOut.clear()
+
         // 1. Crates & oil barrels tucked beside houses (back & west edges, never blocking doors)
         for (hi in engine.houses.indices) {
             val h = engine.houses[hi]
@@ -255,11 +258,16 @@ internal object StaticPropsEmitter {
                 val gy = terrainHeight(bx, bz)
                 emitCrate(cell, box, bx, gy, bz, 22f, 0.14f * (hi % 4))
                 emitCrate(cell, box, bx + 2f, gy + 22f, bz - 1f, 17f, 0.42f, altTone = true)
+                colOut.add(com.example.game.SolidPropCircle(bx, bz, 13f, 39f, gy))
                 val barX = bx - 4f
                 val barZ = bz - 28f
                 if (isClearOfWorld(barX, barZ, 8f)) {
-                    emitBarrel(cell, cyl, barX, terrainHeight(barX, barZ), barZ, colorIdx = hi)
-                    emitBarrel(cell, cyl, barX + 16f, terrainHeight(barX + 16f, barZ - 8f), barZ - 8f, radius = 7.8f, height = 24f, colorIdx = hi + 1)
+                    val bGy1 = terrainHeight(barX, barZ)
+                    val bGy2 = terrainHeight(barX + 16f, barZ - 8f)
+                    emitBarrel(cell, cyl, barX, bGy1, barZ, colorIdx = hi)
+                    emitBarrel(cell, cyl, barX + 16f, bGy2, barZ - 8f, radius = 7.8f, height = 24f, colorIdx = hi + 1)
+                    colOut.add(com.example.game.SolidPropCircle(barX, barZ, 9.0f, 26f, bGy1))
+                    colOut.add(com.example.game.SolidPropCircle(barX + 16f, barZ - 8f, 8.4f, 24f, bGy2))
                 }
             }
             // Alternate rear crate cluster on far back-right corner
@@ -269,8 +277,11 @@ internal object StaticPropsEmitter {
                 if (isClearOfWorld(cx, cz, 12f)) {
                     val cell = cellFor(cx, cz)
                     val gy = terrainHeight(cx, cz)
+                    val bGy = terrainHeight(cx + 26f, cz + 2f)
                     emitCrate(cell, box, cx, gy, cz, 20f, -0.18f, altTone = true)
-                    emitBarrel(cell, cyl, cx + 26f, terrainHeight(cx + 26f, cz + 2f), cz + 2f, colorIdx = hi + 2)
+                    emitBarrel(cell, cyl, cx + 26f, bGy, cz + 2f, colorIdx = hi + 2)
+                    colOut.add(com.example.game.SolidPropCircle(cx, cz, 11.5f, 21f, gy))
+                    colOut.add(com.example.game.SolidPropCircle(cx + 26f, cz + 2f, 9.0f, 26f, bGy))
                 }
             }
         }
@@ -284,8 +295,11 @@ internal object StaticPropsEmitter {
                 val cell = cellFor(sx, sz)
                 val gy = terrainHeight(sx, sz)
                 emitCrate(cell, box, sx, gy, sz, 18f, 0.25f * (hi % 3), altTone = hi % 2 == 0)
+                colOut.add(com.example.game.SolidPropCircle(sx, sz, 10.5f, 19f, gy))
                 if (hi % 2 == 0) {
-                    emitBarrel(cell, cyl, sx + 2f, terrainHeight(sx + 2f, sz + 22f), sz + 22f, radius = 7.6f, height = 23f, colorIdx = hi)
+                    val bGy = terrainHeight(sx + 2f, sz + 22f)
+                    emitBarrel(cell, cyl, sx + 2f, bGy, sz + 22f, radius = 7.6f, height = 23f, colorIdx = hi)
+                    colOut.add(com.example.game.SolidPropCircle(sx + 2f, sz + 22f, 8.2f, 23f, bGy))
                 }
             }
         }
@@ -298,8 +312,11 @@ internal object StaticPropsEmitter {
             if (isClearOfWorld(ox, oz, 10f)) {
                 val cell = cellFor(ox, oz)
                 val gy = terrainHeight(ox, oz)
+                val cGy = terrainHeight(ox + 2f, oz + 24f)
                 emitBarrel(cell, cyl, ox, gy, oz, colorIdx = ci)
-                emitCrate(cell, box, ox + 2f, terrainHeight(ox + 2f, oz + 24f), oz + 24f, 21f, 0.1f * ci)
+                emitCrate(cell, box, ox + 2f, cGy, oz + 24f, 21f, 0.1f * ci)
+                colOut.add(com.example.game.SolidPropCircle(ox, oz, 9.0f, 26f, gy))
+                colOut.add(com.example.game.SolidPropCircle(ox + 2f, oz + 24f, 12.2f, 22f, cGy))
             }
         }
 
@@ -321,7 +338,11 @@ internal object StaticPropsEmitter {
             val sp = wreckSpots[wi]
             val wx = sp[0]; val wz = sp[1]; val wry = sp[2]
             if (isClearOfWorld(wx, wz, 34f, avoidRoads = true)) {
-                emitWreckedCar(cellFor(wx, wz), box, cyl, wx, terrainHeight(wx, wz), wz, wry, wi)
+                val gy = terrainHeight(wx, wz)
+                emitWreckedCar(cellFor(wx, wz), box, cyl, wx, gy, wz, wry, wi)
+                val sa = sin(wry); val ca = cos(wry)
+                colOut.add(com.example.game.SolidPropCircle(wx + sa * 24f, wz + ca * 24f, 23f, 44f, gy))
+                colOut.add(com.example.game.SolidPropCircle(wx - sa * 24f, wz - ca * 24f, 23f, 44f, gy))
             }
         }
 
@@ -341,6 +362,8 @@ internal object StaticPropsEmitter {
                     val gy = terrainHeight(x, z)
                     val cell = cellFor(x, z)
                     emitUtilityPole(cell, box, cyl, x, gy, z, alongX, hasTransformer = (idx % 6 == 2))
+                    // Register solid pole collider so neither characters nor vehicles can pass through rods/poles
+                    colOut.add(com.example.game.SolidPropCircle(x, z, 8.6f, 166f, gy))
                     val wireY = gy + 154f
                     if (prevValid && hypot(x - pxPrev, z - pzPrev) < step * 1.25f) {
                         val sa = if (alongX) 0f else 1f

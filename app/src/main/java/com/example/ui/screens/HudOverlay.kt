@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,6 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -394,52 +397,54 @@ fun HudOverlay(
                 )
             }
         } else {
-            // Bottom-Left: Utility circle buttons
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-            CircleHudButton(
-                label = stringResource(R.string.hud_bag),
-                size = 50.dp,
-                bgColor = TacticalGlass,
-                contentDesc = stringResource(R.string.cd_bag),
-                testTag = "btn_bag",
-                onClick = onOpenBag,
-            )
-            CircleHudButton(
-                label = "${stringResource(R.string.hud_med)}\n${hud.medkits}",
-                size = 50.dp,
-                bgColor = Emerald.copy(alpha = 0.80f),
-                contentDesc = stringResource(R.string.cd_med),
-                testTag = "btn_med",
-                onClick = onUseMed,
-            )
-            CircleHudButton(
-                label = "${stringResource(R.string.hud_frag)}\n${hud.frags}",
-                size = 50.dp,
-                bgColor = Amber.copy(alpha = 0.84f),
-                textColor = OnAmber,
-                contentDesc = stringResource(R.string.cd_frag),
-                testTag = "btn_frag",
-                onClick = onThrowFrag,
-            )
-            if (hud.inVehicle || hud.canEnterVehicle) {
-                CircleHudButton(
-                    label = stringResource(if (hud.inVehicle) R.string.hud_exit else R.string.hud_ride),
-                    size = 54.dp,
-                    bgColor = TacticalBlue.copy(alpha = 0.90f),
-                    contentDesc = stringResource(R.string.cd_vehicle),
-                    testTag = "btn_vehicle",
-                    onClick = onToggleVehicle,
-                )
+            // Bottom-Left: Utility circle buttons (hidden while inside airplane)
+            if (!hud.inPlane && !hud.parachuting) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircleHudButton(
+                        label = stringResource(R.string.hud_bag),
+                        size = 50.dp,
+                        bgColor = TacticalGlass,
+                        contentDesc = stringResource(R.string.cd_bag),
+                        testTag = "btn_bag",
+                        onClick = onOpenBag,
+                    )
+                    CircleHudButton(
+                        label = "${stringResource(R.string.hud_med)}\n${hud.medkits}",
+                        size = 50.dp,
+                        bgColor = Emerald.copy(alpha = 0.80f),
+                        contentDesc = stringResource(R.string.cd_med),
+                        testTag = "btn_med",
+                        onClick = onUseMed,
+                    )
+                    CircleHudButton(
+                        label = "${stringResource(R.string.hud_frag)}\n${hud.frags}",
+                        size = 50.dp,
+                        bgColor = Amber.copy(alpha = 0.84f),
+                        textColor = OnAmber,
+                        contentDesc = stringResource(R.string.cd_frag),
+                        testTag = "btn_frag",
+                        onClick = onThrowFrag,
+                    )
+                    if (hud.inVehicle || hud.canEnterVehicle) {
+                        CircleHudButton(
+                            label = stringResource(if (hud.inVehicle) R.string.hud_exit else R.string.hud_ride),
+                            size = 54.dp,
+                            bgColor = TacticalBlue.copy(alpha = 0.90f),
+                            contentDesc = stringResource(R.string.cd_vehicle),
+                            testTag = "btn_vehicle",
+                            onClick = onToggleVehicle,
+                        )
+                    }
+                }
             }
-        }
 
-        // Bottom-Center: Speedo OR Weapons + Reload bar + Armor/HP bars
+        // Bottom-Center: Plane Jump OR Parachute Alt OR Speedo OR Weapons + Armor/HP bars
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -447,7 +452,86 @@ fun HudOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            if (hud.inVehicle) {
+            if (hud.inPlane) {
+                Surface(
+                    color = TacticalGlass,
+                    shape = RoundedCornerShape(99.dp),
+                    border = BorderStroke(1.dp, Amber.copy(alpha = 0.8f)),
+                ) {
+                    Text(
+                        text = stringResource(R.string.hud_drop_hint),
+                        color = Amber,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                val ejectCd = stringResource(R.string.cd_eject_plane)
+                Button(
+                    onClick = onJump,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Amber,
+                        contentColor = OnAmber,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 36.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .semantics { contentDescription = ejectCd }
+                        .testTag("btn_eject_plane"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.hud_jump_plane),
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        letterSpacing = 2.sp,
+                    )
+                }
+            } else if (hud.parachuting) {
+                Surface(
+                    color = TacticalGlass,
+                    shape = RoundedCornerShape(99.dp),
+                    border = BorderStroke(1.dp, Cyan.copy(alpha = 0.85f)),
+                ) {
+                    Text(
+                        text = stringResource(R.string.hud_alt_fmt, hud.altitudeMeters),
+                        color = Cyan,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                    )
+                }
+                if (!hud.parachuteOpen) {
+                    val chuteCd = stringResource(R.string.cd_open_chute)
+                    Button(
+                        onClick = onJump,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Cyan,
+                            contentColor = OnAmber,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = chuteCd }
+                            .testTag("btn_open_chute"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.hud_open_chute),
+                            fontFamily = RajdhaniFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            letterSpacing = 1.4.sp,
+                        )
+                    }
+                }
+            } else if (hud.inVehicle) {
                 Surface(
                     color = TacticalGlass,
                     shape = RoundedCornerShape(10.dp),
@@ -571,8 +655,8 @@ fun HudOverlay(
             }
         }
 
-        // Bottom-Right: Combat action cluster (hidden when driving)
-        if (!hud.inVehicle) {
+        // Bottom-Right: Combat action cluster (hidden when driving, in plane, or parachuting)
+        if (!hud.inVehicle && !hud.inPlane && !hud.parachuting) {
             val clampedScale = config.hudScale.coerceIn(0.85f, 1.2f)
             Box(
                 modifier = Modifier
@@ -655,7 +739,7 @@ fun HudOverlay(
         } // End normal HUD vs Free-Cam controls
 
         // First-match quick control hints
-        if (hud.showTutorial && !hud.inVehicle && !hud.freeCamEnabled) {
+        if (hud.showTutorial && !hud.inVehicle && !hud.inPlane && !hud.parachuting && !hud.freeCamEnabled) {
             FirstMatchTutorialCard(
                 onDismiss = onDismissTutorial,
                 modifier = Modifier
