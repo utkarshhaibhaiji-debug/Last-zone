@@ -14,6 +14,57 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+internal class FloatBuf(initialCapacity: Int = 512) {
+    var data: FloatArray = FloatArray(initialCapacity.coerceAtLeast(16))
+        private set
+    var size: Int = 0
+        private set
+
+    fun isEmpty(): Boolean = size == 0
+    fun isNotEmpty(): Boolean = size > 0
+
+    private fun ensure(extra: Int) {
+        val need = size + extra
+        if (need <= data.size) return
+        var cap = data.size * 2
+        if (cap < need) cap = need
+        data = data.copyOf(cap)
+    }
+
+    fun add(v: Float) {
+        ensure(1)
+        data[size++] = v
+    }
+
+    fun add8(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, w: Float) {
+        ensure(8)
+        val d = data
+        var s = size
+        d[s++] = x; d[s++] = y; d[s++] = z
+        d[s++] = nx; d[s++] = ny; d[s++] = nz
+        d[s++] = u; d[s++] = w
+        size = s
+    }
+
+    fun add12(
+        x: Float, y: Float, z: Float,
+        nx: Float, ny: Float, nz: Float,
+        u: Float, w: Float,
+        r: Float, g: Float, b: Float, m: Float,
+    ) {
+        ensure(12)
+        val d = data
+        var s = size
+        d[s++] = x; d[s++] = y; d[s++] = z
+        d[s++] = nx; d[s++] = ny; d[s++] = nz
+        d[s++] = u; d[s++] = w
+        d[s++] = r; d[s++] = g; d[s++] = b; d[s++] = m
+        size = s
+    }
+
+    fun toFloatArray(): FloatArray = data.copyOf(size)
+}
+
 internal enum class StaticBucket(
     val metal: Float,
     val rough: Float,
@@ -94,7 +145,7 @@ internal object StaticWorldBatcher {
     private val cHutPad = floatArrayOf(0.38f, 0.35f, 0.29f)
 
     private class BatchBuilder {
-        val lists = Array(StaticBucket.entries.size) { ArrayList<Float>(512) }
+        val lists = Array(StaticBucket.entries.size) { FloatBuf(512) }
 
         fun isEmpty(): Boolean = lists.all { it.isEmpty() }
 
@@ -139,10 +190,7 @@ internal object StaticWorldBatcher {
                     val nl = sqrt(wnx * wnx + wny * wny + wnz * wnz).let { if (it < 0.0001f) 1f else it }
                     wnx /= nl; wny /= nl; wnz /= nl
 
-                    out.add(wx); out.add(wy); out.add(wz)
-                    out.add(wnx); out.add(wny); out.add(wnz)
-                    out.add(u); out.add(v)
-                    out.add(cr); out.add(cg); out.add(cb); out.add(texMix)
+                    out.add12(wx, wy, wz, wnx, wny, wnz, u, v, cr, cg, cb, texMix)
                     i += 8
                 }
             } else {
@@ -170,10 +218,7 @@ internal object StaticWorldBatcher {
                     val nl = sqrt(wnx * wnx + wny * wny + wnz * wnz).let { if (it < 0.0001f) 1f else it }
                     wnx /= nl; wny /= nl; wnz /= nl
 
-                    out.add(wx); out.add(wy); out.add(wz)
-                    out.add(wnx); out.add(wny); out.add(wnz)
-                    out.add(u); out.add(v)
-                    out.add(cr); out.add(cg); out.add(cb); out.add(texMix)
+                    out.add12(wx, wy, wz, wnx, wny, wnz, u, v, cr, cg, cb, texMix)
                     i += 8
                 }
             }
@@ -182,21 +227,21 @@ internal object StaticWorldBatcher {
         fun upload(vboCollector: ArrayList<Int>): StaticMeshSet {
             val arr = arrayOfNulls<GpuMesh>(StaticBucket.entries.size)
             for (bi in lists.indices) {
-                val list = lists[bi]
-                if (list.isNotEmpty()) {
-                    val data = list.toFloatArray()
+                val buf = lists[bi]
+                if (buf.isNotEmpty()) {
+                    val count = buf.size
                     val bb = ByteBuffer
-                        .allocateDirect(data.size * 4)
+                        .allocateDirect(count * 4)
                         .order(ByteOrder.nativeOrder())
                         .asFloatBuffer()
-                        .put(data)
+                        .put(buf.data, 0, count)
                     bb.position(0)
                     val vbos = IntArray(1)
                     GLES20.glGenBuffers(1, vbos, 0)
                     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbos[0])
-                    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, data.size * 4, bb, GLES20.GL_STATIC_DRAW)
+                    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, count * 4, bb, GLES20.GL_STATIC_DRAW)
                     vboCollector.add(vbos[0])
-                    arr[bi] = GpuMesh(vbos[0], data.size / 12, hasVertColor = true)
+                    arr[bi] = GpuMesh(vbos[0], count / 12, hasVertColor = true)
                 }
             }
             return StaticMeshSet(arr)
@@ -592,14 +637,12 @@ internal object StaticWorldBatcher {
         b.emit(StaticBucket.WOOD, box, mx, ridgeY + 1.5f, my, 8.5f, 4.2f, hut.h + overhangZ * 2f + 2f, 0f, cWood, 0.50f)
     }
 
-    private fun pushV(out: ArrayList<Float>, px: Float, py: Float, pz: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float) {
-        out.add(px); out.add(py); out.add(pz)
-        out.add(nx); out.add(ny); out.add(nz)
-        out.add(u); out.add(v)
+    private fun pushV(out: FloatBuf, px: Float, py: Float, pz: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float) {
+        out.add8(px, py, pz, nx, ny, nz, u, v)
     }
 
     private fun buildBoxData(uvScale: Float): FloatArray {
-        val v = ArrayList<Float>(36 * 8)
+        val v = FloatBuf(36 * 8)
         val h = 0.5f
         fun quad(a: FloatArray, b: FloatArray, c: FloatArray, d: FloatArray, n: FloatArray) {
             val pts = arrayOf(a, b, c, a, c, d)
@@ -621,7 +664,7 @@ internal object StaticWorldBatcher {
     }
 
     private fun buildCylData(seg: Int, rb: Float, rt: Float, caps: Boolean, uRep: Float, centered: Boolean): FloatArray {
-        val v = ArrayList<Float>(seg * 12 * 8)
+        val v = FloatBuf(seg * 12 * 8)
         val ny = rb - rt
         val nl = hypot(1f, ny)
         val y0 = if (centered) -0.5f else 0f
@@ -716,7 +759,7 @@ internal object StaticWorldBatcher {
 
     private fun buildBoulderData(): FloatArray {
         val tris = buildIcosphereTris(subdiv = 1)
-        val v = ArrayList<Float>(tris.size * 3 * 8)
+        val v = FloatBuf(tris.size * 3 * 8)
         fun warp(dx: Float, dy: Float, dz: Float): FloatArray {
             val n1 = sin(dx * 3.5f + dy * 2.3f) * cos(dz * 3.1f - dx * 1.7f)
             val n2 = sin(dz * 6.8f - dy * 5.1f) * sin(dx * 6.1f + dz * 4.4f)
@@ -754,7 +797,7 @@ internal object StaticWorldBatcher {
             floatArrayOf(0.08f, -0.04f, -0.24f, 0.34f),
             floatArrayOf(-0.14f, 0.14f, -0.14f, 0.31f),
         )
-        val v = ArrayList<Float>(lobes.size * tris.size * 3 * 8)
+        val v = FloatBuf(lobes.size * tris.size * 3 * 8)
         for (lobe in lobes) {
             val ox = lobe[0]; val oy = lobe[1]; val oz = lobe[2]; val rad = lobe[3]
             for (tri in tris) {
@@ -780,7 +823,7 @@ internal object StaticWorldBatcher {
             floatArrayOf(0.28f, 0.72f, 0.78f, 0.18f),
             floatArrayOf(0.54f, 1.00f, 0.54f, 0.00f),
         )
-        val v = ArrayList<Float>(tiers.size * seg * 9 * 8)
+        val v = FloatBuf(tiers.size * seg * 9 * 8)
         for (tier in tiers) {
             val y0 = tier[0]; val y1 = tier[1]; val rb = tier[2]; val rt = tier[3]
             val h = (y1 - y0).coerceAtLeast(0.01f)
@@ -814,7 +857,7 @@ internal object StaticWorldBatcher {
     }
 
     private fun buildTrunkData(seg: Int): FloatArray {
-        val v = ArrayList<Float>(seg * 12 * 8)
+        val v = FloatBuf(seg * 12 * 8)
         val rings = arrayOf(
             floatArrayOf(0.00f, 1.50f, 0.22f),
             floatArrayOf(0.28f, 1.00f, 0.06f),

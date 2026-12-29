@@ -8,6 +8,7 @@ import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
+import android.opengl.GLES20
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -29,8 +30,8 @@ class GameSurfaceView(
     private val engine: GameEngine,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
-    private val renderer = BattleGroundRenderer(engine)
     private var renderThread: EglRenderThread? = null
+    private var lastStoppedThread: EglRenderThread? = null
 
     private var joyPointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var joyOriginX = 0f
@@ -55,8 +56,15 @@ class GameSurfaceView(
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        stopRenderThread()
-        val thread = EglRenderThread(surface, width, height, renderer)
+        val prev = renderThread?.also { it.requestStop(releaseSurface = false) } ?: lastStoppedThread
+        lastStoppedThread = null
+        val thread = EglRenderThread(
+            surfaceTexture = surface,
+            initialWidth = width,
+            initialHeight = height,
+            renderer = BattleGroundRenderer(engine),
+            previousThread = prev,
+        )
         renderThread = thread
         thread.start()
     }
@@ -66,26 +74,35 @@ class GameSurfaceView(
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        stopRenderThread()
-        return true
+        val thread = renderThread ?: return true
+        renderThread = null
+        if (!thread.isAlive) {
+            return true
+        }
+        // Let the render thread tear down its EGLSurface before releasing the SurfaceTexture
+        // so orientation changes never race or SIGSEGV on a destroyed native window.
+        lastStoppedThread = thread
+        thread.requestStop(releaseSurface = true)
+        return false
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
     override fun onDetachedFromWindow() {
-        stopRenderThread()
-        super.onDetachedFromWindow()
-    }
-
-    private fun stopRenderThread() {
-        val thread = renderThread ?: return
+        val thread = renderThread
         renderThread = null
-        thread.requestStop()
-        try {
-            thread.join(250L)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        if (thread != null) {
+            thread.requestStop(releaseSurface = false)
+            try {
+                thread.join(200L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            if (thread.isAlive) {
+                lastStoppedThread = thread
+            }
         }
+        super.onDetachedFromWindow()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -220,11 +237,13 @@ class GameSurfaceView(
         initialWidth: Int,
         initialHeight: Int,
         private val renderer: BattleGroundRenderer,
+        private val previousThread: EglRenderThread?,
     ) : Thread("BattleGroundGL") {
 
         private val stateLock = Object()
         @Volatile private var running = true
         @Volatile private var paused = false
+        @Volatile private var releaseSurfaceOnExit = false
         private var width = 1
         private var height = 1
         private var sizeDirty = true
@@ -271,28 +290,53 @@ class GameSurfaceView(
             }
         }
 
-        fun requestStop() {
+        fun requestStop(releaseSurface: Boolean) {
             synchronized(stateLock) {
+                if (releaseSurface) releaseSurfaceOnExit = true
                 running = false
                 stateLock.notifyAll()
             }
         }
 
         override fun run() {
-            synchronized(stateLock) {
-                surfaceTexture.setDefaultBufferSize(width, height)
-            }
-            if (!initEgl()) {
-                releaseEgl()
-                return
-            }
-            if (!renderer.initGl()) {
-                releaseEgl()
-                return
-            }
-
-            var contextLostRetries = 0
             try {
+                // Serialize EGL lifecycle off the UI thread so rapid landscape rotations
+                // never overlap two render threads on the same SurfaceTexture/EGL state.
+                if (previousThread != null && previousThread !== currentThread()) {
+                    try {
+                        previousThread.join(4000L)
+                    } catch (_: InterruptedException) {
+                        return
+                    }
+                }
+                if (!running) return
+
+                synchronized(stateLock) {
+                    try {
+                        surfaceTexture.setDefaultBufferSize(width, height)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "setDefaultBufferSize failed", t)
+                    }
+                }
+                if (!initEgl()) {
+                    return
+                }
+                if (!running) return
+
+                val initOk = renderer.initGl()
+                if (!initOk) {
+                    Log.e(TAG, "Renderer initGl returned false; clearing fallback frame")
+                    try {
+                        GLES20.glViewport(0, 0, width, height)
+                        GLES20.glClearColor(0.32f, 0.56f, 0.78f, 1f)
+                        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                        EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+                    } catch (_: Throwable) {
+                    }
+                    return
+                }
+
+                var contextLostRetries = 0
                 while (true) {
                     var w = 1
                     var h = 1
@@ -310,7 +354,11 @@ class GameSurfaceView(
                         }
                     }
                     if (resized) {
-                        surfaceTexture.setDefaultBufferSize(w, h)
+                        try {
+                            surfaceTexture.setDefaultBufferSize(w, h)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Resize setDefaultBufferSize failed", t)
+                        }
                         renderer.onResize(w, h)
                     }
                     renderer.drawFrame()
@@ -322,12 +370,16 @@ class GameSurfaceView(
                             if (contextLostRetries >= 3 || !running) break
                             contextLostRetries++
                             sleep(60L)
+                            if (!running) break
                             if (!initEgl() || !renderer.initGl()) {
                                 Log.e(TAG, "EGL context recovery failed")
                                 break
                             }
                             synchronized(stateLock) { sizeDirty = true }
                             continue
+                        } else if (err == EGL14.EGL_BAD_SURFACE || err == EGL14.EGL_BAD_NATIVE_WINDOW) {
+                            Log.w(TAG, "EGL surface invalid (err=0x${err.toString(16)}), exiting render loop")
+                            break
                         }
                     } else if (contextLostRetries > 0) {
                         contextLostRetries = 0
@@ -336,9 +388,59 @@ class GameSurfaceView(
                 }
             } catch (_: InterruptedException) {
                 // Clean exit
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unhandled render loop error", t)
             } finally {
                 releaseEgl()
+                if (releaseSurfaceOnExit) {
+                    try {
+                        surfaceTexture.release()
+                    } catch (_: Throwable) {
+                    }
+                }
             }
+        }
+
+        private fun chooseConfig(): EGLConfig? {
+            val attempts = arrayOf(
+                intArrayOf(
+                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                    EGL14.EGL_RED_SIZE, 8,
+                    EGL14.EGL_GREEN_SIZE, 8,
+                    EGL14.EGL_BLUE_SIZE, 8,
+                    EGL14.EGL_ALPHA_SIZE, 8,
+                    EGL14.EGL_DEPTH_SIZE, 16,
+                    EGL14.EGL_NONE,
+                ),
+                intArrayOf(
+                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                    EGL14.EGL_RED_SIZE, 8,
+                    EGL14.EGL_GREEN_SIZE, 8,
+                    EGL14.EGL_BLUE_SIZE, 8,
+                    EGL14.EGL_DEPTH_SIZE, 16,
+                    EGL14.EGL_NONE,
+                ),
+                intArrayOf(
+                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                    EGL14.EGL_RED_SIZE, 5,
+                    EGL14.EGL_GREEN_SIZE, 6,
+                    EGL14.EGL_BLUE_SIZE, 5,
+                    EGL14.EGL_DEPTH_SIZE, 16,
+                    EGL14.EGL_NONE,
+                ),
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            for (attribs in attempts) {
+                numConfigs[0] = 0
+                configs[0] = null
+                if (EGL14.eglChooseConfig(eglDisplay, attribs, 0, configs, 0, 1, numConfigs, 0) &&
+                    numConfigs[0] > 0 && configs[0] != null
+                ) {
+                    return configs[0]
+                }
+            }
+            return null
         }
 
         private fun initEgl(): Boolean {
@@ -350,40 +452,28 @@ class GameSurfaceView(
             val version = IntArray(2)
             if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
                 Log.e(TAG, "eglInitialize failed")
+                eglDisplay = EGL14.EGL_NO_DISPLAY
                 return false
             }
-            val configAttribs = intArrayOf(
-                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                EGL14.EGL_RED_SIZE, 8,
-                EGL14.EGL_GREEN_SIZE, 8,
-                EGL14.EGL_BLUE_SIZE, 8,
-                EGL14.EGL_ALPHA_SIZE, 8,
-                EGL14.EGL_DEPTH_SIZE, 16,
-                EGL14.EGL_NONE,
-            )
-            val configs = arrayOfNulls<EGLConfig>(1)
-            val numConfigs = IntArray(1)
-            if (!EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0) ||
-                numConfigs[0] <= 0 || configs[0] == null
-            ) {
-                Log.e(TAG, "eglChooseConfig failed")
+            val config = chooseConfig()
+            if (config == null) {
+                Log.e(TAG, "eglChooseConfig failed for all fallback configs")
                 return false
             }
-            val config = configs[0]!!
             val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
             eglContext = EGL14.eglCreateContext(eglDisplay, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
             if (eglContext === EGL14.EGL_NO_CONTEXT) {
-                Log.e(TAG, "eglCreateContext failed")
+                Log.e(TAG, "eglCreateContext failed (err=0x${EGL14.eglGetError().toString(16)})")
                 return false
             }
             val surfAttribs = intArrayOf(EGL14.EGL_NONE)
             eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, config, surfaceTexture, surfAttribs, 0)
             if (eglSurface === EGL14.EGL_NO_SURFACE) {
-                Log.e(TAG, "eglCreateWindowSurface failed")
+                Log.e(TAG, "eglCreateWindowSurface failed (err=0x${EGL14.eglGetError().toString(16)})")
                 return false
             }
             if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
-                Log.e(TAG, "eglMakeCurrent failed")
+                Log.e(TAG, "eglMakeCurrent failed (err=0x${EGL14.eglGetError().toString(16)})")
                 return false
             }
             EGL14.eglSwapInterval(eglDisplay, 1)
@@ -391,18 +481,22 @@ class GameSurfaceView(
         }
 
         private fun releaseEgl() {
-            if (eglDisplay !== EGL14.EGL_NO_DISPLAY) {
-                EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-                if (eglSurface !== EGL14.EGL_NO_SURFACE) {
-                    EGL14.eglDestroySurface(eglDisplay, eglSurface)
-                    eglSurface = EGL14.EGL_NO_SURFACE
+            try {
+                if (eglDisplay !== EGL14.EGL_NO_DISPLAY) {
+                    EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                    if (eglSurface !== EGL14.EGL_NO_SURFACE) {
+                        EGL14.eglDestroySurface(eglDisplay, eglSurface)
+                        eglSurface = EGL14.EGL_NO_SURFACE
+                    }
+                    if (eglContext !== EGL14.EGL_NO_CONTEXT) {
+                        EGL14.eglDestroyContext(eglDisplay, eglContext)
+                        eglContext = EGL14.EGL_NO_CONTEXT
+                    }
+                    EGL14.eglTerminate(eglDisplay)
+                    eglDisplay = EGL14.EGL_NO_DISPLAY
                 }
-                if (eglContext !== EGL14.EGL_NO_CONTEXT) {
-                    EGL14.eglDestroyContext(eglDisplay, eglContext)
-                    eglContext = EGL14.EGL_NO_CONTEXT
-                }
-                EGL14.eglTerminate(eglDisplay)
-                eglDisplay = EGL14.EGL_NO_DISPLAY
+            } catch (t: Throwable) {
+                Log.w(TAG, "releaseEgl failed", t)
             }
         }
 

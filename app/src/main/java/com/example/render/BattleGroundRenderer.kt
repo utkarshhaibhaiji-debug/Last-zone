@@ -241,13 +241,15 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             GLES20.glUniformMatrix4fv(uM, 1, false, skinModelMat, 0)
             GLES20.glUniformMatrix3fv(uNMat, 1, false, skinNormalMat, 0)
             GLES20.glUniform1f(uVsSkinMode, 1f)
-            GLES20.glUniform4fv(uDqR, SkeletonBones.COUNT, skel.skinReal, 0)
-            GLES20.glUniform4fv(uDqD, SkeletonBones.COUNT, skel.skinDual, 0)
-            GLES20.glEnableVertexAttribArray(aBone)
-            GLES20.glEnableVertexAttribArray(aWeight)
+            if (uDqR >= 0) GLES20.glUniform4fv(uDqR, SkeletonBones.COUNT, skel.skinReal, 0)
+            if (uDqD >= 0) GLES20.glUniform4fv(uDqD, SkeletonBones.COUNT, skel.skinDual, 0)
+            if (aBone >= 0) GLES20.glEnableVertexAttribArray(aBone)
+            if (aWeight >= 0) GLES20.glEnableVertexAttribArray(aWeight)
             if (lastHasVCol != 0) {
-                GLES20.glDisableVertexAttribArray(aVCol)
-                GLES20.glVertexAttrib4f(aVCol, 1f, 1f, 1f, 1f)
+                if (aVCol >= 0) {
+                    GLES20.glDisableVertexAttribArray(aVCol)
+                    GLES20.glVertexAttrib4f(aVCol, 1f, 1f, 1f, 1f)
+                }
                 lastHasVCol = 0
             }
 
@@ -266,11 +268,11 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 GLES20.glUniform1f(uCoat, mat.coat)
                 GLES20.glUniform3f(uMatFx, mat.sss, mat.aniso, mat.rim)
                 GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, sMesh.vbo)
-                GLES20.glVertexAttribPointer(aP, 3, GLES20.GL_FLOAT, false, 48, 0)
-                GLES20.glVertexAttribPointer(aN, 3, GLES20.GL_FLOAT, false, 48, 12)
-                GLES20.glVertexAttribPointer(aUV, 2, GLES20.GL_FLOAT, false, 48, 24)
-                GLES20.glVertexAttribPointer(aBone, 2, GLES20.GL_FLOAT, false, 48, 32)
-                GLES20.glVertexAttribPointer(aWeight, 2, GLES20.GL_FLOAT, false, 48, 40)
+                if (aP >= 0) GLES20.glVertexAttribPointer(aP, 3, GLES20.GL_FLOAT, false, 48, 0)
+                if (aN >= 0) GLES20.glVertexAttribPointer(aN, 3, GLES20.GL_FLOAT, false, 48, 12)
+                if (aUV >= 0) GLES20.glVertexAttribPointer(aUV, 2, GLES20.GL_FLOAT, false, 48, 24)
+                if (aBone >= 0) GLES20.glVertexAttribPointer(aBone, 2, GLES20.GL_FLOAT, false, 48, 32)
+                if (aWeight >= 0) GLES20.glVertexAttribPointer(aWeight, 2, GLES20.GL_FLOAT, false, 48, 40)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, sMesh.vertexCount)
             }
 
@@ -278,10 +280,14 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             drawPartSkinned(lod.pantsAndBoots, colPants, textures.camo, matPants)
             drawPartSkinned(lod.skinParts, colSkin, textures.stucco, matSkin)
 
-            GLES20.glDisableVertexAttribArray(aBone)
-            GLES20.glDisableVertexAttribArray(aWeight)
-            GLES20.glVertexAttrib2f(aBone, 0f, 0f)
-            GLES20.glVertexAttrib2f(aWeight, 1f, 0f)
+            if (aBone >= 0) {
+                GLES20.glDisableVertexAttribArray(aBone)
+                GLES20.glVertexAttrib2f(aBone, 0f, 0f)
+            }
+            if (aWeight >= 0) {
+                GLES20.glDisableVertexAttribArray(aWeight)
+                GLES20.glVertexAttrib2f(aWeight, 1f, 0f)
+            }
             GLES20.glUniform1f(uVsSkinMode, 0f)
             lastVbo = -1
         }
@@ -327,7 +333,12 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             initialized = false
             GLES20.glClearColor(0.48f, 0.72f, 0.94f, 1f)
             skyProg = linkProgram(SKY_VS, SKY_FS)
-            worldProg = linkProgram(WORLD_VS, WORLD_FS)
+            worldProg = try {
+                linkProgram(WORLD_VS, WORLD_FS)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Primary world shader failed, falling back to simple shader", t)
+                linkProgram(WORLD_SIMPLE_VS, WORLD_SIMPLE_FS)
+            }
 
             skyAP = GLES20.glGetAttribLocation(skyProg, "p")
             skyUVp = GLES20.glGetUniformLocation(skyProg, "vp")
@@ -361,8 +372,12 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             uWaveMode = GLES20.glGetUniformLocation(worldProg, "uWaveMode")
             uVsWaveMode = GLES20.glGetUniformLocation(worldProg, "uVsWaveMode")
             uVsSkinMode = GLES20.glGetUniformLocation(worldProg, "uVsSkinMode")
-            uDqR = GLES20.glGetUniformLocation(worldProg, "uDqR[0]")
-            uDqD = GLES20.glGetUniformLocation(worldProg, "uDqD[0]")
+            uDqR = GLES20.glGetUniformLocation(worldProg, "uDqR[0]").let {
+                if (it >= 0) it else GLES20.glGetUniformLocation(worldProg, "uDqR")
+            }
+            uDqD = GLES20.glGetUniformLocation(worldProg, "uDqD[0]").let {
+                if (it >= 0) it else GLES20.glGetUniformLocation(worldProg, "uDqD")
+            }
             uMapSize = GLES20.glGetUniformLocation(worldProg, "uMapSize")
 
             val giIds = IntArray(1)
@@ -551,13 +566,17 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         System.arraycopy(vpMat, 0, engine.lastVp, 0, 16)
 
         GLES20.glUseProgram(worldProg)
-        GLES20.glEnableVertexAttribArray(aP)
-        GLES20.glEnableVertexAttribArray(aN)
-        GLES20.glEnableVertexAttribArray(aUV)
-        GLES20.glDisableVertexAttribArray(aBone)
-        GLES20.glDisableVertexAttribArray(aWeight)
-        GLES20.glVertexAttrib2f(aBone, 0f, 0f)
-        GLES20.glVertexAttrib2f(aWeight, 1f, 0f)
+        if (aP >= 0) GLES20.glEnableVertexAttribArray(aP)
+        if (aN >= 0) GLES20.glEnableVertexAttribArray(aN)
+        if (aUV >= 0) GLES20.glEnableVertexAttribArray(aUV)
+        if (aBone >= 0) {
+            GLES20.glDisableVertexAttribArray(aBone)
+            GLES20.glVertexAttrib2f(aBone, 0f, 0f)
+        }
+        if (aWeight >= 0) {
+            GLES20.glDisableVertexAttribArray(aWeight)
+            GLES20.glVertexAttrib2f(aWeight, 1f, 0f)
+        }
         rebuildGiTextureIfNeeded()
         val worldStatic = rebuildStaticWorldIfNeeded()
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMat, 0)
@@ -915,19 +934,21 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         GLES20.glUniformMatrix4fv(skyUVp, 1, false, skyVpMat, 0)
         GLES20.glUniform3f(skyUSun, sunX, sunY, sunZ)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, meshSky.vbo)
-        GLES20.glEnableVertexAttribArray(skyAP)
-        GLES20.glVertexAttribPointer(skyAP, 3, GLES20.GL_FLOAT, false, 32, 0)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, meshSky.vertexCount)
-        GLES20.glDisableVertexAttribArray(skyAP)
+        if (skyAP >= 0) {
+            GLES20.glEnableVertexAttribArray(skyAP)
+            GLES20.glVertexAttribPointer(skyAP, 3, GLES20.GL_FLOAT, false, 32, 0)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, meshSky.vertexCount)
+            GLES20.glDisableVertexAttribArray(skyAP)
+        }
 
         // Restore world program for clouds, transparent beams, bullets, particles, zone, and FPP viewmodel
         GLES20.glDepthFunc(GLES20.GL_LESS)
         GLES20.glDepthMask(true)
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glUseProgram(worldProg)
-        GLES20.glEnableVertexAttribArray(aP)
-        GLES20.glEnableVertexAttribArray(aN)
-        GLES20.glEnableVertexAttribArray(aUV)
+        if (aP >= 0) GLES20.glEnableVertexAttribArray(aP)
+        if (aN >= 0) GLES20.glEnableVertexAttribArray(aN)
+        if (aUV >= 0) GLES20.glEnableVertexAttribArray(aUV)
         lastVbo = -1
         lastHasVCol = -1
         GLES20.glUniform3f(uMatFx, 0f, 0f, 0f)
@@ -1099,24 +1120,26 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             lastTex = textureId
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
         }
-        val useVCol = if (mesh.hasVertColor) 1 else 0
+        val useVCol = if (mesh.hasVertColor && aVCol >= 0) 1 else 0
         if (lastHasVCol != useVCol) {
             lastHasVCol = useVCol
-            if (useVCol == 1) {
-                GLES20.glEnableVertexAttribArray(aVCol)
-            } else {
-                GLES20.glDisableVertexAttribArray(aVCol)
-                GLES20.glVertexAttrib4f(aVCol, 1f, 1f, 1f, 1f)
+            if (aVCol >= 0) {
+                if (useVCol == 1) {
+                    GLES20.glEnableVertexAttribArray(aVCol)
+                } else {
+                    GLES20.glDisableVertexAttribArray(aVCol)
+                    GLES20.glVertexAttrib4f(aVCol, 1f, 1f, 1f, 1f)
+                }
             }
         }
         if (lastVbo != mesh.vbo) {
             lastVbo = mesh.vbo
             val stride = if (mesh.hasVertColor) 48 else 32
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mesh.vbo)
-            GLES20.glVertexAttribPointer(aP, 3, GLES20.GL_FLOAT, false, stride, 0)
-            GLES20.glVertexAttribPointer(aN, 3, GLES20.GL_FLOAT, false, stride, 12)
-            GLES20.glVertexAttribPointer(aUV, 2, GLES20.GL_FLOAT, false, stride, 24)
-            if (mesh.hasVertColor) {
+            if (aP >= 0) GLES20.glVertexAttribPointer(aP, 3, GLES20.GL_FLOAT, false, stride, 0)
+            if (aN >= 0) GLES20.glVertexAttribPointer(aN, 3, GLES20.GL_FLOAT, false, stride, 12)
+            if (aUV >= 0) GLES20.glVertexAttribPointer(aUV, 2, GLES20.GL_FLOAT, false, stride, 24)
+            if (mesh.hasVertColor && aVCol >= 0) {
                 GLES20.glVertexAttribPointer(aVCol, 4, GLES20.GL_FLOAT, false, 48, 32)
             }
         }
@@ -1181,13 +1204,22 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
     private fun linkProgram(vs: String, fs: String): Int {
         val vShader = compileShader(GLES20.GL_VERTEX_SHADER, vs)
-        val fShader = compileShader(GLES20.GL_FRAGMENT_SHADER, fs)
+        val fShader = try {
+            compileShader(GLES20.GL_FRAGMENT_SHADER, fs)
+        } catch (t: Throwable) {
+            GLES20.glDeleteShader(vShader)
+            throw t
+        }
         val prog = GLES20.glCreateProgram()
         GLES20.glAttachShader(prog, vShader)
         GLES20.glAttachShader(prog, fShader)
         GLES20.glLinkProgram(prog)
         val status = IntArray(1)
         GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, status, 0)
+        GLES20.glDetachShader(prog, vShader)
+        GLES20.glDetachShader(prog, fShader)
+        GLES20.glDeleteShader(vShader)
+        GLES20.glDeleteShader(fShader)
         if (status[0] == 0) {
             val log = GLES20.glGetProgramInfoLog(prog)
             GLES20.glDeleteProgram(prog)
@@ -1210,22 +1242,24 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         return s
     }
 
-    private fun uploadMesh(data: FloatArray): GpuMesh {
+    private fun uploadMesh(data: FloatArray, count: Int = data.size): GpuMesh {
         val bb: FloatBuffer = ByteBuffer
-            .allocateDirect(data.size * 4)
+            .allocateDirect(count * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()
-            .put(data)
+            .put(data, 0, count)
         bb.position(0)
         val vbos = IntArray(1)
         GLES20.glGenBuffers(1, vbos, 0)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbos[0])
-        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, data.size * 4, bb, GLES20.GL_STATIC_DRAW)
-        return GpuMesh(vbos[0], data.size / 8)
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, count * 4, bb, GLES20.GL_STATIC_DRAW)
+        return GpuMesh(vbos[0], count / 8)
     }
 
+    private fun uploadMesh(buf: FloatBuf): GpuMesh = uploadMesh(buf.data, buf.size)
+
     private fun makeBox(uvScale: Float): GpuMesh {
-        val v = ArrayList<Float>(36 * 8)
+        val v = FloatBuf(36 * 8)
         val h = 0.5f
         fun quad(a: FloatArray, b: FloatArray, c: FloatArray, d: FloatArray, n: FloatArray) {
             val pts = arrayOf(a, b, c, a, c, d)
@@ -1234,9 +1268,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 floatArrayOf(0f, 0f), floatArrayOf(uvScale, uvScale), floatArrayOf(0f, uvScale),
             )
             for (i in 0 until 6) {
-                v.add(pts[i][0]); v.add(pts[i][1]); v.add(pts[i][2])
-                v.add(n[0]); v.add(n[1]); v.add(n[2])
-                v.add(uvs[i][0]); v.add(uvs[i][1])
+                v.add8(pts[i][0], pts[i][1], pts[i][2], n[0], n[1], n[2], uvs[i][0], uvs[i][1])
             }
         }
         quad(floatArrayOf(-h, -h, h), floatArrayOf(h, -h, h), floatArrayOf(h, h, h), floatArrayOf(-h, h, h), floatArrayOf(0f, 0f, 1f))
@@ -1245,7 +1277,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         quad(floatArrayOf(-h, -h, -h), floatArrayOf(-h, -h, h), floatArrayOf(-h, h, h), floatArrayOf(-h, h, -h), floatArrayOf(-1f, 0f, 0f))
         quad(floatArrayOf(-h, h, h), floatArrayOf(h, h, h), floatArrayOf(h, h, -h), floatArrayOf(-h, h, -h), floatArrayOf(0f, 1f, 0f))
         quad(floatArrayOf(-h, -h, -h), floatArrayOf(h, -h, -h), floatArrayOf(h, -h, h), floatArrayOf(-h, -h, h), floatArrayOf(0f, -1f, 0f))
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
@@ -1334,15 +1366,13 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         out[0] = nx / len; out[1] = ny / len; out[2] = nz / len
     }
 
-    private fun pushTerrainVert(v: ArrayList<Float>, x: Float, z: Float, yOff: Float, u: Float, w: Float, nTmp: FloatArray) {
+    private fun pushTerrainVert(v: FloatBuf, x: Float, z: Float, yOff: Float, u: Float, w: Float, nTmp: FloatArray) {
         terrainNormal(x, z, 36f, nTmp)
-        v.add(x); v.add(terrainHeight(x, z) + yOff); v.add(z)
-        v.add(nTmp[0]); v.add(nTmp[1]); v.add(nTmp[2])
-        v.add(u); v.add(w)
+        v.add8(x, terrainHeight(x, z) + yOff, z, nTmp[0], nTmp[1], nTmp[2], u, w)
     }
 
     private fun addRoadStripX(
-        v: ArrayList<Float>,
+        v: FloatBuf,
         zCenter: Float,
         halfW: Float,
         yOff: Float,
@@ -1378,7 +1408,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     }
 
     private fun addRoadStripZ(
-        v: ArrayList<Float>,
+        v: FloatBuf,
         xCenter: Float,
         halfW: Float,
         yOff: Float,
@@ -1413,7 +1443,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     }
 
     private fun addTerrainDisc(
-        v: ArrayList<Float>,
+        v: FloatBuf,
         cx: Float,
         cz: Float,
         radius: Float,
@@ -1452,7 +1482,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     }
 
     private fun makeRoadConcreteMesh(): GpuMesh {
-        val v = ArrayList<Float>(10000 * 8)
+        val v = FloatBuf(10000 * 8)
         val nTmp = FloatArray(3)
         val map = GameConst.MAP
         val roadY = GameConst.ROAD_EW_Y
@@ -1463,11 +1493,11 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         addRoadStripX(v, roadY, 77f, yOff, 220f, map - 220f, 96f, uv, 2, nTmp)
         addRoadStripZ(v, bikX, 77f, yOff, 220f, map - 220f, 96f, uv, 2, nTmp)
         addRoadStripZ(v, gorX, 63f, yOff, 220f, map - 220f, 96f, uv, 2, nTmp)
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     private fun makeRoadAsphaltMesh(): GpuMesh {
-        val v = ArrayList<Float>(14000 * 8)
+        val v = FloatBuf(14000 * 8)
         val nTmp = FloatArray(3)
         val map = GameConst.MAP
         val roadY = GameConst.ROAD_EW_Y
@@ -1480,11 +1510,11 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         addRoadStripZ(v, gorX, 52f, yOff, 220f, map - 220f, 96f, uv, 2, nTmp)
         addTerrainDisc(v, bikX, roadY, 160f, yOff + 0.12f, 3, 22, uv, nTmp)
         addTerrainDisc(v, gorX, roadY, 118f, yOff + 0.10f, 3, 18, uv, nTmp)
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     private fun makeRoadLinesMesh(): GpuMesh {
-        val v = ArrayList<Float>(7000 * 8)
+        val v = FloatBuf(7000 * 8)
         val nTmp = FloatArray(3)
         val map = GameConst.MAP
         val roadY = GameConst.ROAD_EW_Y
@@ -1507,7 +1537,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         }
         addTerrainDisc(v, bikX, roadY, 52f, yOff + 0.08f, 2, 16, uv, nTmp)
         addTerrainDisc(v, gorX, roadY, 34f, yOff + 0.08f, 2, 14, uv, nTmp)
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     private fun grassHash(seed: Int): Int {
@@ -1537,8 +1567,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val zMin = czIdx * grassChunkSpan
             for (cxIdx in 0 until grassGrid) {
                 val xMin = cxIdx * grassChunkSpan
-                val lush = ArrayList<Float>(tuftsPerChunk * 9 * 8)
-                val dry = ArrayList<Float>(tuftsPerChunk * 4 * 8)
+                val lush = FloatBuf(tuftsPerChunk * 9 * 8)
+                val dry = FloatBuf(tuftsPerChunk * 4 * 8)
 
                 for (i in 0 until tuftsPerChunk) {
                     val baseSeed = (czIdx * 997 + cxIdx * 131) * 4096 + i * 17
@@ -1591,32 +1621,27 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
                         // Slight sink below ground so blades never float on curved slopes
                         val yBase = gy - 1.5f
-                        target.add(gx - tx * halfW); target.add(yBase); target.add(gz - tz * halfW)
-                        target.add(nx); target.add(ny); target.add(nz); target.add(0f); target.add(0f)
-
-                        target.add(gx + tx * halfW); target.add(yBase); target.add(gz + tz * halfW)
-                        target.add(nx); target.add(ny); target.add(nz); target.add(1f); target.add(0f)
-
-                        target.add(gx + lx * lean); target.add(gy + bladeH); target.add(gz + lz * lean)
-                        target.add(nx); target.add(ny); target.add(nz); target.add(0.5f); target.add(1f)
+                        target.add8(gx - tx * halfW, yBase, gz - tz * halfW, nx, ny, nz, 0f, 0f)
+                        target.add8(gx + tx * halfW, yBase, gz + tz * halfW, nx, ny, nz, 1f, 0f)
+                        target.add8(gx + lx * lean, gy + bladeH, gz + lz * lean, nx, ny, nz, 0.5f, 1f)
                     }
                 }
 
                 val ci = czIdx * grassGrid + cxIdx
-                grassLushChunks[ci] = if (lush.isNotEmpty()) uploadMesh(lush.toFloatArray()) else null
-                grassDryChunks[ci] = if (dry.isNotEmpty()) uploadMesh(dry.toFloatArray()) else null
+                grassLushChunks[ci] = if (lush.isNotEmpty()) uploadMesh(lush) else null
+                grassDryChunks[ci] = if (dry.isNotEmpty()) uploadMesh(dry) else null
             }
         }
     }
 
     private fun makeCyl(seg: Int, rb: Float, rt: Float, caps: Boolean, uRep: Float, centered: Boolean = false): GpuMesh {
-        val v = ArrayList<Float>()
+        val v = FloatBuf(seg * 12 * 8)
         val ny = rb - rt
         val nl = hypot(1f, ny)
         val y0 = if (centered) -0.5f else 0f
         val y1 = if (centered) 0.5f else 1f
         fun push(x: Float, y: Float, z: Float, nx: Float, ny2: Float, nz: Float, u: Float, w: Float) {
-            v.add(x); v.add(y); v.add(z); v.add(nx); v.add(ny2); v.add(nz); v.add(u); v.add(w)
+            v.add8(x, y, z, nx, ny2, nz, u, w)
         }
         for (i in 0 until seg) {
             val a0 = i.toFloat() / seg * 6.2832f
@@ -1625,14 +1650,12 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val c1 = cos(a1); val s1 = sin(a1)
             val u0 = i.toFloat() / seg * uRep
             val u1 = (i + 1).toFloat() / seg * uRep
-            val p0 = floatArrayOf(c1 * rb, y0, s1 * rb, c1 / nl, ny / nl, s1 / nl, u1, 0f)
-            val p1 = floatArrayOf(c0 * rb, y0, s0 * rb, c0 / nl, ny / nl, s0 / nl, u0, 0f)
-            val p2 = floatArrayOf(c0 * rt, y1, s0 * rt, c0 / nl, ny / nl, s0 / nl, u0, 1f)
-            val p3 = floatArrayOf(c1 * rt, y1, s1 * rt, c1 / nl, ny / nl, s1 / nl, u1, 1f)
-            val verts = arrayOf(p0, p1, p2, p0, p2, p3)
-            for (arr in verts) {
-                for (f in arr) v.add(f)
-            }
+            push(c1 * rb, y0, s1 * rb, c1 / nl, ny / nl, s1 / nl, u1, 0f)
+            push(c0 * rb, y0, s0 * rb, c0 / nl, ny / nl, s0 / nl, u0, 0f)
+            push(c0 * rt, y1, s0 * rt, c0 / nl, ny / nl, s0 / nl, u0, 1f)
+            push(c1 * rb, y0, s1 * rb, c1 / nl, ny / nl, s1 / nl, u1, 0f)
+            push(c0 * rt, y1, s0 * rt, c0 / nl, ny / nl, s0 / nl, u0, 1f)
+            push(c1 * rt, y1, s1 * rt, c1 / nl, ny / nl, s1 / nl, u1, 1f)
             if (caps && rt > 0f) {
                 push(0f, y1, 0f, 0f, 1f, 0f, 0.5f, 0.5f)
                 push(c1 * rt, y1, s1 * rt, 0f, 1f, 0f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
@@ -1644,7 +1667,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 push(c1 * rb, y0, s1 * rb, 0f, -1f, 0f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
             }
         }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
@@ -1652,10 +1675,10 @@ class BattleGroundRenderer(private val engine: GameEngine) {
      * so vehicle tires, alloy rims, and round lamps render genuinely rounded without axis pre-rotation.
      */
     private fun makeWheelMesh(seg: Int, radius: Float, width: Float, uRep: Float = 1f): GpuMesh {
-        val v = ArrayList<Float>(seg * 12 * 8)
+        val v = FloatBuf(seg * 12 * 8)
         val hz = width * 0.5f
         fun push(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, w: Float) {
-            v.add(x); v.add(y); v.add(z); v.add(nx); v.add(ny); v.add(nz); v.add(u); v.add(w)
+            v.add8(x, y, z, nx, ny, nz, u, w)
         }
         for (i in 0 until seg) {
             val a0 = i.toFloat() / seg * 6.2831855f
@@ -1682,18 +1705,16 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             push(x1, y1, -hz, 0f, 0f, -1f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
             push(x0, y0, -hz, 0f, 0f, -1f, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f)
         }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     private fun pushVert(
-        out: ArrayList<Float>,
+        out: FloatBuf,
         px: Float, py: Float, pz: Float,
         nx: Float, ny: Float, nz: Float,
         u: Float, v: Float,
     ) {
-        out.add(px); out.add(py); out.add(pz)
-        out.add(nx); out.add(ny); out.add(nz)
-        out.add(u); out.add(v)
+        out.add8(px, py, pz, nx, ny, nz, u, v)
     }
 
     /**
@@ -1701,7 +1722,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
      * so specular highlights catch every edge cleanly instead of hard 90-degree box seams.
      */
     private fun makeChamferBoxMesh(bevel: Float = 0.16f): GpuMesh {
-        val v = ArrayList<Float>(6 * 9 * 6 * 8)
+        val v = FloatBuf(6 * 9 * 6 * 8)
         val d = (1f - bevel).coerceIn(0.4f, 0.96f)
         val stops = floatArrayOf(-1f, -d, d, 1f)
 
@@ -1761,14 +1782,14 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         emitFace(-1f, 0f, 0f) { u, w, p, n -> evalPoint(-1f, w, u, p, n, -1f, 0f, 0f) }
         emitFace(0f, 1f, 0f) { u, w, p, n -> evalPoint(u, 1f, -w, p, n, 0f, 1f, 0f) }
         emitFace(0f, -1f, 0f) { u, w, p, n -> evalPoint(u, -1f, w, p, n, 0f, -1f, 0f) }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
      * Subdivided UV sphere centered at origin with radius 0.5 (fits [-0.5, 0.5]^3).
      */
     private fun makeSphereMesh(rings: Int, slices: Int): GpuMesh {
-        val v = ArrayList<Float>(rings * slices * 6 * 8)
+        val v = FloatBuf(rings * slices * 6 * 8)
         for (ri in 0 until rings) {
             val phi0 = -1.5707964f + (ri.toFloat() / rings) * 3.1415927f
             val phi1 = -1.5707964f + ((ri + 1).toFloat() / rings) * 3.1415927f
@@ -1797,7 +1818,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 pushVert(v, nx01 * 0.5f, ny01 * 0.5f, nz01 * 0.5f, nx01, ny01, nz01, u1, v0)
             }
         }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
@@ -1805,7 +1826,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
      * ideal for ballistic helmets, knee shells, and shoulder armor.
      */
     private fun makeDomeMesh(rings: Int, slices: Int): GpuMesh {
-        val v = ArrayList<Float>((rings + 1) * slices * 6 * 8)
+        val v = FloatBuf((rings + 1) * slices * 6 * 8)
         for (ri in 0 until rings) {
             val phi0 = (ri.toFloat() / rings) * 1.5707964f
             val phi1 = ((ri + 1).toFloat() / rings) * 1.5707964f
@@ -1842,14 +1863,14 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 }
             }
         }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
      * Vertical capsule fitting [-0.5, 0.5] in X/Z/Y for phalanges, barrels, grenades, bedrolls, and tracers.
      */
     private fun makeCapsuleMesh(hemiRings: Int, slices: Int): GpuMesh {
-        val v = ArrayList<Float>((hemiRings * 2 + 1) * slices * 6 * 8)
+        val v = FloatBuf((hemiRings * 2 + 1) * slices * 6 * 8)
         val totalRings = hemiRings * 2 + 1
         val ringY = FloatArray(totalRings + 1)
         val ringR = FloatArray(totalRings + 1)
@@ -1897,7 +1918,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 pushVert(v, ct1 * r0, y0, st1 * r0, ct1 * nr0, ny0, st1 * nr0, u1, v0)
             }
         }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
@@ -1978,7 +1999,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             floatArrayOf(0.06f, -0.05f, 0.22f, 0.24f, 0.24f, 0.25f),
             floatArrayOf(-0.10f, 0.00f, -0.22f, 0.23f, 0.24f, 0.24f),
         )
-        val v = ArrayList<Float>(puffs.size * tris.size * 3 * 8)
+        val v = FloatBuf(puffs.size * tris.size * 3 * 8)
         for (pf in puffs) {
             val ox = pf[0]; val oy = pf[1]; val oz = pf[2]
             val rx = pf[3]; val ry = pf[4]; val rz = pf[5]
@@ -1993,7 +2014,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 }
             }
         }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
@@ -2003,7 +2024,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private fun makeParachuteMesh(): GpuMesh {
         val rings = 6
         val slices = 16
-        val v = ArrayList<Float>(rings * slices * 6 * 8 + 8 * 3 * 8)
+        val v = FloatBuf(rings * slices * 6 * 8 + 8 * 3 * 8)
         for (ri in 0 until rings) {
             val phi0 = (ri.toFloat() / rings) * 1.5707964f
             val phi1 = ((ri + 1).toFloat() / rings) * 1.5707964f
@@ -2040,7 +2061,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             pushVert(v, ca * 0.96f + rx, 0.56f, sa * 0.96f + rz, ca, 0.3f, sa, 1f, 1f)
             pushVert(v, ca * 0.24f, 0.0f, sa * 0.24f, ca, 0.3f, sa, 0.5f, 0f)
         }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
@@ -2084,7 +2105,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     }
 
     private fun makeSky(): GpuMesh {
-        val v = ArrayList<Float>()
+        val v = FloatBuf(10 * 20 * 6 * 8)
         val st = 10
         val sl = 20
         for (i in 0 until st) {
@@ -2101,13 +2122,11 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 val d = floatArrayOf(cos(t1) * r1, y1, sin(t1) * r1)
                 val tris = arrayOf(a, c, d, a, d, b)
                 for (pt in tris) {
-                    v.add(pt[0]); v.add(pt[1]); v.add(pt[2])
-                    v.add(0f); v.add(1f); v.add(0f)
-                    v.add(0f); v.add(0f)
+                    v.add8(pt[0], pt[1], pt[2], 0f, 1f, 0f, 0f, 0f)
                 }
             }
         }
-        return uploadMesh(v.toFloatArray())
+        return uploadMesh(v)
     }
 
     /**
@@ -2399,15 +2418,31 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "vec3 x=clamp(sky,0.0,12.0);sky=(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14);" +
             "gl_FragColor=vec4(sky,1.0);}"
 
-        private const val WORLD_VS =
+        internal const val WORLD_SIMPLE_VS =
+            "attribute vec3 p,n;attribute vec2 uv;uniform mat4 vp,m;uniform mat3 nMat;" +
+            "varying vec3 vn;varying vec2 vuv;" +
+            "void main(){vn=nMat*n;vuv=uv;gl_Position=vp*(m*vec4(p,1.0));}"
+
+        internal const val WORLD_SIMPLE_FS =
+            "precision mediump float;varying vec3 vn;varying vec2 vuv;" +
+            "uniform vec3 col,sun;uniform float alpha,texMix;uniform sampler2D tex;" +
+            "void main(){vec3 N=normalize(vn+vec3(0.0001));vec3 L=normalize(sun);" +
+            "float d=max(dot(N,L),0.0)*0.72+0.28;" +
+            "vec3 tc=texture2D(tex,vuv).rgb;" +
+            "vec3 c=mix(col,col*(tc*1.25),texMix)*d;" +
+            "gl_FragColor=vec4(c,alpha);}"
+
+        internal const val WORLD_VS =
             "attribute vec3 p,n;attribute vec2 uv,aBone,aWeight;attribute vec4 aVCol;uniform mat4 vp,m;uniform mat3 nMat;" +
             "uniform vec3 uVsEye;uniform float uMapSize,uVsTime,uVsWaveMode,uVsSkinMode;uniform vec4 uDqR[14],uDqD[14];" +
-            "varying vec3 vn,vToEye;varying vec2 vuv,vGiUv,vRippleUv;varying vec4 vVCol;varying float vWorldY,vDist;" +
+            "varying vec3 vn,vToEye;varying vec4 vUvGi,vRippleWorld,vVCol;" +
             "void main(){" +
             "vec3 lp=p;vec3 ln=n;" +
             "if(uVsSkinMode>0.5){" +
-            "int b0=int(clamp(aBone.x,0.0,13.0)+0.5);int b1=int(clamp(aBone.y,0.0,13.0)+0.5);" +
-            "vec4 r0=uDqR[b0];vec4 d0=uDqD[b0];vec4 r1=uDqR[b1];vec4 d1=uDqD[b1];" +
+            "vec4 r0=vec4(0.0),d0=vec4(0.0),r1=vec4(0.0),d1=vec4(0.0);" +
+            "for(int i=0;i<14;i++){float fi=float(i);" +
+            "float m0=step(abs(aBone.x-fi),0.45);float m1=step(abs(aBone.y-fi),0.45);" +
+            "r0+=uDqR[i]*m0;d0+=uDqD[i]*m0;r1+=uDqR[i]*m1;d1+=uDqD[i]*m1;}" +
             "float sg=dot(r0,r1)<0.0?-1.0:1.0;" +
             "vec4 br=r0*aWeight.x+r1*(aWeight.y*sg);vec4 bd=d0*aWeight.x+d1*(aWeight.y*sg);" +
             "float invL=1.0/max(length(br),0.0001);br*=invL;bd*=invL;bd-=br*dot(br,bd);" +
@@ -2429,12 +2464,15 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "float tip=clamp(uv.y,0.0,1.0);float bend=tip*tip;" +
             "float gust=sin(w.x*0.0042+w.z*0.0028+uVsTime*2.05)+cos(w.x*0.0095-w.z*0.0052+uVsTime*3.15)*0.45;" +
             "w.x+=gust*8.5*bend;w.z+=gust*4.6*bend;w.y-=abs(gust)*1.8*bend;}" +
-            "vec3 ev=uVsEye-w.xyz;vToEye=ev*0.004;vDist=clamp(length(ev),0.0,14000.0);" +
-            "vWorldY=w.y;vn=wn;vuv=uv;vVCol=aVCol;vRippleUv=(w.xz-uMapSize*0.5)*0.005;" +
-            "vGiUv=clamp(w.xz/uMapSize,0.002,0.998);gl_Position=vp*w;}"
+            "vec3 ev=uVsEye-w.xyz;vToEye=ev*0.004;" +
+            "vn=wn;vVCol=aVCol;" +
+            "vUvGi=vec4(uv,clamp(w.xz/uMapSize,0.002,0.998));" +
+            "vRippleWorld=vec4((w.xz-uMapSize*0.5)*0.005,w.y*0.002,clamp(length(ev)/14000.0,0.0,1.0));" +
+            "gl_Position=vp*w;}"
 
-        private const val WORLD_FS =
-            "precision mediump float;varying vec3 vn,vToEye;varying vec2 vuv,vGiUv,vRippleUv;varying vec4 vVCol;varying float vWorldY,vDist;" +
+        internal const val WORLD_FS =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
+            "varying vec3 vn,vToEye;varying vec4 vUvGi,vRippleWorld,vVCol;" +
             "uniform vec3 col,sun,uMatFx;uniform float alpha,texMix,spec,uMetal,uRough,uCoat,zoneFx,uTime,uWaveMode;" +
             "uniform sampler2D tex,giTex,uRoughTex;" +
             "vec3 atmosScatter(vec3 d,vec3 L){" +
@@ -2459,6 +2497,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             "vec3 env=mix(gnd,sky,smoothstep(-0.08,0.10,R.y));" +
             "return mix(env,vec3(0.58,0.66,0.72),r*0.52);}" +
             "void main(){" +
+            "vec2 vuv=vUvGi.xy;vec2 vGiUv=vUvGi.zw;vec2 vRippleUv=vRippleWorld.xy;" +
+            "float vWorldY=vRippleWorld.z*500.0;float vDist=vRippleWorld.w*14000.0;" +
             "if(zoneFx>0.5){" +
             "float w=sin(vuv.x*28.0+uTime*2.2)*0.5+0.5;" +
             "float s=sin(vWorldY*0.14-uTime*4.5)*0.5+0.5;" +
