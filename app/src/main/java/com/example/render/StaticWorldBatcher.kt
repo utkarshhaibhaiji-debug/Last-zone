@@ -127,7 +127,6 @@ internal object StaticWorldBatcher {
     private val cGoldTrim = floatArrayOf(0.96f, 0.76f, 0.24f)
     private val cStair = floatArrayOf(0.50f, 0.36f, 0.22f)
     private val cShadow = floatArrayOf(0.05f, 0.08f, 0.06f)
-    private val cRock = floatArrayOf(0.46f, 0.47f, 0.45f)
     private val cTrunk = floatArrayOf(0.38f, 0.25f, 0.15f)
     private val cTrunkBirch = floatArrayOf(0.62f, 0.58f, 0.50f)
     private val cTrunkDead = floatArrayOf(0.36f, 0.33f, 0.28f)
@@ -280,7 +279,6 @@ internal object StaticWorldBatcher {
         val box = buildBoxData(1f)
         val cyl = buildCylData(seg = 10, rb = 1f, rt = 1f, caps = true, uRep = 1f, centered = false)
         val shadowDisc = buildDiscData(seg = 8)
-        val boulder = buildBoulderData()
         val trunk = buildTrunkData(seg = 6)
         val branch = buildBranchData(seg = 5)
         val pineBough = buildPineBoughData(seg = 6)
@@ -389,8 +387,7 @@ internal object StaticWorldBatcher {
         for (r in engine.rocks) {
             val b = cellFor(r.x, r.y)
             val gy = r.baseY
-            b.emit(StaticBucket.SHADOW, shadowDisc, r.x, gy + 0.55f, r.y, r.r * 1.15f, 1f, r.r * 1.15f, 0f, cShadow, 0f)
-            b.emit(StaticBucket.STUCCO, boulder, r.x, gy - 6f, r.y, r.r * 1.05f, r.h + 8f, r.r * 0.94f, r.x * 0.03f, cRock, 0.62f)
+            b.emit(StaticBucket.SHADOW, shadowDisc, r.x, gy + 0.55f, r.y, r.r * 1.18f, 1f, r.r * 1.18f, 0f, cShadow, 0f)
         }
         val tmpCol = FloatArray(3)
         fun vary(base: FloatArray, seed: Float, spread: Float): FloatArray {
@@ -1017,37 +1014,6 @@ internal object StaticWorldBatcher {
             }
         }
         return tris
-    }
-
-    private fun buildBoulderData(): FloatArray {
-        val tris = buildIcosphereTris(subdiv = 1)
-        val v = FloatBuf(tris.size * 3 * 8)
-        fun warp(dx: Float, dy: Float, dz: Float): FloatArray {
-            val n1 = sin(dx * 3.5f + dy * 2.3f) * cos(dz * 3.1f - dx * 1.7f)
-            val n2 = sin(dz * 6.8f - dy * 5.1f) * sin(dx * 6.1f + dz * 4.4f)
-            val rad = 0.86f + 0.24f * abs(n1) + 0.10f * n2
-            val px = dx * rad
-            val pyRaw = (dy * rad).coerceAtLeast(-0.28f)
-            val py = (pyRaw + 0.28f) / 1.38f
-            val pz = dz * rad
-            return floatArrayOf(px, py.coerceIn(0f, 1.05f), pz)
-        }
-        for (tri in tris) {
-            val p0 = warp(tri[0], tri[1], tri[2])
-            val p1 = warp(tri[3], tri[4], tri[5])
-            val p2 = warp(tri[6], tri[7], tri[8])
-            val ux = p1[0] - p0[0]; val uy = p1[1] - p0[1]; val uz = p1[2] - p0[2]
-            val vx = p2[0] - p0[0]; val vy = p2[1] - p0[1]; val vz = p2[2] - p0[2]
-            val fnx = uy * vz - uz * vy
-            val fny = uz * vx - ux * vz
-            val fnz = ux * vy - uy * vx
-            val fl = sqrt(fnx * fnx + fny * fny + fnz * fnz).coerceAtLeast(0.0001f)
-            val nx = fnx / fl; val ny = fny / fl; val nz = fnz / fl
-            pushV(v, p0[0], p0[1], p0[2], nx, ny, nz, p0[0] * 0.5f + 0.5f, p0[2] * 0.5f + 0.5f)
-            pushV(v, p1[0], p1[1], p1[2], nx, ny, nz, p1[0] * 0.5f + 0.5f, p1[2] * 0.5f + 0.5f)
-            pushV(v, p2[0], p2[1], p2[2], nx, ny, nz, p2[0] * 0.5f + 0.5f, p2[2] * 0.5f + 0.5f)
-        }
-        return v.toFloatArray()
     }
 
     private fun buildDiscData(seg: Int): FloatArray {

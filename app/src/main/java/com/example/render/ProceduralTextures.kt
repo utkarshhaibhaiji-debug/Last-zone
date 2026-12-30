@@ -279,23 +279,27 @@ class ProceduralTextures {
                 }
             }
         }
-        // Seamless RGBA Perlin PBR roughness & micro-cavity map:
-        // R = natural/terrain/grass roughness, G = stucco/asphalt/concrete roughness,
-        // B = metal/paint wear roughness, A = micro-cavity AO factor
-        roughMap = makeTex(128, compress = false) { buf, s ->
+        // Seamless 256x256 RGBA procedural PBR roughness & micro-cavity map:
+        // R = natural/terrain/grass/mud roughness, G = stucco/asphalt/concrete roughness (with Worley crazing),
+        // B = metal/paint wear roughness (scuffs + chipped primer), A = micro-cavity AO factor
+        roughMap = makeTex(256, compress = false) { buf, s ->
             val inv = 1f / s
             for (y in 0 until s) {
                 val v = y * inv
                 for (x in 0 until s) {
                     val u = x * inv
-                    val natN = PerlinNoise.tileableFbm(u, v, 4, 4, octaves = 4, gain = 0.55f)
-                    val urbN = PerlinNoise.tileableFbm(u + 0.29f, v + 0.43f, 6, 6, octaves = 4, gain = 0.52f)
-                    val metN = PerlinNoise.tileableFbm(u + 0.71f, v + 0.17f, 8, 3, octaves = 3, gain = 0.50f)
-                    val cavN = PerlinNoise.tileableFbm(u + 0.11f, v + 0.83f, 10, 10, octaves = 3, gain = 0.52f)
-                    val r = (152f + natN * 92f).toInt().coerceIn(28, 252)
-                    val g = (146f + urbN * 88f).toInt().coerceIn(34, 248)
-                    val b = (118f + metN * 82f).toInt().coerceIn(24, 236)
-                    val a = (198f + cavN * 56f).toInt().coerceIn(110, 255)
+                    val natN = PerlinNoise.tileableFbm(u, v, 4, 4, octaves = 4, gain = 0.56f)
+                    val natTurb = PerlinNoise.turbulence(u * 6f, v * 6f, octaves = 3)
+                    val urbN = PerlinNoise.tileableFbm(u + 0.29f, v + 0.43f, 6, 6, octaves = 4, gain = 0.54f)
+                    val cracks = (1f - (PerlinNoise.worleyF2MinusF1(u, v, period = 7) / 0.11f).coerceIn(0f, 1f))
+                    val metScuff = PerlinNoise.tileableFbm(u + 0.71f, v + 0.17f, 10, 3, octaves = 4, gain = 0.52f)
+                    val chip = PerlinNoise.warpedFbm(u * 4f + 1.3f, v * 4f - 0.7f, octaves = 3, warpAmp = 0.45f)
+                    val cavN = PerlinNoise.tileableFbm(u + 0.11f, v + 0.83f, 12, 12, octaves = 3, gain = 0.52f)
+                    val chipMask = ((chip - 0.26f) / 0.24f).coerceIn(0f, 1f)
+                    val r = (146f + natN * 78f + (natTurb - 0.4f) * 52f).toInt().coerceIn(32, 252)
+                    val g = (142f + urbN * 74f + cracks * 46f).toInt().coerceIn(38, 250)
+                    val b = (104f + metScuff * 66f + chipMask * 68f).toInt().coerceIn(22, 242)
+                    val a = (206f + cavN * 48f - cracks * 64f - chipMask * 22f).toInt().coerceIn(96, 255)
                     buf.put(r.toByte())
                     buf.put(g.toByte())
                     buf.put(b.toByte())
@@ -411,16 +415,20 @@ class ProceduralTextures {
                 }
                 val pebbleDome = (1f - (f1P / 0.44f).coerceIn(0f, 1f)).let { it * (2f - it) }
 
-                // 1. Patchy meadow grass albedo (deep clover green, olive tufts, dry straw flecks)
-                val patchT = (macro * 0.5f + 0.5f).coerceIn(0f, 1f)
-                val bladeStr = (fine * 0.65f + grit * 0.35f)
-                val clover = if (mid > 0.24f) (mid - 0.24f) * 1.1f else 0f
-                val dryStrand = if (mid < -0.20f && fine > 0.10f) 1f else 0f
-                var gR = 72f + patchT * 42f + bladeStr * 22f + dryStrand * 44f - clover * 16f
-                var gG = 114f + patchT * 36f + bladeStr * 26f + dryStrand * 24f + clover * 10f
-                var gB = 46f + patchT * 18f + bladeStr * 12f + dryStrand * 10f - clover * 12f
-                // Subtle dark root cavity micro-AO between clumps
-                val rootAo = (0.76f + 0.24f * (fine * 0.5f + 0.5f).coerceIn(0f, 1f))
+                // 1. Small, even, natural grass turf (no large blotches that repeat as a tile grid)
+                val turfA = PerlinNoise.tileableFbm(u + 0.13f, v + 0.29f, 16, 16, octaves = 3, gain = 0.48f)
+                val turfB = PerlinNoise.tileable(u * 40f + 0.37f, v * 40f + 0.11f, 40, 40)
+                // Fine criss-crossing directional blade strokes
+                val blade1 = PerlinNoise.tileable(u * 48f + v * 12f, v * 16f, 48, 16)
+                val blade2 = PerlinNoise.tileable(u * 16f, v * 48f - u * 12f, 16, 48)
+                val bladeStr = (blade1 * 0.42f + blade2 * 0.38f + turfB * 0.20f)
+                val clover = if (turfA > 0.22f && grit > 0.15f) (turfA - 0.22f) * 0.85f else 0f
+                val dryStrand = if (turfB < -0.24f && grit > 0.32f) 1f else 0f
+                var gR = 90f + turfA * 11f + bladeStr * 15f + grit * 9f + dryStrand * 30f - clover * 10f
+                var gG = 126f + turfA * 13f + bladeStr * 18f + grit * 10f + dryStrand * 17f + clover * 8f
+                var gB = 56f + turfA * 7f + bladeStr * 9f + grit * 5f + dryStrand * 6f - clover * 8f
+                // Subtle fine root cavity micro-AO without large dark patches
+                val rootAo = (0.87f + 0.13f * (bladeStr * 0.5f + 0.5f).coerceIn(0f, 1f))
                 gR *= rootAo; gG *= rootAo; gB *= rootAo
                 putRgb(grassBuf, gR.toInt(), gG.toInt(), gB.toInt())
 

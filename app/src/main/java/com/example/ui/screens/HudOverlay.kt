@@ -1,12 +1,25 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +63,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.GameConfig
 import com.example.game.GameHudSnapshot
+import com.example.ui.components.ActionIcons
 import com.example.ui.components.AltitudeMeterCard
 import com.example.ui.components.CompassBar
 import com.example.ui.components.CrosshairOverlay
@@ -117,6 +135,7 @@ fun HudOverlay(
     onDropPlayerAtCam: () -> Unit,
 ) {
     val hudLayout = config.hudLayout.clamped()
+    val onHapticTap = rememberActionHaptic()
     // Fullscreen un-padded combat feedback layers
     if (!hud.freeCamEnabled) {
         ScopeOverlay(visible = hud.scoped, label = hud.scopeLabel)
@@ -413,37 +432,45 @@ fun HudOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CircleHudButton(
+                        icon = ActionIcons.Bag,
                         label = stringResource(R.string.hud_bag),
                         size = 50.dp,
                         bgColor = TacticalGlass,
                         contentDesc = stringResource(R.string.cd_bag),
                         testTag = "btn_bag",
+                        onHapticTap = onHapticTap,
                         onClick = onOpenBag,
                     )
                     CircleHudButton(
-                        label = "${stringResource(R.string.hud_med)}\n${hud.medkits}",
+                        icon = ActionIcons.Med,
+                        label = "${stringResource(R.string.hud_med)} ${hud.medkits}",
                         size = 50.dp,
                         bgColor = Emerald.copy(alpha = 0.80f),
                         contentDesc = stringResource(R.string.cd_med),
                         testTag = "btn_med",
+                        onHapticTap = onHapticTap,
                         onClick = onUseMed,
                     )
                     CircleHudButton(
-                        label = "${stringResource(R.string.hud_frag)}\n${hud.frags}",
+                        icon = ActionIcons.Frag,
+                        label = "${stringResource(R.string.hud_frag)} ${hud.frags}",
                         size = 50.dp,
                         bgColor = Amber.copy(alpha = 0.84f),
                         textColor = OnAmber,
                         contentDesc = stringResource(R.string.cd_frag),
                         testTag = "btn_frag",
+                        onHapticTap = onHapticTap,
                         onClick = onThrowFrag,
                     )
                     if (hud.inVehicle || hud.canEnterVehicle) {
                         CircleHudButton(
+                            icon = if (hud.inVehicle) ActionIcons.Exit else ActionIcons.Ride,
                             label = stringResource(if (hud.inVehicle) R.string.hud_exit else R.string.hud_ride),
                             size = 54.dp,
                             bgColor = TacticalBlue.copy(alpha = 0.90f),
                             contentDesc = stringResource(R.string.cd_vehicle),
                             testTag = "btn_vehicle",
+                            onHapticTap = onHapticTap,
                             onClick = onToggleVehicle,
                         )
                     }
@@ -702,58 +729,68 @@ fun HudOverlay(
                     .size(width = 214.dp, height = 200.dp),
             ) {
                 CircleHudButton(
+                    icon = ActionIcons.Jump,
                     label = stringResource(R.string.hud_jump),
                     size = 48.dp,
                     bgColor = TacticalGlass,
                     contentDesc = stringResource(R.string.cd_jump),
                     testTag = "btn_jump",
+                    onHapticTap = onHapticTap,
                     onClick = onJump,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(end = 8.dp, top = 4.dp),
                 )
                 CircleHudButton(
+                    icon = ActionIcons.Reload,
                     label = stringResource(R.string.hud_rld),
                     size = 48.dp,
                     bgColor = TacticalGlass,
                     contentDesc = stringResource(R.string.cd_reload),
                     testTag = "btn_reload",
+                    onHapticTap = onHapticTap,
                     onClick = onReload,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = 76.dp, top = 14.dp),
                 )
                 CircleHudButton(
+                    icon = ActionIcons.Scope,
                     label = stringResource(R.string.hud_scope),
                     size = 52.dp,
                     bgColor = if (hud.scoped) Amber else TacticalGlass,
                     textColor = if (hud.scoped) OnAmber else Color.White,
                     contentDesc = stringResource(R.string.cd_scope),
                     testTag = "btn_scope",
+                    onHapticTap = onHapticTap,
                     onClick = onToggleScope,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = 6.dp, top = 72.dp),
                 )
                 CircleHudButton(
+                    icon = ActionIcons.Emote,
                     label = stringResource(R.string.hud_emote),
                     size = 48.dp,
                     bgColor = if (hud.emoting) Cyan else TacticalGlass,
                     textColor = if (hud.emoting) OnAmber else Color.White,
                     contentDesc = stringResource(R.string.cd_emote),
                     testTag = "btn_emote",
+                    onHapticTap = onHapticTap,
                     onClick = onEmote,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = 12.dp, top = 12.dp),
                 )
                 CircleHudButton(
+                    icon = ActionIcons.Crouch,
                     label = stringResource(R.string.hud_crouch),
                     size = 48.dp,
                     bgColor = if (hud.crouch) Amber else TacticalGlass,
                     textColor = if (hud.crouch) OnAmber else Color.White,
                     contentDesc = stringResource(R.string.cd_crouch),
                     testTag = "btn_crouch",
+                    onHapticTap = onHapticTap,
                     onClick = onToggleCrouch,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -762,6 +799,7 @@ fun HudOverlay(
                 FireHoldButton(
                     onSetFiring = onSetFiring,
                     onLookDelta = onLookDelta,
+                    onHapticTap = onHapticTap,
                     contentDesc = stringResource(R.string.cd_fire),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -914,39 +952,124 @@ private fun WeaponSlotChip(
 }
 
 @Composable
+private fun rememberActionHaptic(): () -> Unit {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val vibrator = remember(context) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        }.getOrNull()
+    }
+    return remember(view, vibrator) {
+        {
+            val handled = view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            if (!handled && vibrator != null && vibrator.hasVibrator()) {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vibrator.vibrate(VibrationEffect.createOneShot(14L, 72))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vibrator.vibrate(14L)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CircleHudButton(
+    icon: ImageVector,
     label: String,
     size: Dp,
     bgColor: Color,
     contentDesc: String,
     testTag: String,
+    onHapticTap: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     textColor: Color = Color.White,
 ) {
-    Surface(
-        color = bgColor,
-        shape = CircleShape,
-        border = BorderStroke(2.dp, Color.White.copy(alpha = 0.78f)),
-        shadowElevation = 4.dp,
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.58f,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "hud_btn_press_$testTag",
+    )
+    LaunchedEffect(isPressed) {
+        if (isPressed) onHapticTap()
+    }
+
+    val iconSize = when {
+        size >= 54.dp -> 23.dp
+        size >= 50.dp -> 21.dp
+        else -> 19.dp
+    }
+
+    // Outer Box preserves the exact unchanging touch area while the inner Surface animates cleanly
+    Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
             .semantics { contentDescription = contentDesc }
-            .testTag(testTag),
+            .testTag(testTag)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                color = textColor,
-                fontFamily = RajdhaniFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.5.sp,
-                lineHeight = 11.sp,
-                textAlign = TextAlign.Center,
-                letterSpacing = 0.4.sp,
-            )
+        Surface(
+            color = bgColor,
+            shape = CircleShape,
+            border = BorderStroke(
+                width = if (isPressed) 2.5.dp else 2.dp,
+                color = Color.White.copy(alpha = if (isPressed) 0.98f else 0.78f),
+            ),
+            shadowElevation = if (isPressed) 1.dp else 4.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(CircleShape)
+                .indication(interactionSource, LocalIndication.current),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = textColor,
+                    modifier = Modifier.size(iconSize),
+                )
+                Text(
+                    text = label,
+                    color = textColor,
+                    fontFamily = RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.5.sp,
+                    lineHeight = 9.sp,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    letterSpacing = 0.25.sp,
+                )
+            }
         }
     }
 }
@@ -955,22 +1078,28 @@ private fun CircleHudButton(
 private fun FireHoldButton(
     onSetFiring: (Boolean) -> Unit,
     onLookDelta: (Float, Float) -> Unit,
+    onHapticTap: () -> Unit,
     contentDesc: String,
     modifier: Modifier = Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.58f,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "hud_fire_press",
+    )
     val bg = if (pressed) {
         Brush.radialGradient(listOf(TacticalRed, TacticalRed))
     } else {
         Brush.radialGradient(listOf(TacticalRedLight.copy(alpha = 0.88f), TacticalRedDark.copy(alpha = 0.90f)))
     }
+    // Outer Box retains full 78.dp touch/drag area while the inner visual circle animates
     Box(
         modifier = modifier
             .size(78.dp)
-            .scale(if (pressed) 0.93f else 1f)
-            .clip(CircleShape)
-            .background(bg)
-            .border(3.dp, Color.White.copy(alpha = 0.92f), CircleShape)
             .semantics { contentDescription = contentDesc }
             .testTag("btn_fire")
             .pointerInput(Unit) {
@@ -978,6 +1107,7 @@ private fun FireHoldButton(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val pointerId = down.id
                     pressed = true
+                    onHapticTap()
                     onSetFiring(true)
                     try {
                         while (true) {
@@ -1001,14 +1131,40 @@ private fun FireHoldButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = stringResource(R.string.hud_fire),
-            color = Color.White,
-            fontFamily = RajdhaniFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 15.sp,
-            letterSpacing = 1.sp,
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(CircleShape)
+                .background(bg)
+                .border(3.dp, Color.White.copy(alpha = if (pressed) 1f else 0.92f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = ActionIcons.Fire,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp),
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = stringResource(R.string.hud_fire),
+                    color = Color.White,
+                    fontFamily = RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.5.sp,
+                    lineHeight = 11.sp,
+                    letterSpacing = 0.8.sp,
+                )
+            }
+        }
     }
 }
 

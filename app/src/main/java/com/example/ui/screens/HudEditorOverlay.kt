@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -44,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.GameConfig
 import com.example.game.HudLayout
+import com.example.ui.components.ActionIcons
 import com.example.ui.theme.Amber
 import com.example.ui.theme.Cyan
 import com.example.ui.theme.Foreground
@@ -295,9 +298,9 @@ fun HudEditorOverlay(
                         letterSpacing = 0.8.sp,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(R.string.hud_bag, R.string.hud_med, R.string.hud_frag).forEach { lbl ->
-                            GhostCircle(label = stringResource(lbl), size = 44.dp)
-                        }
+                        GhostCircle(icon = ActionIcons.Bag, label = stringResource(R.string.hud_bag), size = 44.dp)
+                        GhostCircle(icon = ActionIcons.Med, label = stringResource(R.string.hud_med), size = 44.dp)
+                        GhostCircle(icon = ActionIcons.Frag, label = stringResource(R.string.hud_frag), size = 44.dp)
                     }
                 }
             }
@@ -394,21 +397,25 @@ fun HudEditorOverlay(
                         .padding(top = 4.dp),
                 )
                 GhostCircle(
+                    icon = ActionIcons.Jump,
                     label = stringResource(R.string.hud_jump),
                     size = 44.dp,
                     modifier = Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = 16.dp),
                 )
                 GhostCircle(
+                    icon = ActionIcons.Reload,
                     label = stringResource(R.string.hud_rld),
                     size = 44.dp,
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 76.dp, top = 22.dp),
                 )
                 GhostCircle(
+                    icon = ActionIcons.Scope,
                     label = stringResource(R.string.hud_scope),
                     size = 46.dp,
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 74.dp),
                 )
                 GhostCircle(
+                    icon = ActionIcons.Crouch,
                     label = stringResource(R.string.hud_crouch),
                     size = 44.dp,
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 8.dp),
@@ -449,14 +456,25 @@ fun HudEditorOverlay(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = fireLabel,
-                        color = Color.White,
-                        fontFamily = RajdhaniFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        letterSpacing = 1.sp,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = ActionIcons.Fire,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                        Text(
+                            text = fireLabel,
+                            color = Color.White,
+                            fontFamily = RajdhaniFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.8.sp,
+                        )
+                    }
                 }
             }
         }
@@ -465,6 +483,7 @@ fun HudEditorOverlay(
 
 @Composable
 private fun GhostCircle(
+    icon: ImageVector,
     label: String,
     size: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
@@ -477,13 +496,26 @@ private fun GhostCircle(
             .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            color = Color.White.copy(alpha = 0.9f),
-            fontFamily = RajdhaniFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 9.5.sp,
-            textAlign = TextAlign.Center,
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                color = Color.White.copy(alpha = 0.9f),
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 8.sp,
+                lineHeight = 8.5.sp,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }

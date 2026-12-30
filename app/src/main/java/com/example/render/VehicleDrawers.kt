@@ -182,15 +182,21 @@ internal object VehicleDrawers {
         b(0f, -18.05f, 13.8f, 35f, 1.5f, 0.9f, cBumper, tex.stucco, matPlasticTrim)
         b(0f, 18.05f, 13.8f, 35f, 1.5f, 0.9f, cBumper, tex.stucco, matPlasticTrim)
         // Dark wheel-well housings & rounded fender lip flares so round tires sit recessed
-        for (af in axlesSuv) {
+        for (fi in axlesSuv.indices) {
+            val af = axlesSuv[fi]
+            val cL = v.wheelComp[fi * 2]
+            val cR = v.wheelComp[fi * 2 + 1]
             b(af, -15.4f, 12.8f, 17.4f, 8.2f, 6.8f, cInterior, tex.asphalt, matRubber)
             b(af, 15.4f, 12.8f, 17.4f, 8.2f, 6.8f, cInterior, tex.asphalt, matRubber)
             ops.drawPart(wheel, x, y, ang, af, -17.6f, 10.6f, 18.6f, 17.0f, 2.6f, body, tex.metalPaint, matPaint)
             ops.drawPart(wheel, x, y, ang, af, 17.6f, 10.6f, 18.6f, 17.0f, 2.6f, body, tex.metalPaint, matPaint)
-            // Visible suspension coilover struts inside arches
+            // Visible suspension coilover struts inside arches flexing per wheel
             if (!simpleLod) {
-                for (side in sides) {
-                    c(af, side * 14.2f, 12.6f - suspBounce * 0.5f, 1.6f, 7.6f, cDarkSteel, tex.brushedMetal, matDarkSteel)
+                for (si in sides.indices) {
+                    val side = sides[si]
+                    val wc = if (si == 0) cL else cR
+                    val strutLen = (7.6f - wc * 0.65f).coerceIn(4.8f, 10.8f)
+                    c(af, side * 14.2f, 12.6f - wc * 0.35f, 1.6f, strutLen, cDarkSteel, tex.brushedMetal, matDarkSteel)
                 }
             }
         }
@@ -287,15 +293,17 @@ internal object VehicleDrawers {
             }
         }
 
-        // 4 round spinning rubber wheels with deep-dish metallic alloy rims, 5 spokes & brake discs (offset down by suspBounce so tires stay grounded!)
+        // 4 round spinning rubber wheels with independent per-wheel spring-damper travel
         for (fi in axlesSuv.indices) {
             val fOff = axlesSuv[fi]
             val st = if (fi == 0) steer else 0f
-            for (side in sides) {
+            for (si in sides.indices) {
+                val side = sides[si]
+                val wc = v.wheelComp[fi * 2 + si]
                 drawDetailedWheel(
                     ops, box, wheel, tex,
                     x, y, ang,
-                    fOff, side * 17.2f, 8.4f - suspBounce * 0.85f,
+                    fOff, side * 17.2f, 8.4f + wc - v.suspHeave * 0.5f,
                     radius = 8.4f, width = 5.8f, sideSign = side,
                     steer = st, spin = spin,
                     rimCol = cChrome, rimMat = matChrome, spokeCount = 5, hasDisc = !simpleLod,
@@ -347,10 +355,12 @@ internal object VehicleDrawers {
 
         ops.drawGroundShadow(x, y, ang, 33f, 16f, 0.42f, tex.stucco)
 
-        // Front & rear spoked motorcycle wheels (steerable front wheel, grounded under suspension bounce!)
+        // Front & rear spoked motorcycle wheels driven by spring-damper fork/shock travel
+        val wFront = v.wheelComp[0] - v.suspHeave * 0.45f
+        val wRear = v.wheelComp[2] - v.suspHeave * 0.45f
         drawDetailedWheel(
             ops, box, wheel, tex,
-            x, y, ang, 21.0f, 0f, 9.2f - suspBounce * 0.8f,
+            x, y, ang, 21.0f, 0f, 9.2f + wFront,
             radius = 9.2f, width = 3.8f, sideSign = 1f,
             steer = steer, spin = spin,
             rimCol = cChrome, rimMat = matChrome, spokeCount = 4, hasDisc = false, isMoped = true,
@@ -358,7 +368,7 @@ internal object VehicleDrawers {
         )
         drawDetailedWheel(
             ops, box, wheel, tex,
-            x, y, ang, -20.5f, 0f, 9.2f - suspBounce * 0.8f,
+            x, y, ang, -20.5f, 0f, 9.2f + wRear,
             radius = 9.2f, width = 4.1f, sideSign = 1f,
             steer = 0f, spin = spin,
             rimCol = cChrome, rimMat = matChrome, spokeCount = 4, hasDisc = false, isMoped = true,
@@ -544,13 +554,17 @@ internal object VehicleDrawers {
 
         ops.drawGroundShadow(x, y, ang, 45f, 32f, 0.44f, tex.stucco)
 
-        // Heavy steel off-road axle arms & angled coilover shocks with bright red springs that compress over bumps
-        for (fOff in axlesBuggy) {
-            c(fOff, 0f, 9.8f - suspBounce * 0.7f, 2.4f, 44.0f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
+        // Heavy steel off-road axle arms & angled coilover shocks with bright red springs compressing per wheel
+        for (fi in axlesBuggy.indices) {
+            val fOff = axlesBuggy[fi]
+            val wcAvg = (v.wheelComp[fi * 2] + v.wheelComp[fi * 2 + 1]) * 0.5f
+            c(fOff, 0f, 9.8f + wcAvg * 0.65f - v.suspHeave * 0.35f, 2.4f, 44.0f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
             if (!simpleLod) {
-                for (side in sides) {
-                    c(fOff, side * 14.5f, 15.2f - suspBounce * 0.35f, 1.4f, (12.2f - suspBounce * 0.5f).coerceAtLeast(8f), cChrome, tex.brushedMetal, matChrome, rx = -side * 0.42f)
-                    c(fOff, side * 14.8f, 16.0f - suspBounce * 0.25f, 2.9f, (6.8f - suspBounce * 0.4f).coerceAtLeast(4.5f), cSpringRed, tex.metalPaint, matPaintAccent, rx = -side * 0.42f)
+                for (si in sides.indices) {
+                    val side = sides[si]
+                    val wc = v.wheelComp[fi * 2 + si] - v.suspHeave * 0.5f
+                    c(fOff, side * 14.5f, 15.2f + wc * 0.35f, 1.4f, (12.2f - wc * 0.65f).coerceIn(7.0f, 16.0f), cChrome, tex.brushedMetal, matChrome, rx = -side * 0.42f)
+                    c(fOff, side * 14.8f, 16.0f + wc * 0.28f, 2.9f, (6.8f - wc * 0.55f).coerceIn(3.8f, 9.8f), cSpringRed, tex.metalPaint, matPaintAccent, rx = -side * 0.42f)
                 }
             }
         }
@@ -623,15 +637,17 @@ internal object VehicleDrawers {
             ops.drawPart(wheel, x, y, ang, -33.8f, 0f, 19.2f, 8.2f, 8.2f, 6.2f, cGold, tex.brushedMetal, matAlloyGold, yawY = HALF_PI, rollX = -0.52f)
         }
 
-        // 4 oversized chunky off-road rounded wheels with metallic gold beadlock rims & 6 rotating spokes
+        // 4 oversized chunky off-road rounded wheels with independent long-travel spring-damper articulation
         for (fi in axlesBuggy.indices) {
             val fOff = axlesBuggy[fi]
             val st = if (fi == 0) steer else 0f
-            for (side in sides) {
+            for (si in sides.indices) {
+                val side = sides[si]
+                val wc = v.wheelComp[fi * 2 + si]
                 drawDetailedWheel(
                     ops, box, wheel, tex,
                     x, y, ang,
-                    fOff, side * 22.8f, 10.6f - suspBounce * 0.85f,
+                    fOff, side * 22.8f, 10.6f + wc - v.suspHeave * 0.55f,
                     radius = 10.6f, width = 9.2f, sideSign = side,
                     steer = st, spin = spin,
                     rimCol = cGold, rimMat = matAlloyGold, spokeCount = 6, hasDisc = !simpleLod,

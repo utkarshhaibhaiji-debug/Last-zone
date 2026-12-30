@@ -163,4 +163,71 @@ object PerlinNoise {
         }
         return if (norm > 0f) sum / norm else 0f
     }
+
+    /** Domain-warped multi-octave fBM for organic weathering, dust, and paint wear. */
+    fun warpedFbm(
+        x: Float,
+        y: Float,
+        octaves: Int = 4,
+        warpAmp: Float = 0.65f,
+        gain: Float = 0.52f,
+    ): Float {
+        val wx = noise(x + 5.2f, y + 1.3f) * warpAmp
+        val wy = noise(x - 1.7f, y + 9.4f) * warpAmp
+        return fbm(x + wx, y + wy, octaves = octaves, gain = gain)
+    }
+
+    /** Absolute-value turbulence / billow noise in [0, 1] for rocky roughness and rust streaks. */
+    fun turbulence(
+        x: Float,
+        y: Float,
+        octaves: Int = 4,
+        lacunarity: Float = 2.08f,
+        gain: Float = 0.50f,
+    ): Float {
+        var sum = 0f
+        var amp = 0.5f
+        var freq = 1f
+        var norm = 0f
+        for (i in 0 until octaves) {
+            sum += abs(noise(x * freq + i * 13.7f, y * freq - i * 7.9f)) * amp
+            norm += amp
+            freq *= lacunarity
+            amp *= gain
+        }
+        return if (norm > 0f) (sum / norm).coerceIn(0f, 1f) else 0f
+    }
+
+    /** Seamlessly tiling Worley/Voronoi edge distance (F2 - F1) in [0, 1] for cracks & cells. */
+    fun worleyF2MinusF1(u: Float, v: Float, period: Int = 6): Float {
+        val p = period.coerceAtLeast(1)
+        val fx = u * p
+        val fy = v * p
+        val ix = floor(fx).toInt()
+        val iy = floor(fy).toInt()
+        var f1 = 9f
+        var f2 = 9f
+        for (oy in -1..1) {
+            val cy = wrapMod(iy + oy, p)
+            val offY = (iy + oy) - cy
+            for (ox in -1..1) {
+                val cx = wrapMod(ix + ox, p)
+                val offX = (ix + ox) - cx
+                val h = perm[(perm[cx and 255] + (cy and 255)) and 255]
+                val h2 = perm[(h + 73) and 255]
+                val jx = 0.14f + (h / 255f) * 0.72f
+                val jy = 0.14f + (h2 / 255f) * 0.72f
+                val dx = (cx + offX + jx) - fx
+                val dy = (cy + offY + jy) - fy
+                val d = kotlin.math.sqrt(dx * dx + dy * dy)
+                if (d < f1) {
+                    f2 = f1
+                    f1 = d
+                } else if (d < f2) {
+                    f2 = d
+                }
+            }
+        }
+        return (f2 - f1).coerceIn(0f, 1f)
+    }
 }

@@ -8,9 +8,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -27,8 +25,21 @@ data class SpatialAudio(val gain: Float, val pan: Float)
 class SoundEngine(context: Context) {
     private val appContext = context.applicationContext
     private val sampleRate = 22050
-    private val executor: ExecutorService = Executors.newFixedThreadPool(MAX_CONCURRENT_SFX)
-    private val activeVoices = AtomicInteger(0)
+
+    private class VoiceSlot {
+        var active: Boolean = false
+        var pcm: ShortArray? = null
+        var framePos: Int = 0
+        var leftGain: Float = 0f
+        var rightGain: Float = 0f
+        var priority: Int = PRIORITY_LOW
+        var seq: Long = 0L
+    }
+
+    // Fixed reusable audio source pool (no per-shot AudioTrack or slot allocations)
+    private val voiceLock = Any()
+    private val voicePool = Array(MAX_CONCURRENT_SFX) { VoiceSlot() }
+    private var voiceSeq: Long = 0L
 
     @Volatile var enabled: Boolean = true
     @Volatile var masterVolume: Float = 1.0f
@@ -38,7 +49,12 @@ class SoundEngine(context: Context) {
         private set
     @Volatile private var released: Boolean = false
 
-    // Continuous mixer state (read by single stereo AudioTrack loop)
+    // Persistent interactive low-latency audio context (created once, resumed on first tap)
+    @Volatile private var sfxTrack: AudioTrack? = null
+    @Volatile private var audioContextCreated: Boolean = false
+    @Volatile private var sfxMixerThread: Thread? = null
+
+    // Continuous ambience mixer state (read by single stereo AudioTrack loop)
     @Volatile private var engineActive: Boolean = false
     @Volatile private var engineSpeedRatio: Float = 0f
     @Volatile private var engineKind: Int = 0
@@ -48,11 +64,10 @@ class SoundEngine(context: Context) {
     @Volatile private var fallWindBright: Float = 0.5f
     @Volatile private var stormWindGain: Float = 0f
 
-    private var mixerThread: Thread? = null
+    private var ambienceThread: Thread? = null
     @Volatile private var bankReady: Boolean = false
-    private var bankBuilding: Boolean = false
 
-    // Pre-baked offline procedural sound bank (zero GC during firefights)
+    // Preloaded & decoded offline procedural sound bank (retained in memory before match starts)
     private lateinit var shotBank: Array<ShortArray>
     private lateinit var stepGrassBank: Array<ShortArray>
     private lateinit var stepRoadBank: Array<ShortArray>
@@ -84,6 +99,66 @@ class SoundEngine(context: Context) {
         }
     }.getOrNull()
 
+    val isPreloaded: Boolean
+        get() = bankReady
+
+    val latencyHint: String
+        get() = LATENCY_HINT
+
+    val audioContextReady: Boolean
+        get() = audioContextCreated
+
+    init {
+        // Preload and decode all sound waveforms into memory before any match begins
+        ensurePreloaded()
+        // Create persistent low-latency audio context once; stays paused until first user tap
+        initAudioContextOnce()
+    }
+
+    @Synchronized
+    fun ensurePreloaded() {
+        if (bankReady || released) return
+        buildSoundBank()
+        bankReady = true
+    }
+
+    @Synchronized
+    private fun initAudioContextOnce() {
+        if (audioContextCreated || released) return
+        audioContextCreated = true
+        sfxTrack = createInteractiveStreamTrack(SFX_MIX_FRAMES * 4)
+    }
+
+    private fun createInteractiveStreamTrack(minTargetBytes: Int): AudioTrack? = runCatching {
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        if (minBuf <= 0) return@runCatching null
+        val bufBytes = max(minBuf, minTargetBytes)
+        val builder = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                    .build()
+            )
+            .setBufferSizeInBytes(bufBytes)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        builder.build()
+    }.getOrNull()
+
     fun applyVolumes(sndEnabled: Boolean, master: Float, sfx: Float, ambient: Float) {
         enabled = sndEnabled
         masterVolume = master.coerceIn(0f, 1f)
@@ -91,30 +166,25 @@ class SoundEngine(context: Context) {
         ambientVolume = ambient.coerceIn(0f, 1f)
     }
 
-    /** Called on the user's first screen tap so audio starts safely after user gesture. */
+    /** Called on the user's first screen tap to resume the persistent interactive audio context. */
     fun unlock() {
-        if (unlocked || released) return
-        unlocked = true
-        ensureBankAsync()
-        ensureMixerLoop()
+        if (released) return
+        ensurePreloaded()
+        initAudioContextOnce()
+        if (!unlocked) {
+            unlocked = true
+        }
+        val tr = sfxTrack
+        if (tr != null && tr.playState != AudioTrack.PLAYSTATE_PLAYING && enabled) {
+            runCatching { tr.play() }
+        }
+        ensureSfxMixerLoop()
+        ensureAmbienceLoop()
     }
 
     private fun sfxGain(scale: Float): Float {
         if (!enabled || !unlocked || released) return 0f
         return (scale * masterVolume * sfxVolume).coerceIn(0f, 1.35f)
-    }
-
-    @Synchronized
-    private fun ensureBankAsync() {
-        if (bankReady || bankBuilding || released) return
-        bankBuilding = true
-        executor.execute {
-            runCatching {
-                buildSoundBank()
-                bankReady = true
-            }
-            bankBuilding = false
-        }
     }
 
     private fun buildSoundBank() {
@@ -146,16 +216,18 @@ class SoundEngine(context: Context) {
     fun playShot(weaponId: Int, pan: Float = 0f, gain: Float = 1f) {
         val g = sfxGain(gain)
         if (g <= 0.01f) return
+        ensurePreloaded()
         val id = weaponId.coerceIn(0, 4)
         val isPlayerShot = gain >= 0.85f && pan == 0f
         if (isPlayerShot) {
             haptic(if (id == 4 || id == 2) 22L else 10L, if (id == 4) 170 else 120)
         }
-        if (!bankReady) {
-            ensureBankAsync()
-            return
-        }
-        dispatchPcm(shotBank[id], g, pan, highPriority = isPlayerShot)
+        dispatchPcm(
+            pcm = shotBank[id],
+            gain = g,
+            pan = pan,
+            priority = if (isPlayerShot) PRIORITY_CRITICAL else PRIORITY_HIGH,
+        )
     }
 
     fun playFootstep(pan: Float = 0f, volume: Float = 0.08f, surface: SurfaceType = SurfaceType.GRASS) {
@@ -167,19 +239,19 @@ class SoundEngine(context: Context) {
             SurfaceType.ROAD -> stepRoadBank[idx]
             SurfaceType.INDOORS -> stepIndoorBank[idx]
         }
-        dispatchPcm(pcm, g.coerceAtMost(0.95f), pan, highPriority = false)
+        dispatchPcm(pcm, g.coerceAtMost(0.95f), pan, priority = PRIORITY_LOW)
     }
 
     fun playReloadStart() {
         val g = sfxGain(0.8f)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(reloadStartPcm, g, 0f, highPriority = true)
+        dispatchPcm(reloadStartPcm, g, 0f, priority = PRIORITY_HIGH)
     }
 
     fun playReloadDone() {
         val g = sfxGain(0.95f)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(reloadDonePcm, g, 0f, highPriority = true)
+        dispatchPcm(reloadDonePcm, g, 0f, priority = PRIORITY_HIGH)
         haptic(14L, 110)
     }
 
@@ -189,7 +261,7 @@ class SoundEngine(context: Context) {
         lastEmptyClickMs = now
         val g = sfxGain(0.85f)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(emptyMagPcm, g, 0f, highPriority = true)
+        dispatchPcm(emptyMagPcm, g, 0f, priority = PRIORITY_HIGH)
     }
 
     fun playBulletImpact(pan: Float = 0f, gain: Float = 0.5f) {
@@ -198,19 +270,19 @@ class SoundEngine(context: Context) {
         lastImpactMs = now
         val g = sfxGain(gain)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(impactPcm, g, pan, highPriority = false)
+        dispatchPcm(impactPcm, g, pan, priority = PRIORITY_LOW)
     }
 
     fun playHit(kill: Boolean, headshot: Boolean) {
         val g = sfxGain(1.0f)
         if (kill) {
-            if (g > 0.01f && bankReady) dispatchPcm(hitKillPcm, g, 0f, highPriority = true)
+            if (g > 0.01f && bankReady) dispatchPcm(hitKillPcm, g, 0f, priority = PRIORITY_CRITICAL)
             haptic(40L, 220)
         } else if (headshot) {
-            if (g > 0.01f && bankReady) dispatchPcm(hitHeadPcm, g, 0f, highPriority = true)
+            if (g > 0.01f && bankReady) dispatchPcm(hitHeadPcm, g, 0f, priority = PRIORITY_HIGH)
             haptic(18L, 180)
         } else {
-            if (g > 0.01f && bankReady) dispatchPcm(hitBodyPcm, g * 0.9f, 0f, highPriority = true)
+            if (g > 0.01f && bankReady) dispatchPcm(hitBodyPcm, g * 0.9f, 0f, priority = PRIORITY_HIGH)
         }
     }
 
@@ -221,7 +293,7 @@ class SoundEngine(context: Context) {
     fun playBoom(pan: Float = 0f, gain: Float = 1f) {
         val g = sfxGain(gain)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(boomPcm, g, pan, highPriority = true)
+        dispatchPcm(boomPcm, g, pan, priority = PRIORITY_CRITICAL)
         if (gain > 0.4f) haptic(85L, 255)
     }
 
@@ -229,7 +301,7 @@ class SoundEngine(context: Context) {
         val clamped = intensity.coerceIn(0.2f, 1f)
         val g = sfxGain((0.55f + 0.45f * clamped) * gain)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(crashPcm, g, pan, highPriority = true)
+        dispatchPcm(crashPcm, g, pan, priority = PRIORITY_HIGH)
         if (gain > 0.5f) {
             haptic((22L + (clamped * 32f).toLong()), (110 + (clamped * 120f).toInt()).coerceIn(1, 255))
         }
@@ -241,36 +313,36 @@ class SoundEngine(context: Context) {
         lastBrakeMs = now
         val g = sfxGain(intensity.coerceIn(0.25f, 1f) * 0.72f)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(brakePcm, g, 0f, highPriority = false)
+        dispatchPcm(brakePcm, g, 0f, priority = PRIORITY_LOW)
     }
 
     fun playParachuteOpen() {
         val g = sfxGain(1.0f)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(chuteOpenPcm, g, 0f, highPriority = true)
+        dispatchPcm(chuteOpenPcm, g, 0f, priority = PRIORITY_HIGH)
         haptic(26L, 140)
     }
 
     fun playStormSiren() {
         val g = sfxGain(0.85f)
         if (g <= 0.01f || !bankReady) return
-        dispatchPcm(stormSirenPcm, g, 0f, highPriority = true)
+        dispatchPcm(stormSirenPcm, g, 0f, priority = PRIORITY_HIGH)
     }
 
     fun playTone(f1: Float, f2: Float, dur: Float, vol: Float = 0.12f) {
         val g = sfxGain(1.0f)
         if (g <= 0.01f) return
-        if (activeVoices.get() >= MAX_CONCURRENT_SFX) return
+        if (!canAcceptLowPriority()) return
         val effectiveVol = (vol * g).coerceIn(0.01f, 0.9f)
         val pcm = synthTone(f1, f2, dur, effectiveVol)
-        dispatchPcm(pcm, 1f, 0f, highPriority = false)
+        dispatchPcm(pcm, 1f, 0f, priority = PRIORITY_LOW)
     }
 
     fun updateEngineSound(active: Boolean, speedRatio: Float, kindIndex: Int) {
         engineActive = active && !released
         engineSpeedRatio = speedRatio.coerceIn(0f, 1.25f)
         engineKind = kindIndex
-        if (unlocked && engineActive) ensureMixerLoop()
+        if (unlocked && engineActive) ensureAmbienceLoop()
     }
 
     fun updateAmbience(
@@ -286,64 +358,214 @@ class SoundEngine(context: Context) {
         fallWindBright = freeFallWindBrightness.coerceIn(0.1f, 1f)
         stormWindGain = stormGain.coerceIn(0f, 1f)
         if (unlocked && (planeGain > 0.01f || fallWindGain > 0.01f || stormWindGain > 0.01f)) {
-            ensureMixerLoop()
+            ensureAmbienceLoop()
         }
     }
 
-    private fun dispatchPcm(pcm: ShortArray, gain: Float, pan: Float, highPriority: Boolean) {
-        val cap = if (highPriority) MAX_CONCURRENT_SFX else MAX_CONCURRENT_SFX - 1
-        if (activeVoices.get() >= cap) return
-        activeVoices.incrementAndGet()
-        runCatching {
-            executor.execute {
-                try {
-                    playStaticTrack(pcm, gain, pan.coerceIn(-1f, 1f))
-                } finally {
-                    activeVoices.decrementAndGet()
+    private fun canAcceptLowPriority(): Boolean = synchronized(voiceLock) {
+        var total = 0
+        var low = 0
+        for (slot in voicePool) {
+            if (slot.active) {
+                total++
+                if (slot.priority == PRIORITY_LOW) low++
+            }
+        }
+        low < MAX_LOW_PRIORITY_VOICES && total < MAX_CONCURRENT_SFX - 1
+    }
+
+    fun activeVoiceCount(): Int = synchronized(voiceLock) {
+        var count = 0
+        for (slot in voicePool) if (slot.active) count++
+        count
+    }
+
+    fun activeLowPriorityCount(): Int = synchronized(voiceLock) {
+        var count = 0
+        for (slot in voicePool) if (slot.active && slot.priority == PRIORITY_LOW) count++
+        count
+    }
+
+    fun hasActiveCriticalVoice(): Boolean = synchronized(voiceLock) {
+        voicePool.any { it.active && it.priority >= PRIORITY_CRITICAL }
+    }
+
+    private fun dispatchPcm(pcm: ShortArray, gain: Float, pan: Float, priority: Int) {
+        if (released || pcm.isEmpty()) return
+        val clampedPan = pan.coerceIn(-1f, 1f)
+        val angle = (clampedPan + 1f) * (PI.toFloat() * 0.25f)
+        val lGain = (cos(angle) * gain).coerceIn(0f, 1.35f)
+        val rGain = (sin(angle) * gain).coerceIn(0f, 1.35f)
+
+        var assigned = false
+        synchronized(voiceLock) {
+            var activeTotal = 0
+            var activeLow = 0
+            var freeSlot: VoiceSlot? = null
+            for (slot in voicePool) {
+                if (slot.active) {
+                    activeTotal++
+                    if (slot.priority == PRIORITY_LOW) activeLow++
+                } else if (freeSlot == null) {
+                    freeSlot = slot
                 }
             }
-        }.onFailure {
-            activeVoices.decrementAndGet()
-        }
-    }
+            // Low-priority footsteps/grass/impacts never crowd or block gunshots
+            if (priority == PRIORITY_LOW &&
+                (activeLow >= MAX_LOW_PRIORITY_VOICES || activeTotal >= MAX_CONCURRENT_SFX - 1)
+            ) {
+                return
+            }
 
-    private fun playStaticTrack(pcm: ShortArray, gain: Float, pan: Float) {
-        runCatching {
-            val bytes = pcm.size * 2
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(bytes.coerceAtLeast(2048))
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-            val angle = (pan + 1f) * (PI.toFloat() * 0.25f)
-            val left = (cos(angle) * gain).coerceIn(0f, 1f)
-            val right = (sin(angle) * gain).coerceIn(0f, 1f)
-            @Suppress("DEPRECATION")
-            track.setStereoVolume(left, right)
-            track.write(pcm, 0, pcm.size)
-            track.play()
-            val sleepMs = (pcm.size * 1000L / sampleRate) + 32L
-            Thread.sleep(sleepMs)
-            track.stop()
-            track.release()
+            val chosen: VoiceSlot? = freeSlot ?: if (priority >= PRIORITY_HIGH) {
+                var victim: VoiceSlot? = null
+                for (slot in voicePool) {
+                    if (!slot.active) continue
+                    val eligible = (slot.priority < priority) || (priority >= PRIORITY_CRITICAL)
+                    if (!eligible) continue
+                    if (victim == null ||
+                        slot.priority < victim.priority ||
+                        (slot.priority == victim.priority && slot.seq < victim.seq)
+                    ) {
+                        victim = slot
+                    }
+                }
+                victim
+            } else {
+                null
+            }
+
+            if (chosen != null) {
+                chosen.pcm = pcm
+                chosen.framePos = 0
+                chosen.leftGain = lGain
+                chosen.rightGain = rGain
+                chosen.priority = priority
+                chosen.seq = ++voiceSeq
+                chosen.active = true
+                assigned = true
+            }
+        }
+        if (assigned) {
+            ensureSfxMixerLoop()
+            sfxMixerThread?.let { LockSupport.unpark(it) }
         }
     }
 
     @Synchronized
-    private fun ensureMixerLoop() {
-        if (mixerThread != null || released) return
+    private fun ensureSfxMixerLoop() {
+        val tr = sfxTrack ?: return
+        if (sfxMixerThread != null || released) return
+        val thread = Thread({
+            val frames = SFX_MIX_FRAMES
+            val mixL = FloatArray(frames)
+            val mixR = FloatArray(frames)
+            val outPcm = ShortArray(frames * 2)
+            val slotPcm = arrayOfNulls<ShortArray>(MAX_CONCURRENT_SFX)
+            val slotStart = IntArray(MAX_CONCURRENT_SFX)
+            val slotCount = IntArray(MAX_CONCURRENT_SFX)
+            val slotL = FloatArray(MAX_CONCURRENT_SFX)
+            val slotR = FloatArray(MAX_CONCURRENT_SFX)
+            var idleBlocks = 0
+
+            while (!released) {
+                if (!unlocked || !enabled) {
+                    if (tr.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        runCatching { tr.pause(); tr.flush() }
+                    }
+                    LockSupport.parkNanos(25_000_000L)
+                    continue
+                }
+
+                var activeCount = 0
+                synchronized(voiceLock) {
+                    for (i in 0 until MAX_CONCURRENT_SFX) {
+                        val slot = voicePool[i]
+                        val pcm = slot.pcm
+                        if (!slot.active || pcm == null) {
+                            slotCount[i] = 0
+                            slotPcm[i] = null
+                            continue
+                        }
+                        val pos = slot.framePos
+                        val rem = pcm.size - pos
+                        if (rem <= 0) {
+                            slot.active = false
+                            slot.pcm = null
+                            slotCount[i] = 0
+                            slotPcm[i] = null
+                            continue
+                        }
+                        val take = min(frames, rem)
+                        slotPcm[i] = pcm
+                        slotStart[i] = pos
+                        slotCount[i] = take
+                        slotL[i] = slot.leftGain
+                        slotR[i] = slot.rightGain
+                        slot.framePos = pos + take
+                        if (slot.framePos >= pcm.size) {
+                            slot.active = false
+                            slot.pcm = null
+                        }
+                        activeCount++
+                    }
+                }
+
+                if (activeCount == 0) {
+                    idleBlocks++
+                    // Keep the interactive audio track warm for ~2.5s after a sound so rapid shots have 0ms wake latency
+                    if (idleBlocks > 220) {
+                        if (tr.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                            runCatching { tr.pause(); tr.flush() }
+                        }
+                        LockSupport.park()
+                        idleBlocks = 0
+                        continue
+                    }
+                    java.util.Arrays.fill(outPcm, 0.toShort())
+                } else {
+                    idleBlocks = 0
+                    java.util.Arrays.fill(mixL, 0f)
+                    java.util.Arrays.fill(mixR, 0f)
+                    for (i in 0 until MAX_CONCURRENT_SFX) {
+                        val cnt = slotCount[i]
+                        val src = slotPcm[i] ?: continue
+                        if (cnt <= 0) continue
+                        val start = slotStart[i]
+                        val lg = slotL[i]
+                        val rg = slotR[i]
+                        for (k in 0 until cnt) {
+                            val s = src[start + k].toFloat()
+                            mixL[k] += s * lg
+                            mixR[k] += s * rg
+                        }
+                        slotPcm[i] = null
+                    }
+                    for (k in 0 until frames) {
+                        val l = mixL[k]
+                        val r = mixR[k]
+                        outPcm[k * 2] = l.toInt().coerceIn(-32767, 32767).toShort()
+                        outPcm[k * 2 + 1] = r.toInt().coerceIn(-32767, 32767).toShort()
+                    }
+                }
+
+                if (tr.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    runCatching { tr.play() }
+                }
+                runCatching { tr.write(outPcm, 0, outPcm.size) }
+            }
+            runCatching { tr.stop(); tr.release() }
+        }, "BgSfxAudio").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY
+            start()
+        }
+        sfxMixerThread = thread
+    }
+
+    @Synchronized
+    private fun ensureAmbienceLoop() {
+        if (ambienceThread != null || released) return
         val thread = Thread({
             var track: AudioTrack? = null
             val frames = 1024
@@ -367,31 +589,7 @@ class SoundEngine(context: Context) {
                     continue
                 }
                 if (track == null) {
-                    track = runCatching {
-                        val minBuf = AudioTrack.getMinBufferSize(
-                            sampleRate,
-                            AudioFormat.CHANNEL_OUT_STEREO,
-                            AudioFormat.ENCODING_PCM_16BIT,
-                        ).coerceAtLeast(frames * 8)
-                        AudioTrack.Builder()
-                            .setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_GAME)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                            )
-                            .setAudioFormat(
-                                AudioFormat.Builder()
-                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                    .setSampleRate(sampleRate)
-                                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                                    .build()
-                            )
-                            .setBufferSizeInBytes(minBuf)
-                            .setTransferMode(AudioTrack.MODE_STREAM)
-                            .build()
-                            .also { it.play() }
-                    }.getOrNull()
+                    track = createInteractiveStreamTrack(frames * 8)?.also { runCatching { it.play() } }
                     if (track == null) {
                         try { Thread.sleep(160L) } catch (_: InterruptedException) { break }
                         continue
@@ -484,7 +682,7 @@ class SoundEngine(context: Context) {
             isDaemon = true
             start()
         }
-        mixerThread = thread
+        ambienceThread = thread
     }
 
     // ---- Offline procedural synthesis helpers ----
@@ -817,13 +1015,33 @@ class SoundEngine(context: Context) {
         planeGain = 0f
         fallWindGain = 0f
         stormWindGain = 0f
-        mixerThread?.interrupt()
-        mixerThread = null
-        executor.shutdownNow()
+        synchronized(voiceLock) {
+            for (slot in voicePool) {
+                slot.active = false
+                slot.pcm = null
+            }
+        }
+        val thread = sfxMixerThread
+        sfxMixerThread = null
+        if (thread != null) {
+            LockSupport.unpark(thread)
+            thread.interrupt()
+        } else {
+            runCatching { sfxTrack?.stop(); sfxTrack?.release() }
+        }
+        sfxTrack = null
+        ambienceThread?.interrupt()
+        ambienceThread = null
     }
 
     companion object {
         const val MAX_CONCURRENT_SFX = 6
+        const val MAX_LOW_PRIORITY_VOICES = 2
+        const val PRIORITY_LOW = 0
+        const val PRIORITY_HIGH = 2
+        const val PRIORITY_CRITICAL = 3
+        const val LATENCY_HINT = "interactive"
+        private const val SFX_MIX_FRAMES = 256
 
         fun spatialize(
             listenerX: Float,

@@ -240,17 +240,30 @@ fun terrainHeight(x: Float, z: Float): Float {
     val nx = x / GameConst.MAP
     val nz = z / GameConst.MAP
 
-    // Organic domain warp curves valleys, saddles, and ridgelines across the whole island
-    val warpX = PerlinNoise.noise(nx * 2.2f + 3.7f, nz * 2.2f - 1.9f) * 0.22f
-    val warpZ = PerlinNoise.noise(nx * 2.2f - 5.1f, nz * 2.2f + 4.3f) * 0.22f
+    // Strong organic domain warp curves valleys, saddles, and ridgelines across the island
+    val warpX = PerlinNoise.noise(nx * 2.2f + 3.7f, nz * 2.2f - 1.9f) * 0.23f
+    val warpZ = PerlinNoise.noise(nx * 2.2f - 5.1f, nz * 2.2f + 4.3f) * 0.23f
     val wx = nx + warpX
     val wz = nz + warpZ
 
-    // Multi-octave Perlin fBM rolling hills + ridged multifractal crests + micro-undulations
-    val hills = PerlinNoise.fbm(wx * 3.1f + 1.4f, wz * 3.1f + 2.8f, octaves = 5, lacunarity = 2.06f, gain = 0.50f) * 240f
-    val ridges = PerlinNoise.ridged(wx * 3.8f + 11.4f, wz * 3.8f + 5.2f, octaves = 3, lacunarity = 2.15f, gain = 0.46f) * 98f
-    val mounds = PerlinNoise.noise(nx * 8.6f - 2.7f, nz * 8.6f + 6.1f) * 42f
-    val detail = PerlinNoise.noise(nx * 17.5f + 4.2f, nz * 17.5f - 3.8f) * 18f
+    // Multi-octave Perlin fBM rolling hills + sharper 4-octave ridged crests
+    val hills = PerlinNoise.fbm(wx * 3.1f + 1.4f, wz * 3.1f + 2.8f, octaves = 5, lacunarity = 2.06f, gain = 0.50f) * 238f
+    val ridges = PerlinNoise.ridged(wx * 3.9f + 11.4f, wz * 3.9f + 5.2f, octaves = 4, lacunarity = 2.15f, gain = 0.48f) * 106f
+
+    // Sculpted drainage/erosion gullies carved along flanks via domain-warped fBM
+    val gully = PerlinNoise.warpedFbm(wx * 5.2f - 6.8f, wz * 5.2f + 3.1f, octaves = 3, warpAmp = 0.48f, gain = 0.50f)
+    val erosion = -kotlin.math.abs(gully) * 26f
+
+    // Layered turbulence mounds and crisp micro-relief for close-up ground silhouette
+    val mounds = PerlinNoise.noise(nx * 8.6f - 2.7f, nz * 8.6f + 6.1f) * 38f
+    val turb = (PerlinNoise.turbulence(wx * 7.8f + 2.1f, wz * 7.8f - 4.5f, octaves = 3) - 0.42f) * 28f
+    val detail = PerlinNoise.noise(nx * 19.0f + 4.2f, nz * 19.0f - 3.8f) * 16f
+
+    // Gentle geological strata terracing on higher ridges while leaving meadows smooth
+    val baseElev = (134f + hills + ridges + erosion + mounds + turb + detail).coerceAtLeast(4f)
+    val terraceMask = terrainSmooth(175f, 305f, baseElev)
+    val strataWave = kotlin.math.sin(baseElev * 0.145f) * 4.2f
+    val sculpted = (baseElev + strataWave * terraceMask).coerceAtLeast(4f)
 
     // Gentle drop right at the outer ocean rim while keeping inland valleys above sea level
     val edgeDist = kotlin.math.min(
@@ -258,8 +271,7 @@ fun terrainHeight(x: Float, z: Float): Float {
         kotlin.math.min(z, GameConst.MAP - z),
     )
     val edgeMask = terrainSmooth(0f, 440f, edgeDist)
-    val raw = (128f + hills + ridges + mounds + detail).coerceAtLeast(4f)
-    return raw * edgeMask
+    return sculpted * edgeMask
 }
 
 class Vehicle(
@@ -282,6 +294,16 @@ class Vehicle(
     var cachedGroundY: Float = 0f
     var cachedSlopePitch: Float = 0f
     var cachedSlopeRoll: Float = 0f
+    // Real 4-wheel spring-damper suspension state [FL, FR, RL, RR]
+    val wheelComp: FloatArray = FloatArray(4)
+    val wheelVel: FloatArray = FloatArray(4)
+    var suspHeave: Float = 0f
+    var suspHeaveVel: Float = 0f
+    var suspPitch: Float = 0f
+    var suspPitchVel: Float = 0f
+    var suspRoll: Float = 0f
+    var suspRollVel: Float = 0f
+    var prevSpeed: Float = 0f
 }
 
 class Pickup(val x: Float, val y: Float, val z: Float, val type: String, val rare: Boolean)

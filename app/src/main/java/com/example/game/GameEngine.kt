@@ -696,6 +696,7 @@ class GameEngine(
     }
 
     fun startMatch() = synchronized(lock) {
+        soundEngine.ensurePreloaded()
         buildWorld()
         spawnPlayers()
         bullets.clear(); grenades.clear(); particles.clear(); drops.clear()
@@ -1140,7 +1141,21 @@ class GameEngine(
     }
 
     fun setFiringState(active: Boolean) = synchronized(lock) {
+        val justPressed = active && !firing
         firing = active
+        if (justPressed &&
+            phase == GamePhase.PLAY &&
+            !settingsOpen && !bagOpen && !devMapOpen && !hudEditorOpen && !freeCamEnabled
+        ) {
+            val p = player
+            if (p != null && !p.dead && !p.inPlane && !p.parachuting && p.vehicle == null &&
+                p.fireCdMs <= 0f && p.reloadMsLeft <= 0f
+            ) {
+                // Play gunshot immediately on fire input before any per-frame update runs
+                fireWeapon(p, p.ang, p.pitch)
+                p.fireCdMs = p.currentWeapon().rateMs
+            }
+        }
     }
 
     fun addLookDelta(dx: Float, dy: Float) = synchronized(lock) {
@@ -1447,6 +1462,11 @@ class GameEngine(
             v.vy *= 0.7f
             if (preSpeed > 90f && vehicleBumpCd <= 0f) {
                 val intensity = (preSpeed / v.kind.maxSpeed).coerceIn(0.25f, 1f)
+                // Crash shock compresses front springs and pitches chassis forward on springs
+                v.suspPitchVel += -intensity * 1.45f
+                v.suspHeaveVel += -intensity * 18f
+                v.wheelVel[0] += intensity * 24f
+                v.wheelVel[1] += intensity * 24f
                 shake = min(7.5f, shake + 2.5f + intensity * 3.5f)
                 soundEngine.playVehicleBump(intensity)
                 vehicleBumpCd = 0.25f
@@ -1571,6 +1591,90 @@ class GameEngine(
         }
         p.x = p.x.coerceIn(36f, GameConst.MAP - 36f)
         p.y = p.y.coerceIn(36f, GameConst.MAP - 36f)
+    }
+
+    fun updateVehicleSuspension(v: Vehicle, dt: Float, steerInput: Float) {
+        val safeDt = dt.coerceIn(0.001f, 0.05f)
+        val wheelBaseHalf: Float
+        val trackHalf: Float
+        val springK: Float
+        val damperC: Float
+        val maxTravel: Float
+        when (v.kind) {
+            VehicleKind.BUGGY -> {
+                wheelBaseHalf = 23.0f; trackHalf = 21.5f
+                springK = 54f; damperC = 7.8f; maxTravel = 5.4f
+            }
+            VehicleKind.XL100 -> {
+                wheelBaseHalf = 20.8f; trackHalf = 0.0f
+                springK = 78f; damperC = 11.2f; maxTravel = 2.6f
+            }
+            VehicleKind.MARUTI -> {
+                wheelBaseHalf = 22.2f; trackHalf = 16.5f
+                springK = 68f; damperC = 9.6f; maxTravel = 3.4f
+            }
+        }
+        val ca = cos(v.ang)
+        val sa = sin(v.ang)
+        val centerH = terrainHeight(v.x, v.y)
+        val spdAbs = abs(v.speed)
+        val offRoad = !isRoad(v.x, v.y, 6f)
+        val bumpAmp = if (offRoad) (1.35f + (spdAbs / v.kind.maxSpeed) * 2.15f) else (0.35f + (spdAbs / v.kind.maxSpeed) * 0.45f)
+
+        // 4 wheel contact offsets in vehicle-local space: [FL, FR, RL, RR]
+        val fOffs = floatArrayOf(wheelBaseHalf, wheelBaseHalf, -wheelBaseHalf, -wheelBaseHalf)
+        val rOffs = floatArrayOf(-trackHalf, trackHalf, -trackHalf, trackHalf)
+        val heights = FloatArray(4)
+        for (i in 0 until 4) {
+            val wx = v.x + ca * fOffs[i] - sa * rOffs[i]
+            val wy = v.y + sa * fOffs[i] + ca * rOffs[i]
+            val terrainDelta = (terrainHeight(wx, wy) - centerH).coerceIn(-maxTravel * 1.4f, maxTravel * 1.4f)
+            val procBump = if (spdAbs > 12f) {
+                PerlinNoise.noise(wx * 0.048f, wy * 0.048f) * bumpAmp
+            } else 0f
+            heights[i] = terrainDelta + procBump
+        }
+
+        val frontTargetH = (heights[0] + heights[1]) * 0.5f
+        val rearTargetH = (heights[2] + heights[3]) * 0.5f
+        val leftTargetH = (heights[0] + heights[2]) * 0.5f
+        val rightTargetH = (heights[1] + heights[3]) * 0.5f
+
+        // Per-wheel spring-damper compression tracking relative terrain bumps
+        val chassisPlaneY = (frontTargetH + rearTargetH) * 0.5f
+        for (i in 0 until 4) {
+            val targetComp = (heights[i] - chassisPlaneY - v.suspHeave * 0.45f).coerceIn(-maxTravel, maxTravel)
+            val force = (targetComp - v.wheelComp[i]) * springK - v.wheelVel[i] * damperC
+            v.wheelVel[i] += force * safeDt
+            v.wheelComp[i] = (v.wheelComp[i] + v.wheelVel[i] * safeDt).coerceIn(-maxTravel, maxTravel)
+        }
+
+        // Longitudinal acceleration (throttle squat / brake dive)
+        val accel = ((v.speed - v.prevSpeed) / safeDt).coerceIn(-650f, 650f)
+        v.prevSpeed = v.speed
+        val pitchDiveTarget = (-accel / 2400f).coerceIn(-0.085f, 0.085f) +
+            ((frontTargetH - rearTargetH) / (wheelBaseHalf * 4.5f)).coerceIn(-0.09f, 0.09f)
+
+        // Lateral cornering roll (XL100 leans INTO turns; cars/buggy lean OUTWARD)
+        val spdNorm = (v.speed / v.kind.maxSpeed).coerceIn(-1f, 1f)
+        val leanSign = if (v.kind == VehicleKind.XL100) 1f else -1f
+        val rollTarget = (leanSign * steerInput * spdNorm * if (v.kind == VehicleKind.XL100) 0.34f else 0.13f) +
+            if (trackHalf > 0.5f) ((leftTargetH - rightTargetH) / (trackHalf * 4.8f)).coerceIn(-0.09f, 0.09f) else 0f
+
+        // Chassis vertical heave spring-damper responding to wheel average & bump energy
+        val wheelAvg = (v.wheelComp[0] + v.wheelComp[1] + v.wheelComp[2] + v.wheelComp[3]) * 0.25f
+        val heaveTarget = (wheelAvg * 0.85f).coerceIn(-maxTravel * 0.65f, maxTravel * 0.85f)
+        val heaveForce = (heaveTarget - v.suspHeave) * (springK * 0.82f) - v.suspHeaveVel * (damperC * 0.92f)
+        v.suspHeaveVel += heaveForce * safeDt
+        v.suspHeave = (v.suspHeave + v.suspHeaveVel * safeDt).coerceIn(-maxTravel * 0.8f, maxTravel)
+
+        // Dynamic pitch & roll spring-dampers
+        val angK = springK * 1.15f
+        val angC = damperC * 1.05f
+        v.suspPitchVel += ((pitchDiveTarget - v.suspPitch) * angK - v.suspPitchVel * angC) * safeDt
+        v.suspPitch = (v.suspPitch + v.suspPitchVel * safeDt).coerceIn(-0.22f, 0.22f)
+        v.suspRollVel += ((rollTarget - v.suspRoll) * angK - v.suspRollVel * angC) * safeDt
+        v.suspRoll = (v.suspRoll + v.suspRollVel * safeDt).coerceIn(-0.42f, 0.42f)
     }
 
     private fun nearestVehicle(p: Combatant, maxDist: Float): Vehicle? {
@@ -2196,6 +2300,7 @@ class GameEngine(
                 }
                 v.wheelSpin += (v.speed * dt) / wheelRad
                 resolveVehicle(v)
+                updateVehicleSuspension(v, dt, sx)
                 val engineKindIdx = when (v.kind) {
                     VehicleKind.MARUTI -> 0
                     VehicleKind.BUGGY -> 1
@@ -2295,6 +2400,11 @@ class GameEngine(
                 p.swimming = terrainHeight(p.x, p.y) <= 16f && p.py <= 20f && !p.parachuting && !p.inPlane
                 val targetAir = if (!p.swimming && p.py > fl + 3f) 1f else 0f
                 p.airBlend += (targetAir - p.airBlend) * min(1f, 12f * dt)
+                p.fireCdMs -= dt * 1000f
+                if ((firing || keySpace) && p.fireCdMs <= 0f && p.reloadMsLeft <= 0f) {
+                    fireWeapon(p, p.ang, p.pitch)
+                    p.fireCdMs = p.currentWeapon().rateMs
+                }
                 p.stepPhase += moveLen * (speed / 118f) * dt * 8.5f
                 val stepCycle = (p.stepPhase / 3.14159f).toInt()
                 if (moveLen > 0.15f && p.py <= fl + 2f && stepCycle != p.lastStepCycle) {
@@ -2316,11 +2426,6 @@ class GameEngine(
                             )
                         )
                     }
-                }
-                p.fireCdMs -= dt * 1000f
-                if ((firing || keySpace) && p.fireCdMs <= 0f && p.reloadMsLeft <= 0f) {
-                    fireWeapon(p, p.ang, p.pitch)
-                    p.fireCdMs = p.currentWeapon().rateMs
                 }
             }
             distTraveled += hypot(p.x - ox, p.y - oy)

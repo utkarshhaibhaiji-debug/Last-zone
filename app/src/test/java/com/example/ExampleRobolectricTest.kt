@@ -1,12 +1,24 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.example.game.GameConfig
 import com.example.game.GameEngine
+import com.example.game.GameHudSnapshot
+import com.example.game.GamePhase
 import com.example.render.BattleGroundRenderer
+import com.example.ui.components.ActionIcons
+import com.example.ui.screens.HudOverlay
+import com.example.ui.theme.BattleGroundTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -15,6 +27,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Test
     fun `read string from context`() {
@@ -436,4 +451,271 @@ class ExampleRobolectricTest {
         assertEquals("Inside house should be INDOORS", com.example.game.SurfaceType.INDOORS, indoorSurface)
         snd.release()
     }
+
+    @Test
+    fun `procedural noise functions stay bounded, tile seamlessly, and suspension reacts to braking and cornering`() {
+        // Noise bounds & deterministic repeatability
+        val w1 = com.example.game.PerlinNoise.warpedFbm(1.3f, 2.7f, octaves = 4)
+        val w2 = com.example.game.PerlinNoise.warpedFbm(1.3f, 2.7f, octaves = 4)
+        assertEquals("warpedFbm must be deterministic", w1, w2, 0.0001f)
+        assertTrue("warpedFbm should stay finite and within [-1.5, 1.5], got $w1", w1.isFinite() && w1 in -1.5f..1.5f)
+
+        for (i in 0..20) {
+            val u = i / 20f
+            val v = (i * 0.37f) % 1f
+            val t = com.example.game.PerlinNoise.turbulence(u * 4.2f, v * 3.8f)
+            val e = com.example.game.PerlinNoise.worleyF2MinusF1(u, v, period = 6)
+            assertTrue("turbulence must be in [0, 1], got $t", t in 0f..1f)
+            assertTrue("worleyF2MinusF1 must be in [0, 1], got $e", e in 0f..1f)
+        }
+
+        // Seamless tiling check for Worley Voronoi edge noise
+        val edge0 = com.example.game.PerlinNoise.worleyF2MinusF1(0f, 0.43f, period = 6)
+        val edge1 = com.example.game.PerlinNoise.worleyF2MinusF1(1f, 0.43f, period = 6)
+        assertEquals("worleyF2MinusF1 must tile seamlessly along U", edge0, edge1, 0.0001f)
+        val edgeV0 = com.example.game.PerlinNoise.worleyF2MinusF1(0.29f, 0f, period = 6)
+        val edgeV1 = com.example.game.PerlinNoise.worleyF2MinusF1(0.29f, 1f, period = 6)
+        assertEquals("worleyF2MinusF1 must tile seamlessly along V", edgeV0, edgeV1, 0.0001f)
+
+        // Suspension physics: braking pitch & cornering roll
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.game.GamePreferences(context)
+        val snd = com.example.game.SoundEngine(context)
+        val engine = GameEngine(prefs, snd)
+
+        val buggy = com.example.game.Vehicle(
+            kind = com.example.game.VehicleKind.BUGGY,
+            x = 5200f,
+            y = com.example.game.GameConst.ROAD_EW_Y,
+            ang = 0f,
+        ).apply {
+            speed = 260f
+            prevSpeed = 300f
+        }
+        repeat(8) {
+            buggy.prevSpeed = buggy.speed + 25f
+            engine.updateVehicleSuspension(buggy, 0.03f, steerInput = 0f)
+        }
+        assertTrue("Braking must produce finite non-zero pitch dive (${buggy.suspPitch})", buggy.suspPitch.isFinite() && buggy.suspPitch > 0.01f)
+
+        val marutiTurn = com.example.game.Vehicle(
+            kind = com.example.game.VehicleKind.MARUTI,
+            x = 5200f,
+            y = com.example.game.GameConst.ROAD_EW_Y,
+            ang = 0f,
+        ).apply {
+            speed = 220f
+            prevSpeed = 220f
+        }
+        val xlTurn = com.example.game.Vehicle(
+            kind = com.example.game.VehicleKind.XL100,
+            x = 5200f,
+            y = com.example.game.GameConst.ROAD_EW_Y,
+            ang = 0f,
+        ).apply {
+            speed = 180f
+            prevSpeed = 180f
+        }
+        repeat(15) {
+            engine.updateVehicleSuspension(marutiTurn, 0.03f, steerInput = 1f)
+            engine.updateVehicleSuspension(xlTurn, 0.03f, steerInput = 1f)
+        }
+        assertTrue("Maruti should roll outward on turn (${marutiTurn.suspRoll})", marutiTurn.suspRoll < -0.01f)
+        assertTrue("XL100 should lean inward on turn (${xlTurn.suspRoll})", xlTurn.suspRoll > 0.05f)
+        assertTrue(
+            "All wheel compressions and heave must remain finite",
+            buggy.suspHeave.isFinite() && buggy.wheelComp.all { it.isFinite() && kotlin.math.abs(it) <= 5.41f }
+        )
+        snd.release()
+    }
+
+    @Test
+    fun `high-poly sculpted mountains, rocks, and chunked LOD terrain indices are valid and outward-facing`() {
+        // Chunked terrain indices: LOD0 (24x24) + LOD1 (12x12) with crack-hiding skirts
+        val stride = com.example.render.HighPolySculpt.CHUNK_QUADS + 1
+        val lod0 = com.example.render.HighPolySculpt.buildTerrainIndices(stride, stepCells = 1)
+        val lod1 = com.example.render.HighPolySculpt.buildTerrainIndices(stride, stepCells = 2)
+        val maxVert = stride * stride + stride * 4 - 1
+        assertEquals("LOD0 should have 24x24 + 4x24 skirt quads", (24 * 24 + 24 * 4) * 6, lod0.size)
+        assertEquals("LOD1 should have 12x12 + 4x12 skirt quads", (12 * 12 + 12 * 4) * 6, lod1.size)
+        assertTrue("All LOD0 indices must be in range", lod0.all { (it.toInt() and 0xFFFF) in 0..maxVert })
+        assertTrue("All LOD1 indices must be in range", lod1.all { (it.toInt() and 0xFFFF) in 0..maxVert })
+
+        // Verify mountain peak faces and normals point outward (no backface-culled invisible peaks!)
+        val mtn = com.example.render.HighPolySculpt.buildMountainPeakData(seed = 3.1f)
+        val mtnVerts = mtn.size / 12
+        assertTrue("Mountain peak should be high-poly (>= 2000 verts), got $mtnVerts", mtnVerts >= 2000)
+        var outwardSum = 0f
+        for (i in 0 until mtnVerts) {
+            val base = i * 12
+            val px = mtn[base]; val py = mtn[base + 1]; val pz = mtn[base + 2]
+            val nx = mtn[base + 3]; val ny = mtn[base + 4]; val nz = mtn[base + 5]
+            assertTrue("Mountain vertex data must be finite", px.isFinite() && py.isFinite() && pz.isFinite() && nx.isFinite() && ny.isFinite() && nz.isFinite())
+            outwardSum += px * nx + py * ny + pz * nz
+        }
+        assertTrue("Mountain normals must point strongly outward (sum=$outwardSum)", outwardSum > mtnVerts * 0.25f)
+
+        // Verify 3-tier sculpted rock LODs are progressively higher poly and finite
+        val r0 = com.example.render.HighPolySculpt.buildSculptedRockData(seed = 1.9f, subdiv = 3)
+        val r1 = com.example.render.HighPolySculpt.buildSculptedRockData(seed = 1.9f, subdiv = 2)
+        val r2 = com.example.render.HighPolySculpt.buildSculptedRockData(seed = 1.9f, subdiv = 1)
+        assertTrue("LOD0 rock should be high-poly (>= 3840 verts)", r0.size / 12 == 3840)
+        assertTrue("LOD1 rock should be medium-poly (960 verts)", r1.size / 12 == 960)
+        assertTrue("LOD2 rock should be low-poly (240 verts)", r2.size / 12 == 240)
+        assertTrue("Rock LOD0 coordinates must be finite", r0.all { it.isFinite() })
+
+        // Verify sculpted terrainHeight stays bounded and positive inland
+        val hCenter = com.example.game.terrainHeight(5200f, 5200f)
+        val hEdge = com.example.game.terrainHeight(0f, 0f)
+        assertTrue("Center terrain height must stay in playable range (got $hCenter)", hCenter in 20f..480f)
+        assertEquals("Outer edge must taper cleanly to sea floor", 0f, hEdge, 0.001f)
+    }
+
+    @Test
+    fun `sky, terrain, road, and storm wall shaders match horizon haze and isolate storm wall`() {
+        val skyScatter = BattleGroundRenderer.SKY_FS.substringAfter("vec3 atmosScatter(").substringBefore("void main()")
+        val worldScatter = BattleGroundRenderer.WORLD_FS.substringAfter("vec3 atmosScatter(").substringBefore("vec3 envSky(")
+        val terrainScatter = BattleGroundRenderer.TERRAIN_FS.substringAfter("vec3 atmosScatter(").substringBefore("vec3 envSky(")
+        val roadScatter = BattleGroundRenderer.ROAD_FS.substringAfter("vec3 atmosScatter(").substringBefore("vec3 envSky(")
+        assertEquals("WORLD_FS atmosScatter must match SKY_FS horizon haze", skyScatter, worldScatter)
+        assertEquals("TERRAIN_FS atmosScatter must match SKY_FS horizon haze", skyScatter, terrainScatter)
+        assertEquals("ROAD_FS atmosScatter must match SKY_FS horizon haze", skyScatter, roadScatter)
+        assertTrue("SKY_FS should fade clouds cleanly above the horizon", BattleGroundRenderer.SKY_FS.contains("cloudHorizonFade"))
+        assertTrue("WORLD_FS storm barrier should fade with distance and height", BattleGroundRenderer.WORLD_FS.contains("distFade") && BattleGroundRenderer.WORLD_FS.contains("topFade"))
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h400dp-land")
+    fun `action buttons render inline svg icons with compact labels and trigger callbacks`() {
+        val icons = listOf(
+            ActionIcons.Fire,
+            ActionIcons.Scope,
+            ActionIcons.Reload,
+            ActionIcons.Jump,
+            ActionIcons.Crouch,
+            ActionIcons.Emote,
+            ActionIcons.Bag,
+            ActionIcons.Med,
+            ActionIcons.Frag,
+            ActionIcons.Ride,
+            ActionIcons.Exit,
+        )
+        assertEquals("Each action icon must be distinct", icons.size, icons.map { it.name }.toSet().size)
+        icons.forEach { vec ->
+            assertEquals("Viewport width should be 24", 24f, vec.viewportWidth, 0.01f)
+            assertEquals("Viewport height should be 24", 24f, vec.viewportHeight, 0.01f)
+            assertTrue("Inline SVG icon ${vec.name} must contain vector paths", vec.root.size > 0)
+        }
+
+        val clicked = mutableSetOf<String>()
+        composeRule.setContent {
+            BattleGroundTheme {
+                HudOverlay(
+                    hud = GameHudSnapshot(
+                        phase = GamePhase.PLAY,
+                        inPlane = false,
+                        parachuting = false,
+                        inVehicle = false,
+                        medkits = 2,
+                        frags = 3,
+                    ),
+                    config = GameConfig(),
+                    onOpenSettings = {},
+                    onPause = {},
+                    onOpenBag = { clicked.add("bag") },
+                    onUseMed = { clicked.add("med") },
+                    onThrowFrag = { clicked.add("frag") },
+                    onToggleVehicle = {},
+                    onSelectSlot = {},
+                    onJump = { clicked.add("jump") },
+                    onReload = { clicked.add("reload") },
+                    onToggleScope = { clicked.add("scope") },
+                    onToggleCrouch = { clicked.add("crouch") },
+                    onEmote = { clicked.add("emote") },
+                    onSetFiring = {},
+                    onLookDelta = { _, _ -> },
+                    onDismissTutorial = {},
+                    onToggleFreeCam = {},
+                    onCycleFreeCamSpeed = {},
+                    onSetFreeCamAlt = {},
+                    onOpenDevMap = {},
+                    onDropPlayerAtCam = {},
+                )
+            }
+        }
+
+        listOf("btn_fire", "btn_scope", "btn_reload", "btn_jump", "btn_crouch", "btn_emote", "btn_bag", "btn_med", "btn_frag")
+            .forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed() }
+        listOf("FIRE", "SCOPE", "RLD", "JUMP", "CROUCH", "EMOTE", "BAG", "MED 2", "FRAG 3")
+            .forEach { lbl -> composeRule.onNodeWithText(lbl).assertIsDisplayed() }
+
+        listOf("btn_scope", "btn_reload", "btn_jump", "btn_crouch", "btn_emote", "btn_bag", "btn_med", "btn_frag")
+            .forEach { tag -> composeRule.onNodeWithTag(tag).performClick() }
+        assertEquals(
+            setOf("scope", "reload", "jump", "crouch", "emote", "bag", "med", "frag"),
+            clicked,
+        )
+    }
+
+    @Test
+    fun `gunshot fires immediately on input with preloaded interactive audio pool and footstep priority capping`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val snd = com.example.game.SoundEngine(context)
+
+        // Preloaded and interactive context ready before match/unlock, while playback remains locked until first tap
+        assertTrue("Sound bank should preload before match starts", snd.isPreloaded)
+        assertTrue("Audio context should be initialized once", snd.audioContextReady)
+        assertEquals("interactive", snd.latencyHint)
+        assertTrue("Audio must remain locked until first user tap", !snd.unlocked)
+
+        snd.unlock()
+        assertTrue("Audio should unlock on first tap", snd.unlocked)
+
+        // Low-priority footsteps must be capped at MAX_LOW_PRIORITY_VOICES so they never starve shots
+        repeat(10) {
+            snd.playFootstep(pan = 0f, volume = 0.08f, surface = com.example.game.SurfaceType.GRASS)
+        }
+        assertEquals(
+            "Low-priority footsteps should be capped well below pool limit",
+            com.example.game.SoundEngine.MAX_LOW_PRIORITY_VOICES,
+            snd.activeLowPriorityCount(),
+        )
+        assertTrue(
+            "Voice pool must reserve slots for higher-priority combat audio",
+            snd.activeVoiceCount() < com.example.game.SoundEngine.MAX_CONCURRENT_SFX,
+        )
+
+        // Fill remaining capacity with high-priority sounds, then verify player gunshot still preempts cleanly
+        repeat(10) {
+            snd.playReloadStart()
+        }
+        assertEquals(
+            "Total concurrent voices must be capped at MAX_CONCURRENT_SFX",
+            com.example.game.SoundEngine.MAX_CONCURRENT_SFX,
+            snd.activeVoiceCount(),
+        )
+        snd.playShot(weaponId = 3, pan = 0f, gain = 1f)
+        assertTrue("Critical player gunshot should always claim a pooled voice", snd.hasActiveCriticalVoice())
+
+        // Immediate firing on input: firing BEFORE step() runs must spawn projectile and trigger shot audio
+        val engine = GameEngine(com.example.game.GamePreferences(context), snd)
+        engine.startMatch()
+        engine.ejectFromPlane()
+        val p = engine.player!!
+        p.parachuting = false
+        p.parachuteOpen = false
+        p.py = com.example.game.terrainHeight(p.x, p.y)
+        val w = p.currentWeapon()
+        val ammoBefore = p.mag[w.id]
+        val bulletsBefore = engine.bullets.size
+
+        engine.setFiringState(true)
+        assertEquals("Magazine must decrement immediately on fire press before step()", ammoBefore - 1, p.mag[w.id])
+        assertTrue("Bullet must spawn immediately on fire press before step()", engine.bullets.size > bulletsBefore)
+        assertTrue("Cooldown must arm cleanly so next frame step() does not double-fire", p.fireCdMs > 0f)
+        engine.setFiringState(false)
+        snd.release()
+    }
 }
+
+

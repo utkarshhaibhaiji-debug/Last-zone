@@ -42,6 +42,14 @@ internal class ShadowCascadeSystem {
     private val lightView = FloatArray(16)
     private val lightProj = FloatArray(16)
     private val mvpTmp = FloatArray(16)
+    private val castMvpTmp = FloatArray(16)
+
+    private var lastShadowQuality: GraphicsQuality? = null
+    private var lastNearSnapX = Float.NaN
+    private var lastNearSnapZ = 0f
+    private var lastFarSnapX = Float.NaN
+    private var lastFarSnapZ = 0f
+    private var shadowFrame = 0
 
     // Exposed active cascade flags (1f = active, 0f = fallback)
     var nearActive = 0f
@@ -156,13 +164,51 @@ internal class ShadowCascadeSystem {
         camFx: Float, camFz: Float,
         sunX: Float, sunY: Float, sunZ: Float,
         viewW: Int, viewH: Int,
+        playerMoving: Boolean = false,
         drawCasters: (cx: Float, cz: Float, halfExtent: Float, vpMat: FloatArray, drawMesh: (GpuMesh, FloatArray?) -> Unit) -> Unit,
     ) {
         if (!ready || quality == GraphicsQuality.LOW) {
             nearActive = 0f
             farActive = 0f
+            lastShadowQuality = quality
             return
         }
+        shadowFrame++
+        val qualityChanged = lastShadowQuality != quality
+        lastShadowQuality = quality
+
+        val nearHalf = 420f
+        val nearCenterX = eyeX + camFx * 190f
+        val nearCenterZ = eyeZ + camFz * 190f
+        val nearTexel = (nearHalf * 2f) / nearRes
+        val nearSnapX = floor(nearCenterX / nearTexel) * nearTexel
+        val nearSnapZ = floor(nearCenterZ / nearTexel) * nearTexel
+        val nearMove = if (lastNearSnapX.isNaN()) Float.MAX_VALUE else hypot(nearSnapX - lastNearSnapX, nearSnapZ - lastNearSnapZ)
+        val needNear = qualityChanged || lastNearSnapX.isNaN() || if (playerMoving) {
+            nearMove >= 30f || (shadowFrame % 3 == 0 && nearMove >= 4f)
+        } else {
+            nearMove >= 2f
+        }
+
+        val farHalf = 960f
+        val farCenterX = eyeX + camFx * 440f
+        val farCenterZ = eyeZ + camFz * 440f
+        val farTexel = (farHalf * 2f) / farRes
+        val farSnapX = floor(farCenterX / farTexel) * farTexel
+        val farSnapZ = floor(farCenterZ / farTexel) * farTexel
+        val farMove = if (lastFarSnapX.isNaN()) Float.MAX_VALUE else hypot(farSnapX - lastFarSnapX, farSnapZ - lastFarSnapZ)
+        val needFar = quality == GraphicsQuality.HIGH && (
+            qualityChanged || lastFarSnapX.isNaN() || if (playerMoving) {
+                farMove >= 72f || (shadowFrame % 4 == 0 && farMove >= 12f)
+            } else {
+                farMove >= 6f
+            }
+        )
+
+        nearActive = 1f
+        farActive = if (quality == GraphicsQuality.HIGH) 1f else 0f
+        if (!needNear && !needFar) return
+
         val sunLen = hypot(hypot(sunX, sunY), sunZ).coerceAtLeast(0.001f)
         val sx = sunX / sunLen; val sy = sunY / sunLen; val sz = sunZ / sunLen
 
@@ -178,9 +224,8 @@ internal class ShadowCascadeSystem {
             if (modelMat == null) {
                 GLES20.glUniformMatrix4fv(sUMvp, 1, false, mvpTmp, 0)
             } else {
-                val out = FloatArray(16)
-                Matrix.multiplyMM(out, 0, mvpTmp, 0, modelMat, 0)
-                GLES20.glUniformMatrix4fv(sUMvp, 1, false, out, 0)
+                Matrix.multiplyMM(castMvpTmp, 0, mvpTmp, 0, modelMat, 0)
+                GLES20.glUniformMatrix4fv(sUMvp, 1, false, castMvpTmp, 0)
             }
             val stride = if (mesh.hasVertColor) 48 else 32
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mesh.vbo)
@@ -188,42 +233,40 @@ internal class ShadowCascadeSystem {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
         }
 
-        // Near tight cascade (enabled on MEDIUM and HIGH)
-        val nearHalf = 560f
-        renderSingleCascade(
-            fbo = nearFbo, res = nearRes,
-            centerX = eyeX + camFx * 230f,
-            centerZ = eyeZ + camFz * 230f,
-            halfExtent = nearHalf,
-            sx = sx, sy = sy, sz = sz,
-            outVp = nearVp,
-            drawCasters = drawCasters,
-            drawMesh = drawMesh,
-        )
-        nearActive = 1f
+        if (needNear) {
+            renderSingleCascade(
+                fbo = nearFbo, res = nearRes,
+                centerX = nearCenterX,
+                centerZ = nearCenterZ,
+                halfExtent = nearHalf,
+                sx = sx, sy = sy, sz = sz,
+                outVp = nearVp,
+                drawCasters = drawCasters,
+                drawMesh = drawMesh,
+            )
+            lastNearSnapX = nearSnapX
+            lastNearSnapZ = nearSnapZ
+        }
 
-        // Far wide cascade (enabled on HIGH only for crisp long shadows across whole towns)
-        if (quality == GraphicsQuality.HIGH) {
-            val farHalf = 1450f
+        if (needFar) {
             renderSingleCascade(
                 fbo = farFbo, res = farRes,
-                centerX = eyeX + camFx * 650f,
-                centerZ = eyeZ + camFz * 650f,
+                centerX = farCenterX,
+                centerZ = farCenterZ,
                 halfExtent = farHalf,
                 sx = sx, sy = sy, sz = sz,
                 outVp = farVp,
                 drawCasters = drawCasters,
                 drawMesh = drawMesh,
             )
-            farActive = 1f
-        } else {
-            farActive = 0f
+            lastFarSnapX = farSnapX
+            lastFarSnapZ = farSnapZ
         }
 
         if (sAP >= 0) GLES20.glDisableVertexAttribArray(sAP)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, viewW, viewH)
-        GLES20.glClearColor(0.48f, 0.72f, 0.94f, 1f)
+        GLES20.glClearColor(0.76f, 0.87f, 0.95f, 1f)
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -252,7 +295,7 @@ internal class ShadowCascadeSystem {
             snapX, snapY, snapZ,
             0f, 1f, 0f,
         )
-        Matrix.orthoM(lightProj, 0, -halfExtent, halfExtent, -halfExtent, halfExtent, 150f, 2000f)
+        Matrix.orthoM(lightProj, 0, -halfExtent, halfExtent, -halfExtent, halfExtent, 220f, 1620f)
         Matrix.multiplyMM(outVp, 0, lightProj, 0, lightView, 0)
         System.arraycopy(outVp, 0, mvpTmp, 0, 16)
 
