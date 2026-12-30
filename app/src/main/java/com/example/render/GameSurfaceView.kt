@@ -201,8 +201,8 @@ class GameSurfaceView(
                 KeyEvent.KEYCODE_2 -> { engine.selectSlot(1); return true }
                 KeyEvent.KEYCODE_B -> { engine.setBagOpen(!engine.bagOpen); return true }
                 KeyEvent.KEYCODE_V -> { engine.toggleFpp(); return true }
-                KeyEvent.KEYCODE_F -> { engine.toggleFreeCam(); return true }
-                KeyEvent.KEYCODE_M -> { engine.setDevMapOpen(!engine.devMapOpen); return true }
+                KeyEvent.KEYCODE_F -> { if (engine.devToolsEnabled) { engine.toggleFreeCam(); return true } }
+                KeyEvent.KEYCODE_M -> { if (engine.devToolsEnabled) { engine.setDevMapOpen(!engine.devMapOpen); return true } }
             }
         }
         when (keyCode) {

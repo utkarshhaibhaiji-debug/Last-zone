@@ -20,7 +20,7 @@ object ActionIcons {
         val strokeWidth: Float = 0f,
     )
 
-    private fun fromInlineSvg(name: String, vararg layers: SvgLayer): ImageVector {
+    private fun fromInlineSvg(name: String, vararg layers: SvgLayer, rotationDeg: Float = 0f): ImageVector {
         val builder = ImageVector.Builder(
             name = name,
             defaultWidth = 24.dp,
@@ -28,6 +28,13 @@ object ActionIcons {
             viewportWidth = 24f,
             viewportHeight = 24f,
         )
+        if (rotationDeg != 0f) {
+            builder.addGroup(
+                rotate = rotationDeg,
+                pivotX = 12f,
+                pivotY = 12f,
+            )
+        }
         for (layer in layers) {
             builder.addPath(
                 pathData = PathParser().parsePathString(layer.d).toNodes(),
@@ -39,30 +46,47 @@ object ActionIcons {
                 strokeLineJoin = StrokeJoin.Round,
             )
         }
+        if (rotationDeg != 0f) {
+            builder.clearGroup()
+        }
         return builder.build()
     }
 
-    /** Bullet + crosshair-burst icon for the primary Fire button. */
+    /** Bold angled bullet cartridge icon for the icon-only Fire button. */
     val Fire: ImageVector by lazy {
         fromInlineSvg(
             "svg_fire",
-            // Cardinal crosshair ticks
+            // Pointed warhead / ogive
             SvgLayer(
-                d = "M11.1,1.6 H12.9 V5.4 H11.1 Z " +
-                    "M11.1,18.6 H12.9 V22.4 H11.1 Z " +
-                    "M1.6,11.1 H5.4 V12.9 H1.6 Z " +
-                    "M18.6,11.1 H22.4 V12.9 H18.6 Z",
+                d = "M12.0,2.2 C14.9,5.6 16.0,8.2 16.0,11.0 V12.1 H8.0 V11.0 C8.0,8.2 9.1,5.6 12.0,2.2 Z",
             ),
-            // Diagonal burst rays
+            // Brass casing body
             SvgLayer(
-                d = "M5.0,5.0 L7.6,7.6 M19.0,5.0 L16.4,7.6 M5.0,19.0 L7.6,16.4 M19.0,19.0 L16.4,16.4",
-                fill = false,
-                strokeWidth = 2.0f,
+                d = "M8.0,13.2 H16.0 V19.0 H8.0 Z",
             ),
-            // Central bullet warhead & casing rim
+            // Extractor groove baseplate rim
             SvgLayer(
-                d = "M12.0,7.2 C13.5,9.0 14.0,10.8 14.0,12.9 V15.6 H10.0 V12.9 C10.0,10.8 10.5,9.0 12.0,7.2 Z " +
-                    "M9.6,16.3 H14.4 V17.5 H9.6 Z",
+                d = "M7.2,19.9 H16.8 V21.8 H7.2 Z",
+            ),
+            rotationDeg = 40f,
+        )
+    }
+
+    /** Upright bullet cartridge icon for compact ammo count chips. */
+    val Bullet: ImageVector by lazy {
+        fromInlineSvg(
+            "svg_bullet",
+            // Pointed warhead / ogive
+            SvgLayer(
+                d = "M12.0,2.0 C15.2,5.6 16.4,8.3 16.4,11.1 V12.2 H7.6 V11.1 C7.6,8.3 8.8,5.6 12.0,2.0 Z",
+            ),
+            // Casing body
+            SvgLayer(
+                d = "M7.6,13.3 H16.4 V19.1 H7.6 Z",
+            ),
+            // Base rim
+            SvgLayer(
+                d = "M6.8,20.0 H17.2 V22.0 H6.8 Z",
             ),
         )
     }
@@ -87,24 +111,19 @@ object ActionIcons {
         )
     }
 
-    /** Circular reload arrow around a curved rifle magazine. */
+    /** Circular reload arrow icon for the icon-only Reload button. */
     val Reload: ImageVector by lazy {
         fromInlineSvg(
             "svg_reload",
-            // Circular arrow arc sweeping clockwise from bottom-right around left & top to right
+            // Bold clockwise circular arc sweeping from bottom-right around left & top to upper-right
             SvgLayer(
-                d = "M16.2,19.4 A8.5,8.5 0 1,1 19.6,8.2",
+                d = "M17.2,17.2 A7.5,7.5 0 1,1 18.4,8.2",
                 fill = false,
-                strokeWidth = 2.1f,
+                strokeWidth = 2.5f,
             ),
-            // Crisp arrowhead at arc tip
+            // Crisp triangular arrowhead pointing clockwise at the end of the arc
             SvgLayer(
-                d = "M20.8,10.8 L16.2,8.8 L20.4,5.0 Z",
-            ),
-            // Curved magazine body + baseplate inside circle
-            SvgLayer(
-                d = "M9.6,7.4 H14.2 L13.8,11.6 L14.6,14.8 L9.8,15.2 L9.2,11.8 Z " +
-                    "M9.6,16.0 L14.9,15.6 L15.2,17.2 L9.9,17.6 Z",
+                d = "M19.9,10.8 L20.5,5.9 L15.5,8.7 Z",
             ),
         )
     }
@@ -275,6 +294,24 @@ object ActionIcons {
                     "M10.2,12.0 H20.0 M16.6,8.6 L20.0,12.0 L16.6,15.4",
                 fill = false,
                 strokeWidth = 2.1f,
+            ),
+        )
+    }
+
+    /** Double downward chevron arrow icon for live free-fall Dive button. */
+    val Dive: ImageVector by lazy {
+        fromInlineSvg(
+            "svg_dive",
+            SvgLayer(
+                d = "M6.5,5.5 L12.0,11.0 L17.5,5.5 " +
+                    "M6.5,12.0 L12.0,17.5 L17.5,12.0",
+                fill = false,
+                strokeWidth = 2.6f,
+            ),
+            SvgLayer(
+                d = "M8.0,20.5 H16.0",
+                fill = false,
+                strokeWidth = 2.2f,
             ),
         )
     }

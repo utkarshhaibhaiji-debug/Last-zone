@@ -42,9 +42,9 @@ internal interface VehicleDrawOps {
 
 /**
  * High-detail PBR vehicle drawers:
- * - Maruti Suzuki hatchback (metallic clearcoat paint, chrome trim, sloped glass, alloy wheels)
- * - TVS XL100 Cargo moped (spoked wheels, steerable forks, engine, heavy steel rack, wooden crate & panniers)
- * - Desert Buggy (tubular steel roll cage, coilover suspension, exposed engine, knobby beadlock wheels)
+ * - Kora Hatch compact car (metallic clearcoat paint, chrome trim, sloped glass, alloy wheels)
+ * - Mule Cargo moped (spoked wheels, steerable forks, engine, heavy steel rack, wooden crate & panniers)
+ * - Sand Viper desert buggy (tubular steel roll cage, coilover suspension, exposed engine, knobby beadlock wheels)
  */
 internal object VehicleDrawers {
     private const val HALF_PI = (PI * 0.5).toFloat()
@@ -106,7 +106,7 @@ internal object VehicleDrawers {
     private val crateEnds = floatArrayOf(-11.8f, -29.8f)
     private val crateStraps = floatArrayOf(-16.2f, -25.4f)
 
-    fun drawMarutiSuzuki(
+    fun drawKoraHatch(
         ops: VehicleDrawOps,
         box: GpuMesh,
         cyl: GpuMesh,
@@ -313,7 +313,7 @@ internal object VehicleDrawers {
         }
     }
 
-    fun drawTvsXl100Cargo(
+    fun drawMuleCargoMoped(
         ops: VehicleDrawOps,
         box: GpuMesh,
         cyl: GpuMesh,

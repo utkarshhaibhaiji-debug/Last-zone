@@ -334,18 +334,27 @@ fun HudEditorOverlay(
                             },
                         )
                     }
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = weaponsLabel,
-                    color = if (selected == HudGroup.WEAPONS) Amber else Color.White,
-                    fontFamily = RajdhaniFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    letterSpacing = 1.sp,
-                    textAlign = TextAlign.Center,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = weaponsLabel,
+                        color = if (selected == HudGroup.WEAPONS) Amber else Color.White,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.8.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GhostAmmoChip(name = "AK-M", count = "30 / 165", active = true)
+                        GhostAmmoChip(name = "MP5", count = "30 / 165", active = false)
+                    }
+                }
             }
 
             // Draggable Combat Cluster + Independently Draggable Fire Button (Bottom-Right)
@@ -404,7 +413,7 @@ fun HudEditorOverlay(
                 )
                 GhostCircle(
                     icon = ActionIcons.Reload,
-                    label = stringResource(R.string.hud_rld),
+                    label = null,
                     size = 44.dp,
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 76.dp, top = 22.dp),
                 )
@@ -456,25 +465,12 @@ fun HudEditorOverlay(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            imageVector = ActionIcons.Fire,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp),
-                        )
-                        Text(
-                            text = fireLabel,
-                            color = Color.White,
-                            fontFamily = RajdhaniFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.8.sp,
-                        )
-                    }
+                    Icon(
+                        imageVector = ActionIcons.Fire,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(44.dp),
+                    )
                 }
             }
         }
@@ -482,9 +478,55 @@ fun HudEditorOverlay(
 }
 
 @Composable
+private fun GhostAmmoChip(
+    name: String,
+    count: String,
+    active: Boolean,
+) {
+    Surface(
+        color = if (active) Amber.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(7.dp),
+        border = BorderStroke(if (active) 1.8.dp else 1.dp, if (active) Amber else Color.White.copy(alpha = 0.42f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Icon(
+                    imageVector = ActionIcons.Bullet,
+                    contentDescription = null,
+                    tint = if (active) Amber else Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(11.dp),
+                )
+                Text(
+                    text = count,
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontFamily = RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.5.sp,
+                    lineHeight = 11.sp,
+                )
+            }
+            Text(
+                text = name,
+                color = if (active) Amber else Color.White.copy(alpha = 0.72f),
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 7.5.sp,
+                lineHeight = 8.5.sp,
+            )
+        }
+    }
+}
+
+@Composable
 private fun GhostCircle(
     icon: ImageVector,
-    label: String,
+    label: String?,
     size: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -496,26 +538,35 @@ private fun GhostCircle(
             .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
+        if (label.isNullOrEmpty()) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(18.dp),
+                tint = Color.White.copy(alpha = 0.95f),
+                modifier = Modifier.size(26.dp),
             )
-            Text(
-                text = label,
-                color = Color.White.copy(alpha = 0.9f),
-                fontFamily = RajdhaniFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 8.sp,
-                lineHeight = 8.5.sp,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-            )
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = label,
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontFamily = RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.sp,
+                    lineHeight = 8.5.sp,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

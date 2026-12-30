@@ -463,10 +463,11 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
         val aimSpineShare = q.pitch * (1f - wDeath - wSwim - skydiveW)
         val totalSpineYaw = -hipYaw * 1.15f + throwTwist +
             (if (q.emoteKind == 2) -sin(et * 1.6f) * 0.25f * wEmote else 0f)
+        val diveW = skydiveW * q.diveBlend.coerceIn(0f, 1f)
         val totalSpinePitch = -(0.08f * wWalk + 0.22f * wRun + 0.32f * wSprint + 0.16f * wCrouch) +
             aimSpineShare * 0.48f +
             0.12f * rec * recScale + flinchPitch - hipPitch * 0.48f * (1f - wDeath) -
-            skydiveW * 0.92f + canopyW * 0.08f +
+            skydiveW * 0.92f - diveW * 0.42f + canopyW * 0.08f +
             (if (q.emoteKind == 0) 0.10f * wEmote else if (q.emoteKind == 1) 0.14f * sin(et * 1.4f) * wEmote else 0f)
         val totalSpineRoll = -hipRoll * 0.72f + turnLean * 0.78f + flinchRoll +
             (if (q.emoteKind == 2) cos(et * 1.6f) * 0.12f * wEmote else 0f)
@@ -707,9 +708,9 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
 
         // Skydiving spread-eagle arms & upright parachute riser-grip arms
         val airArmW = (skydiveW + canopyW).coerceIn(0f, 1f)
-        val skydiveArmPitch = -0.18f + sin(worldT * 7.5f + q.id) * 0.06f
-        val skydiveArmYaw = -0.88f
-        val skydiveElbow = 0.58f
+        val skydiveArmPitch = -0.18f - diveW * 0.96f + sin(worldT * (7.5f + diveW * 6.5f) + q.id) * (0.06f + diveW * 0.04f)
+        val skydiveArmYaw = -0.88f + diveW * 0.52f
+        val skydiveElbow = 0.58f - diveW * 0.36f
         val canopyArmPitch = 0.96f
         val canopyArmYaw = -0.22f
         val canopyElbow = 0.36f

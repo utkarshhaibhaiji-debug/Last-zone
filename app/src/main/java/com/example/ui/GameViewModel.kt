@@ -165,6 +165,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun jump() = engine.doJump()
+    fun setDiving(active: Boolean) = engine.setDivingState(active)
     fun reload() = engine.triggerReload()
     fun toggleScope() {
         engine.toggleScope()

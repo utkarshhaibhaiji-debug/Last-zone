@@ -239,6 +239,16 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private val cPlate = floatArrayOf(0.95f, 0.95f, 0.90f)
     private val cTempParticle = FloatArray(3)
     private val visibleRarePickups = ArrayList<com.example.game.Pickup>(32)
+    private val fadedPoles = ArrayList<com.example.game.UtilityPole>(16)
+    private val cPoleWood = floatArrayOf(0.36f, 0.28f, 0.20f)
+    private val cPoleConc = floatArrayOf(0.50f, 0.49f, 0.46f)
+    private val cInsulator = floatArrayOf(0.76f, 0.78f, 0.74f)
+    private val cTransformer = floatArrayOf(0.32f, 0.34f, 0.33f)
+    private val cRustDark = floatArrayOf(0.38f, 0.21f, 0.14f)
+    private val cAmmoOlive = floatArrayOf(0.24f, 0.31f, 0.16f)
+    private val cAmmoOliveDark = floatArrayOf(0.18f, 0.24f, 0.12f)
+    private val cBrass = floatArrayOf(0.88f, 0.72f, 0.24f)
+    private val cCopperTip = floatArrayOf(0.78f, 0.42f, 0.18f)
     private var vehicleGroundY = 0f
 
     private val drawOps = object : SceneDrawOps {
@@ -625,13 +635,13 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             isLob -> 54f
             freeCam -> 64f
             p.inPlane -> 68f
-            p.parachuting -> if (p.parachuteOpen) 62f else 70f
+            p.parachuting -> if (p.parachuteOpen) 62f else 70f + p.diveBlend * 8f
             engine.scoped -> p.currentWeapon().scopeFov
             engine.sprinting -> 66f
             p.vehicle != null -> 64f
             else -> 58f
         }
-        val tFov = (baseFov + if (isLob || freeCam) 0f else engine.fovPunch).coerceIn(14f, 76f)
+        val tFov = (baseFov + if (isLob || freeCam) 0f else engine.fovPunch).coerceIn(14f, 80f)
         curFov += (tFov - curFov) * 0.22f
         val nearPlane = when {
             p.inPlane || p.parachuting -> 16f
@@ -715,32 +725,98 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val cb = when {
                 p.parachuting && p.parachuteOpen -> 196f
                 p.parachuting -> 134f - sin(p.pitch) * 32f
-                p.vehicle != null -> 205f
+                p.vehicle != null -> 192f
                 engine.scoped -> -8f
                 engine.config.fpp -> -6f
-                else -> 136f
+                else -> 134f
             }
-            val cr = if (hideSelf || p.parachuting) 0f else 19f
+            val cr = when {
+                hideSelf || p.parachuting -> 0f
+                p.vehicle != null -> 10f
+                else -> 28f
+            }
+            val tgtSide = when {
+                hideSelf || p.parachuting -> 0f
+                p.vehicle != null -> 8f
+                else -> 21f
+            }
             val crouchDrop = if (p.crouch) 11f else if (p.landingRollT > 0f) sin((p.landingRollT / 0.42f).coerceIn(0f, 1f) * 3.1415927f) * 9f else 0f
             val cy = when {
                 p.parachuting && p.parachuteOpen -> p.py + 62f - sin(p.pitch) * 86f
-                p.parachuting -> p.py + 52f - sin(p.pitch) * 92f
-                p.vehicle != null -> 94f + p.py - crouchDrop
+                p.parachuting -> p.py + 52f + p.diveBlend * 28f - sin(p.pitch) * 92f
+                p.vehicle != null -> 86f + p.py - crouchDrop
                 hideSelf -> 35f + p.py - crouchDrop
-                else -> 70f + p.py - crouchDrop
+                else -> 72f + p.py - crouchDrop
             }
+            var camBlocked = false
             rawEye[0] = p.x - fx * cb + rx * cr + sh
-            val eyeGround = terrainHeight(rawEye[0], p.y - fz * cb + rz * cr + sh)
-            rawEye[1] = max(cy, eyeGround + 16f)
+            rawEye[1] = cy
             rawEye[2] = p.y - fz * cb + rz * cr + sh
-            rawTgt[0] = p.x + fx * (if (p.parachuting) 230f else 200f) + rx * cr
+            if (p.vehicle != null) {
+                val ox = p.x
+                val oy = p.py + 22f
+                val oz = p.y
+                var tMin = 1.0f
+                fun clipBox(bx: Float, byMin: Float, bz: Float, bw: Float, bh: Float, bd: Float) {
+                    val dx = rawEye[0] - ox
+                    val dy = rawEye[1] - oy
+                    val dz = rawEye[2] - oz
+                    var t0 = 0f
+                    var t1 = tMin
+                    fun slab(o: Float, d: Float, mn: Float, mx: Float): Boolean {
+                        if (abs(d) < 0.0001f) return o in mn..mx
+                        var inv0 = (mn - o) / d
+                        var inv1 = (mx - o) / d
+                        if (inv0 > inv1) { val tmp = inv0; inv0 = inv1; inv1 = tmp }
+                        t0 = max(t0, inv0)
+                        t1 = min(t1, inv1)
+                        return t0 <= t1
+                    }
+                    if (!slab(ox, dx, bx, bx + bw)) return
+                    if (!slab(oy, dy, byMin, byMin + bh)) return
+                    if (!slab(oz, dz, bz, bz + bd)) return
+                    if (t0 in 0.14f..tMin) {
+                        tMin = t0
+                    }
+                }
+                for (h in engine.houses) {
+                    if (abs(h.x + h.w * 0.5f - ox) < 360f && abs(h.y + h.h * 0.5f - oz) < 360f) {
+                        clipBox(h.x - 4f, h.baseY, h.y - 4f, h.w + 8f, GameConst.ROOF_HEIGHT, h.h + 8f)
+                    }
+                }
+                for (hut in engine.huts) {
+                    if (abs(hut.x + hut.w * 0.5f - ox) < 220f && abs(hut.y + hut.h * 0.5f - oz) < 220f) {
+                        clipBox(hut.x - 4f, hut.baseY, hut.y - 4f, hut.w + 8f, hut.height, hut.h + 8f)
+                    }
+                }
+                for (t in engine.towers) {
+                    if (abs(t.x + t.w * 0.5f - ox) < 200f && abs(t.y + t.h * 0.5f - oz) < 200f) {
+                        clipBox(t.x - 4f, t.baseY, t.y - 4f, t.w + 8f, t.height, t.h + 8f)
+                    }
+                }
+                for (c in engine.containers) {
+                    if (abs(c.x - ox) < 160f && abs(c.y - oz) < 160f) {
+                        clipBox(c.x - c.w * 0.5f - 4f, c.baseY, c.y - c.h * 0.5f - 4f, c.w + 8f, c.height, c.h + 8f)
+                    }
+                }
+                if (tMin < 0.99f) {
+                    val pullT = (tMin - 0.06f).coerceIn(0.24f, 0.98f)
+                    rawEye[0] = ox + (rawEye[0] - ox) * pullT
+                    rawEye[1] = oy + (rawEye[1] - oy) * pullT
+                    rawEye[2] = oz + (rawEye[2] - oz) * pullT
+                    camBlocked = true
+                }
+            }
+            val eyeGround = terrainHeight(rawEye[0], rawEye[2])
+            rawEye[1] = max(rawEye[1], eyeGround + 16f)
+            rawTgt[0] = p.x + fx * (if (p.parachuting) 230f else 200f) + rx * tgtSide
             rawTgt[1] = when {
                 p.parachuting && p.parachuteOpen -> p.py + 18f + sin(p.pitch) * 215f
                 p.parachuting -> p.py + 12f + sin(p.pitch) * 235f
                 hideSelf -> 33f + p.py - crouchDrop + sin(p.pitch) * 185f
                 else -> 28f + p.py - crouchDrop + sin(p.pitch) * 185f
             }
-            rawTgt[2] = p.y + fz * (if (p.parachuting) 230f else 200f) + rz * cr
+            rawTgt[2] = p.y + fz * (if (p.parachuting) 230f else 200f) + rz * tgtSide
             if (!camInit) {
                 smoothEye[0] = rawEye[0]; smoothEye[1] = rawEye[1]; smoothEye[2] = rawEye[2]
                 smoothTgt[0] = rawTgt[0]; smoothTgt[1] = rawTgt[1]; smoothTgt[2] = rawTgt[2]
@@ -748,7 +824,8 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             } else {
                 val ck = when {
                     p.parachuting -> 0.24f
-                    p.vehicle != null -> 0.22f
+                    p.vehicle != null && camBlocked -> 0.56f
+                    p.vehicle != null -> 0.26f
                     else -> 0.62f
                 }
                 for (ci in 0..2) {
@@ -1018,6 +1095,36 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             }
         }
 
+        // Dynamic highway utility poles (drawn opaque normally, faded out transparently when between driving camera and car)
+        fadedPoles.clear()
+        val drivingCameraFade = !isLob && !freeCam && p.vehicle != null
+        val segDx = p.x - ex
+        val segDz = p.y - ez
+        val segLenSq = segDx * segDx + segDz * segDz
+        for (pi in engine.utilityPoles.indices) {
+            val pole = engine.utilityPoles[pi]
+            if (!visible(pole.x, pole.z, propMaxD, 80f)) continue
+            var occludesView = false
+            if (drivingCameraFade && segLenSq > 1f) {
+                val tProj = ((pole.x - ex) * segDx + (pole.z - ez) * segDz) / segLenSq
+                if (tProj in -0.05f..1.05f) {
+                    val closestX = ex + segDx * tProj
+                    val closestZ = ez + segDz * tProj
+                    val perpSq = (pole.x - closestX) * (pole.x - closestX) + (pole.z - closestZ) * (pole.z - closestZ)
+                    if (perpSq < 40f * 40f) occludesView = true
+                }
+                if (!occludesView) {
+                    val camDistSq = (pole.x - ex) * (pole.x - ex) + (pole.z - ez) * (pole.z - ez)
+                    if (camDistSq < 56f * 56f) occludesView = true
+                }
+            }
+            if (occludesView) {
+                fadedPoles.add(pole)
+            } else {
+                drawUtilityPole(pole, 1f, tex)
+            }
+        }
+
         // High-poly sculpted boulders with 3-tier distance LOD & frustum culling
         val rockLod0D2 = when (gfxQuality) {
             GraphicsQuality.LOW -> 0f
@@ -1157,11 +1264,11 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             vehicleRig.rotateX(v.cachedSlopeRoll + v.suspRoll)
             vehicleRig.rotateZ(v.cachedSlopePitch + v.suspPitch)
             when (v.kind) {
-                VehicleKind.MARUTI -> VehicleDrawers.drawMarutiSuzuki(
+                VehicleKind.KORA -> VehicleDrawers.drawKoraHatch(
                     vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
                     simpleLod = simpleLod, chamfer = meshChamfer, capsule = meshCapsule, suspBounce = suspBounce,
                 )
-                VehicleKind.XL100 -> VehicleDrawers.drawTvsXl100Cargo(
+                VehicleKind.MULE -> VehicleDrawers.drawMuleCargoMoped(
                     vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
                     simpleLod = simpleLod, chamfer = meshChamfer, capsule = meshCapsule, suspBounce = suspBounce,
                 )
@@ -1176,7 +1283,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         for (it in engine.pickups) {
             if (!visible(it.x, it.y, 540f, 60f)) continue
             val isW = it.type.startsWith("w")
-            val by = it.z + 5f + sin(worldT * 3f + it.x * 0.1f) * 1.8f
+            val by = it.z + 5f + sin(worldT * 2.4f + it.x * 0.1f) * 1.4f
             val dx = it.x - ex; val dz = it.y - ez
             val distSq = dx * dx + dz * dz
             val col = when {
@@ -1192,7 +1299,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                     tex = tex,
                     ox = it.x,
                     oz = it.y,
-                    ang = worldT * 1.6f,
+                    ang = worldT * 1.25f,
                     baseF = 0f,
                     baseR = 0f,
                     baseY = by + 2f,
@@ -1201,11 +1308,31 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                     muzzleFlash = false,
                     compact = distSq > 200f * 200f,
                 )
+            } else if (it.type == "am") {
+                val spinAng = worldT * 0.95f
+                // Olive-drab steel ammo can with hinged lid, carry handle, caliber stripe & visible brass cartridges
+                drawLocal(meshChamfer, it.x, it.y, spinAng, 0f, -1.4f, by, 11.8f, 7.6f, 6.8f, cAmmoOlive, 1f, tex.container, 0.35f, 0.45f)
+                drawLocal(meshBox, it.x, it.y, spinAng, 0f, -1.4f, by + 4.0f, 12.6f, 1.5f, 7.4f, cAmmoOliveDark, 1f, tex.container, 0.25f, 0.50f)
+                drawLocal(meshBox, it.x, it.y, spinAng, 0f, -1.4f, by + 0.6f, 12.1f, 1.9f, 7.1f, cAmmo, 1f, tex.stucco, 0.08f, 0.30f)
+                drawLocal(meshBox, it.x, it.y, spinAng, 0f, -1.4f, by + 5.2f, 5.2f, 1.1f, 1.3f, cGunBarrel, 1f, tex.container, 0.2f, 0.72f)
+                drawLocal(meshBox, it.x, it.y, spinAng, 6.1f, -1.4f, by + 1.4f, 0.9f, 3.2f, 2.2f, cGunBarrel, 1f, tex.container, 0.2f, 0.72f)
+                if (distSq < 320f * 320f) {
+                    for (ci in -1..1) {
+                        val cOff = ci * 3.1f
+                        drawLocal(meshCylC, it.x, it.y, spinAng, cOff, 4.4f, by - 0.8f, 2.2f, 5.2f, 2.2f, cBrass, 1f, tex.container, 0.1f, 0.82f)
+                        drawLocal(meshCone, it.x, it.y, spinAng, cOff, 4.4f, by + 1.8f, 1.05f, 2.5f, 1.05f, cCopperTip, 1f, tex.container, 0.1f, 0.78f)
+                    }
+                }
+            } else if (it.type == "med") {
+                val spinAng = worldT * 1.15f
+                drawLocal(meshChamfer, it.x, it.y, spinAng, 0f, 0f, by, 13f, 8f, 10f, cWhite, 1f, tex.stucco, 0.12f, 0.45f)
+                drawLocal(meshBox, it.x, it.y, spinAng, 0f, 0f, by + 4.3f, 6.2f, 1.0f, 2.1f, cMed, 1f, tex.stucco, 0.05f, 0.35f)
+                drawLocal(meshBox, it.x, it.y, spinAng, 0f, 0f, by + 4.3f, 2.1f, 1.0f, 6.2f, cMed, 1f, tex.stucco, 0.05f, 0.35f)
             } else {
                 drawLocal(
-                    meshBox, it.x, it.y, worldT * 1.6f, 0f, 0f, by,
-                    14f, 9f, 12f,
-                    col, 1f, tex.container, 0.14f, 0.5f,
+                    meshChamfer, it.x, it.y, worldT * 1.25f, 0f, 0f, by,
+                    13.5f, 8.8f, 11.5f,
+                    col, 1f, tex.container, 0.18f, 0.5f,
                 )
             }
             if (it.rare) {
@@ -1534,6 +1661,10 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             GLES20.glEnable(GLES20.GL_CULL_FACE)
         }
+        // Utility poles blocking the driving camera-to-car sightline fade semi-transparently
+        for (i in fadedPoles.indices) {
+            drawUtilityPole(fadedPoles[i], 0.18f, tex)
+        }
         GLES20.glDepthMask(true)
 
         for (bu in engine.bullets) {
@@ -1704,6 +1835,30 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     private fun setWaveMode(mode: Float) {
         GLES20.glUniform1f(uWaveMode, mode)
         GLES20.glUniform1f(uVsWaveMode, mode)
+    }
+
+    private fun drawUtilityPole(pole: com.example.game.UtilityPole, alpha: Float, textures: ProceduralTextures) {
+        val ry = if (pole.alongX) 1.5707964f else 0f
+        val poleH = 166f
+        val ca = cos(ry)
+        val sa = sin(ry)
+        val armY = pole.y + poleH - 16f
+        // Grounded concrete footing collar
+        draw(meshCyl, pole.x, pole.y - 16f, pole.z, 8.2f, 26f, 8.2f, 0f, cPoleConc, alpha, textures.concrete, 0.72f, 0.10f)
+        // Main pole shaft
+        draw(meshCyl, pole.x, pole.y - 4f, pole.z, 4.4f, poleH + 4f, 4.4f, 0f, cPoleWood, alpha, textures.bark, 0.78f, 0.08f)
+        // Crossarm & steel saddle bracket
+        draw(meshBox, pole.x, armY, pole.z, 58f, 6.0f, 6.0f, ry, cPoleWood, alpha, textures.bark, 0.76f, 0.08f)
+        draw(meshBox, pole.x, armY - 4.5f, pole.z, 18f, 3.2f, 7.2f, ry, cRustDark, alpha, textures.container, 0.62f, 0.30f)
+        // 3 ceramic insulators
+        for (side in floatArrayOf(-24f, 0f, 24f)) {
+            draw(meshCyl, pole.x + ca * side, armY + 3f, pole.z - sa * side, 2.4f, 5.2f, 2.4f, 0f, cInsulator, alpha, textures.concrete, 0.25f, 0.55f)
+        }
+        // Optional transformer
+        if (pole.hasTransformer) {
+            draw(meshCyl, pole.x + ca * 12f, armY - 40f, pole.z - sa * 12f, 9.2f, 24f, 9.2f, 0f, cTransformer, alpha, textures.container, 0.62f, 0.30f)
+            draw(meshBox, pole.x + ca * 6f, armY - 28f, pole.z - sa * 6f, 10f, 3f, 4f, ry, cSteel, alpha, textures.container, 0.30f, 0.50f)
+        }
     }
 
     private fun draw(

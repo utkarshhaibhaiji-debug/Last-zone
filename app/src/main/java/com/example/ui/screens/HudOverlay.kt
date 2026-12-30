@@ -50,10 +50,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +79,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.game.GameConfig
 import com.example.game.GameHudSnapshot
@@ -88,6 +91,7 @@ import com.example.ui.components.DamageNumbersLayer
 import com.example.ui.components.HitMarkerOverlay
 import com.example.ui.components.HurtArcOverlay
 import com.example.ui.components.MinimapCard
+import com.example.ui.components.PickupLabelsLayer
 import com.example.ui.components.ScopeOverlay
 import com.example.ui.components.TacticalChip
 import com.example.ui.components.VirtualJoystickOverlay
@@ -133,15 +137,21 @@ fun HudOverlay(
     onSetFreeCamAlt: (Float) -> Unit,
     onOpenDevMap: () -> Unit,
     onDropPlayerAtCam: () -> Unit,
+    showDevTools: Boolean = BuildConfig.DEBUG,
+    onSetDiving: (Boolean) -> Unit = {},
 ) {
     val hudLayout = config.hudLayout.clamped()
     val onHapticTap = rememberActionHaptic()
     // Fullscreen un-padded combat feedback layers
     if (!hud.freeCamEnabled) {
         ScopeOverlay(visible = hud.scoped, label = hud.scopeLabel)
-        CrosshairOverlay(spread = hud.spread, visible = !hud.scoped)
+        CrosshairOverlay(
+            spread = hud.spread,
+            visible = !hud.scoped && !hud.inVehicle && !hud.inPlane && !hud.parachuting,
+        )
         HitMarkerOverlay(kind = hud.hitMarker, alpha = hud.hitMarkerAlpha)
         HurtArcOverlay(alpha = hud.hurtAlpha, angleDeg = hud.hurtAngleDeg)
+        PickupLabelsLayer(hud = hud)
         DamageNumbersLayer(hud = hud)
     }
     VirtualJoystickOverlay(hud = hud)
@@ -176,24 +186,26 @@ fun HudOverlay(
                 borderColor = if (hud.zoneShrinking) Color.White.copy(alpha = 0.6f) else Cyan.copy(alpha = 0.55f),
                 backgroundColor = if (hud.zoneShrinking) TacticalRed.copy(alpha = 0.85f) else TacticalGlass,
             )
-            // Developer Free-Cam & Teleport triggers
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DevHudPill(
-                    label = stringResource(if (hud.freeCamEnabled) R.string.dev_exit_cam else R.string.dev_free_cam),
-                    active = hud.freeCamEnabled,
-                    activeColor = Cyan,
-                    contentDesc = stringResource(R.string.cd_dev_free_cam),
-                    testTag = "btn_dev_freecam",
-                    onClick = onToggleFreeCam,
-                )
-                DevHudPill(
-                    label = stringResource(R.string.dev_tp_map),
-                    active = false,
-                    activeColor = Amber,
-                    contentDesc = stringResource(R.string.cd_dev_tp_map),
-                    testTag = "btn_dev_teleport",
-                    onClick = onOpenDevMap,
-                )
+            // Developer Free-Cam & Teleport triggers (debug builds only)
+            if (showDevTools) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DevHudPill(
+                        label = stringResource(if (hud.freeCamEnabled) R.string.dev_exit_cam else R.string.dev_free_cam),
+                        active = hud.freeCamEnabled,
+                        activeColor = Cyan,
+                        contentDesc = stringResource(R.string.cd_dev_free_cam),
+                        testTag = "btn_dev_freecam",
+                        onClick = onToggleFreeCam,
+                    )
+                    DevHudPill(
+                        label = stringResource(R.string.dev_tp_map),
+                        active = false,
+                        activeColor = Amber,
+                        contentDesc = stringResource(R.string.cd_dev_tp_map),
+                        testTag = "btn_dev_teleport",
+                        onClick = onOpenDevMap,
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 hud.feed.forEach { entry ->
@@ -287,7 +299,7 @@ fun HudOverlay(
             }
         }
 
-        // Top-Right: Minimap (tap to open Teleport Map) + Settings / Pause
+        // Top-Right: Minimap (tap to open Teleport Map in debug builds) + Settings / Pause
         Column(
             modifier = Modifier.align(Alignment.TopEnd),
             horizontalAlignment = Alignment.End,
@@ -296,10 +308,14 @@ fun HudOverlay(
             val cdTpMap = stringResource(R.string.cd_dev_tp_map)
             MinimapCard(
                 hud = hud,
-                modifier = Modifier
-                    .clickable(onClick = onOpenDevMap)
-                    .semantics { contentDescription = cdTpMap }
-                    .testTag("hud_minimap_tp"),
+                modifier = if (showDevTools) {
+                    Modifier
+                        .clickable(onClick = onOpenDevMap)
+                        .semantics { contentDescription = cdTpMap }
+                        .testTag("hud_minimap_tp")
+                } else {
+                    Modifier.testTag("hud_minimap")
+                },
             )
             val cdSettings = stringResource(R.string.cd_settings)
             val cdPause = stringResource(R.string.cd_pause)
@@ -347,7 +363,7 @@ fun HudOverlay(
             }
         }
 
-        if (hud.freeCamEnabled) {
+        if (showDevTools && hud.freeCamEnabled) {
             // Bottom-Center: Free-Cam Speed / Drop Player / Teleport Map controls
             val spdLabel = when (hud.freeCamSpeedIdx) {
                 0 -> "SPD 1X"
@@ -482,9 +498,9 @@ fun HudOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .offset(x = hudLayout.weaponsX.dp, y = hudLayout.weaponsY.dp)
-                .widthIn(max = 260.dp),
+                .widthIn(max = 240.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             if (hud.inPlane) {
                 Surface(
@@ -526,14 +542,20 @@ fun HudOverlay(
                     )
                 }
             } else if (hud.parachuting) {
+                val pillAccent = when {
+                    hud.parachuteOpen -> Cyan
+                    hud.isDiving -> TacticalRedLight
+                    else -> Amber
+                }
                 Surface(
                     color = TacticalGlass,
                     shape = RoundedCornerShape(99.dp),
-                    border = BorderStroke(1.dp, (if (hud.parachuteOpen) Cyan else Amber).copy(alpha = 0.85f)),
+                    border = BorderStroke(if (hud.isDiving) 1.5.dp else 1.dp, pillAccent.copy(alpha = 0.90f)),
                 ) {
+                    val diveSuffix = if (!hud.parachuteOpen && hud.isDiving) " · ${stringResource(R.string.hud_diving)}" else ""
                     Text(
-                        text = "${stringResource(R.string.hud_alt_fmt, hud.altitudeMeters)} · ${stringResource(R.string.hud_alt_speed_fmt, hud.descentSpeedMps)}",
-                        color = if (hud.parachuteOpen) Cyan else Amber,
+                        text = "${stringResource(R.string.hud_alt_fmt, hud.altitudeMeters)} · ${stringResource(R.string.hud_alt_speed_fmt, hud.descentSpeedMps)}$diveSuffix",
+                        color = pillAccent,
                         fontFamily = RajdhaniFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
@@ -550,34 +572,103 @@ fun HudOverlay(
                 )
                 Text(
                     text = landingHint,
-                    color = if (hud.parachuteOpen && hud.altitudeMeters < 35) EmeraldLight else Color.White.copy(alpha = 0.86f),
+                    color = when {
+                        hud.parachuteOpen && hud.altitudeMeters < 35 -> EmeraldLight
+                        hud.isDiving -> TacticalRedLight
+                        else -> Color.White.copy(alpha = 0.86f)
+                    },
                     fontFamily = RajdhaniFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     letterSpacing = 0.9.sp,
                 )
                 if (!hud.parachuteOpen) {
-                    val chuteCd = stringResource(R.string.cd_open_chute)
-                    Button(
-                        onClick = onJump,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Cyan,
-                            contentColor = OnAmber,
+                    val currentSetDiving by rememberUpdatedState(onSetDiving)
+                    var divePressed by remember { mutableStateOf(false) }
+                    DisposableEffect(Unit) {
+                        onDispose { currentSetDiving(false) }
+                    }
+                    val diveActive = divePressed || hud.isDiving
+                    val diveScale by animateFloatAsState(
+                        targetValue = if (divePressed) 0.92f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.58f,
+                            stiffness = Spring.StiffnessHigh,
                         ),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics { contentDescription = chuteCd }
-                            .testTag("btn_open_chute"),
+                        label = "dive_btn_scale",
+                    )
+                    val diveCd = stringResource(R.string.cd_dive)
+                    val chuteCd = stringResource(R.string.cd_open_chute)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = stringResource(R.string.hud_open_chute),
-                            fontFamily = RajdhaniFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            letterSpacing = 1.4.sp,
-                        )
+                        Surface(
+                            color = if (diveActive) TacticalRed else TacticalGlassStrong,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.5.dp, if (diveActive) TacticalRedLight else Amber),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .scale(diveScale)
+                                .semantics { contentDescription = diveCd }
+                                .testTag("btn_dive")
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        divePressed = true
+                                        onHapticTap()
+                                        currentSetDiving(true)
+                                        try {
+                                            waitForUpOrCancellation()
+                                        } finally {
+                                            divePressed = false
+                                            currentSetDiving(false)
+                                        }
+                                    }
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = ActionIcons.Dive,
+                                    contentDescription = null,
+                                    tint = if (diveActive) Color.White else Amber,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(if (diveActive) R.string.hud_diving else R.string.hud_dive),
+                                    color = if (diveActive) Color.White else Amber,
+                                    fontFamily = RajdhaniFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    letterSpacing = 1.4.sp,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onJump,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Cyan,
+                                contentColor = OnAmber,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics { contentDescription = chuteCd }
+                                .testTag("btn_open_chute"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.hud_open_chute),
+                                fontFamily = RajdhaniFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                letterSpacing = 1.4.sp,
+                            )
+                        }
                     }
                 }
             } else if (hud.inVehicle) {
@@ -637,7 +728,7 @@ fun HudOverlay(
                 }
             }
 
-            // Armor + HP bars
+            // Armor + HP bars (compact so center player view stays clear)
             val hpFrac = (hud.hp.toFloat() / maxOf(1, hud.maxHp)).coerceIn(0f, 1f)
             val hpColor = when {
                 hpFrac > 0.55f -> EmeraldLight
@@ -646,11 +737,11 @@ fun HudOverlay(
             }
             Surface(
                 color = TacticalGlass,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, TacticalBorder),
-                modifier = Modifier.width(216.dp),
+                modifier = Modifier.width(164.dp),
             ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -660,21 +751,23 @@ fun HudOverlay(
                             color = Muted,
                             fontFamily = RajdhaniFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
+                            fontSize = 9.5.sp,
+                            lineHeight = 10.sp,
                         )
                         Text(
-                            text = "${hud.hp} / ${hud.maxHp}",
+                            text = "${hud.hp}/${hud.maxHp}",
                             color = Foreground,
                             fontFamily = RajdhaniFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
+                            fontSize = 10.5.sp,
+                            lineHeight = 10.sp,
                         )
                     }
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(1.5.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(5.dp)
+                            .height(3.5.dp)
                             .clip(RoundedCornerShape(99.dp))
                             .background(Color(0x99000000)),
                     ) {
@@ -685,11 +778,11 @@ fun HudOverlay(
                                 .background(TacticalBlue),
                         )
                     }
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
+                            .height(5.5.dp)
                             .clip(RoundedCornerShape(99.dp))
                             .background(Color(0x99000000)),
                     ) {
@@ -743,7 +836,7 @@ fun HudOverlay(
                 )
                 CircleHudButton(
                     icon = ActionIcons.Reload,
-                    label = stringResource(R.string.hud_rld),
+                    label = null,
                     size = 48.dp,
                     bgColor = TacticalGlass,
                     contentDesc = stringResource(R.string.cd_reload),
@@ -903,50 +996,66 @@ private fun WeaponSlotChip(
     testTag: String,
     onClick: () -> Unit,
 ) {
-    Surface(
-        color = if (active) Amber.copy(alpha = 0.25f) else TacticalGlass,
-        shape = RoundedCornerShape(9.dp),
-        border = BorderStroke(if (active) 2.dp else 1.dp, if (active) Amber else TacticalBorder),
+    val cdText = stringResource(
+        if (active) R.string.cd_weapon_slot_selected else R.string.cd_weapon_slot,
+        name,
+        ammo,
+        reserve,
+    )
+    // Keep 48.dp minimum touch target while rendering a compact 38.dp visual chip
+    Box(
         modifier = Modifier
-            .widthIn(min = 84.dp)
+            .widthIn(min = 78.dp)
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .semantics { contentDescription = cdText }
             .clickable(onClick = onClick)
             .testTag(testTag),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        Surface(
+            color = if (active) Amber.copy(alpha = 0.22f) else TacticalGlass,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(if (active) 2.dp else 1.dp, if (active) Amber else TacticalBorder),
+            modifier = Modifier
+                .widthIn(min = 78.dp)
+                .height(38.dp),
         ) {
-            if (active) {
+            Column(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = ActionIcons.Bullet,
+                        contentDescription = null,
+                        tint = if (active) Amber else Foreground.copy(alpha = 0.85f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "$ammo / $reserve",
+                        color = if (active) Color.White else Foreground.copy(alpha = 0.85f),
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        lineHeight = 13.5.sp,
+                        maxLines = 1,
+                    )
+                }
                 Text(
-                    text = stringResource(R.string.hud_in_hand),
-                    color = Amber,
-                    fontFamily = RajdhaniFontFamily,
+                    text = name,
+                    color = if (active) Amber.copy(alpha = 0.92f) else Muted,
+                    fontFamily = InterFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 8.5.sp,
-                    lineHeight = 9.sp,
-                    letterSpacing = 0.8.sp,
+                    lineHeight = 9.5.sp,
+                    letterSpacing = 0.5.sp,
+                    maxLines = 1,
                 )
             }
-            Text(
-                text = name,
-                color = if (active) Amber else Foreground,
-                fontFamily = RajdhaniFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                lineHeight = 14.sp,
-                letterSpacing = 0.8.sp,
-            )
-            Text(
-                text = "$ammo / $reserve",
-                color = Muted,
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
-            )
         }
     }
 }
@@ -987,7 +1096,7 @@ private fun rememberActionHaptic(): () -> Unit {
 @Composable
 private fun CircleHudButton(
     icon: ImageVector,
-    label: String,
+    label: String?,
     size: Dp,
     bgColor: Color,
     contentDesc: String,
@@ -1011,7 +1120,11 @@ private fun CircleHudButton(
         if (isPressed) onHapticTap()
     }
 
+    val iconOnly = label.isNullOrEmpty()
     val iconSize = when {
+        iconOnly && size >= 54.dp -> 32.dp
+        iconOnly && size >= 50.dp -> 30.dp
+        iconOnly -> 28.dp
         size >= 54.dp -> 23.dp
         size >= 50.dp -> 21.dp
         else -> 19.dp
@@ -1047,28 +1160,42 @@ private fun CircleHudButton(
                 .clip(CircleShape)
                 .indication(interactionSource, LocalIndication.current),
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = textColor,
-                    modifier = Modifier.size(iconSize),
-                )
-                Text(
-                    text = label,
-                    color = textColor,
-                    fontFamily = RajdhaniFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 8.5.sp,
-                    lineHeight = 9.sp,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                    letterSpacing = 0.25.sp,
-                )
+            if (iconOnly) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = textColor,
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = textColor,
+                        modifier = Modifier.size(iconSize),
+                    )
+                    Text(
+                        text = label,
+                        color = textColor,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.5.sp,
+                        lineHeight = 9.sp,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        letterSpacing = 0.25.sp,
+                    )
+                }
             }
         }
     }
@@ -1143,27 +1270,12 @@ private fun FireHoldButton(
                 .border(3.dp, Color.White.copy(alpha = if (pressed) 1f else 0.92f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    imageVector = ActionIcons.Fire,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp),
-                )
-                Spacer(Modifier.height(1.dp))
-                Text(
-                    text = stringResource(R.string.hud_fire),
-                    color = Color.White,
-                    fontFamily = RajdhaniFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.5.sp,
-                    lineHeight = 11.sp,
-                    letterSpacing = 0.8.sp,
-                )
-            }
+            Icon(
+                imageVector = ActionIcons.Fire,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(44.dp),
+            )
         }
     }
 }

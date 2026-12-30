@@ -170,9 +170,9 @@ internal object StaticPropsEmitter {
                 if (hypot(x - gorX, z - roadY) < 152f + pad) return false
             }
             for (h in engine.houses) {
-                // Keep wide clearance near front (y) and right (x + w) doors
+                // Keep wide clearance near front (y) door
                 val frontPad = pad + 26f
-                if (x > h.x - pad && x < h.x + h.w + frontPad && z > h.y - frontPad && z < h.y + h.h + pad) {
+                if (x > h.x - pad && x < h.x + h.w + pad && z > h.y - frontPad && z < h.y + h.h + pad) {
                     return false
                 }
             }
@@ -192,6 +192,8 @@ internal object StaticPropsEmitter {
 
         val colOut = engine.propColliders
         colOut.clear()
+        val poleOut = engine.utilityPoles
+        poleOut.clear()
 
         // 1. Crates & oil barrels tucked beside houses (back & west edges, never blocking doors)
         for (hi in engine.houses.indices) {
@@ -279,8 +281,9 @@ internal object StaticPropsEmitter {
                 val valid = !nearBik && !nearGor && isClearOfWorld(x, z, 12f, avoidRoads = false)
                 if (valid) {
                     val gy = terrainHeight(x, z)
-                    val cell = cellFor(x, z)
-                    emitUtilityPole(cell, box, cyl, x, gy, z, alongX, hasTransformer = (idx % 6 == 2))
+                    val hasTransformer = (idx % 6 == 2)
+                    // Register dynamic UtilityPole so renderer can fade poles between driving camera & vehicle
+                    poleOut.add(com.example.game.UtilityPole(x, gy, z, alongX, hasTransformer))
                     // Register solid pole collider so neither characters nor vehicles can pass through rods/poles
                     colOut.add(com.example.game.SolidPropCircle(x, z, 8.6f, 166f, gy))
                     val wireY = gy + 154f

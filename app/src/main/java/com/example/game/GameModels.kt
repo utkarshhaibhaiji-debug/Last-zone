@@ -18,8 +18,23 @@ object GameConst {
     const val ROAD_EW_Y = HALF_MAP
     const val ROAD_GORARI_X = 3500f
     const val ROAD_BIKRAMGANJ_X = 8200f
-    const val FLOOR_HEIGHT = 68f
-    const val ROOF_HEIGHT = 136f
+    // Scale reference: skinned standing player mesh measures 45.0 units = 1.8 m (25 units/m)
+    const val PLAYER_HEIGHT_M = 1.8f
+    const val PLAYER_HEIGHT_U = 45.0f
+    const val UNITS_PER_METER = PLAYER_HEIGHT_U / PLAYER_HEIGHT_M
+    const val FLOOR_HEIGHT_M = 3.2f
+    const val FLOOR_HEIGHT = FLOOR_HEIGHT_M * UNITS_PER_METER // 80f (3.2 m)
+    const val ROOF_HEIGHT = FLOOR_HEIGHT * 2f // 160f (6.4 m)
+    const val DOOR_HEIGHT_M = 2.2f
+    const val DOOR_WIDTH_M = 1.2f
+    const val DOOR_HEIGHT = DOOR_HEIGHT_M * UNITS_PER_METER // 55f (2.2 m)
+    const val DOOR_WIDTH = DOOR_WIDTH_M * UNITS_PER_METER // 30f (1.2 m)
+    const val WINDOW_SILL_M = 1.0f
+    const val WINDOW_SILL = WINDOW_SILL_M * UNITS_PER_METER // 25f (1.0 m)
+    const val WINDOW_HEIGHT = 1.2f * UNITS_PER_METER // 30f (1.2 m)
+    const val JUMP_HEIGHT_M = 0.6f
+    const val GRAVITY = 620f
+    val JUMP_VELOCITY = kotlin.math.sqrt(2f * GRAVITY * JUMP_HEIGHT_M * UNITS_PER_METER)
     const val NUM_PLAYERS = 20
     const val ZONE_HOLD = 28f
     const val ZONE_SHRINK = 24f
@@ -73,9 +88,9 @@ enum class VehicleKind(
     val maxSpeed: Float,
     val color: FloatArray,
 ) {
-    MARUTI("MARUTI SUZUKI", 36f, 74f, 28f, 415f, floatArrayOf(0.92f, 0.93f, 0.94f)),
-    BUGGY("BUGGY", 42f, 72f, 30f, 470f, floatArrayOf(0.95f, 0.62f, 0.14f)),
-    XL100("TVS XL100", 18f, 56f, 18f, 385f, floatArrayOf(0.16f, 0.44f, 0.24f)),
+    KORA("KORA HATCH", 36f, 74f, 28f, 415f, floatArrayOf(0.92f, 0.93f, 0.94f)),
+    BUGGY("SAND VIPER", 42f, 72f, 30f, 470f, floatArrayOf(0.95f, 0.62f, 0.14f)),
+    MULE("MULE CARGO", 18f, 56f, 18f, 385f, floatArrayOf(0.16f, 0.44f, 0.24f)),
 }
 
 data class WeaponDef(
@@ -306,7 +321,30 @@ class Vehicle(
     var prevSpeed: Float = 0f
 }
 
-class Pickup(val x: Float, val y: Float, val z: Float, val type: String, val rare: Boolean)
+class Pickup(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val type: String,
+    val rare: Boolean,
+    val amount: Int = defaultAmountFor(type),
+) {
+    companion object {
+        fun defaultAmountFor(type: String): Int = when {
+            type == "am" -> 45
+            type.startsWith("w") -> WEAPONS[type.substring(1).toInt()].magSize
+            else -> 1
+        }
+    }
+}
+
+class UtilityPole(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val alongX: Boolean,
+    val hasTransformer: Boolean,
+)
 
 class Combatant(
     val id: Int,
@@ -327,7 +365,7 @@ class Combatant(
 ) {
     var py: Float = 0f
     var vy: Float = 0f
-    val r: Float = 13f
+    val r: Float = 11.5f
     var pitch: Float = 0f
     var hp: Float = maxHp
     var armor: Float = 0f
@@ -380,6 +418,8 @@ class Combatant(
     var inPlane: Boolean = false
     var parachuting: Boolean = false
     var parachuteOpen: Boolean = false
+    var diving: Boolean = false
+    var diveBlend: Float = 0f
     var chuteOpenBlend: Float = 0f
     var glideVx: Float = 0f
     var glideVz: Float = 0f
@@ -519,6 +559,15 @@ data class ScreenDamageNumber(
     val alpha: Float,
 )
 
+data class ScreenPickupLabel(
+    val xFrac: Float,
+    val yFrac: Float,
+    val title: String,
+    val countText: String,
+    val isAmmo: Boolean,
+    val distMeters: Int,
+)
+
 data class MinimapHouse(val x: Float, val y: Float, val w: Float, val h: Float)
 data class MinimapDot(val x: Float, val y: Float, val firing: Boolean = false)
 
@@ -577,6 +626,7 @@ data class GameHudSnapshot(
     val toast: String? = null,
     val feed: List<FeedEntry> = emptyList(),
     val damageNumbers: List<ScreenDamageNumber> = emptyList(),
+    val pickupLabels: List<ScreenPickupLabel> = emptyList(),
     val playerX: Float = GameConst.HALF_MAP,
     val playerY: Float = GameConst.HALF_MAP,
     val playerAng: Float = 0f,
@@ -606,6 +656,7 @@ data class GameHudSnapshot(
     val inPlane: Boolean = false,
     val parachuting: Boolean = false,
     val parachuteOpen: Boolean = false,
+    val isDiving: Boolean = false,
     val altitudeMeters: Int = 0,
     val descentSpeedMps: Int = 0,
     val autoChuteAltMeters: Int = 128,

@@ -77,6 +77,8 @@
     <string name="cd_med">Use medkit</string>
     <string name="cd_frag">Throw frag grenade</string>
     <string name="cd_vehicle">Enter or exit vehicle</string>
+    <string name="cd_weapon_slot">%1$s, %2$d of %3$d ammo</string>
+    <string name="cd_weapon_slot_selected">%1$s selected, %2$d of %3$d ammo</string>
     <string name="empty_slot">Empty</string>
     <string name="tutorial_title">QUICK CONTROLS</string>
     <string name="tutorial_move">LEFT SIDE: Drag to move</string>
@@ -120,7 +122,10 @@
     <string name="hud_alt_freefall">FALL</string>
     <string name="hud_alt_chute">CHUTE</string>
     <string name="hud_alt_gnd">GND</string>
-    <string name="hud_fall_hint">STEER · LOOK DOWN TO DIVE</string>
+    <string name="hud_fall_hint">STEER · HOLD DIVE OR LOOK DOWN</string>
+    <string name="hud_dive">DIVE</string>
+    <string name="hud_diving">DIVING</string>
+    <string name="cd_dive">Hold to dive faster</string>
     <string name="hud_chute_hint">CANOPY OPEN · STEER TO SPOT</string>
     <string name="hud_flare_hint">FLARING · LANDING</string>
     <string name="cd_eject_plane">Jump out of airplane</string>

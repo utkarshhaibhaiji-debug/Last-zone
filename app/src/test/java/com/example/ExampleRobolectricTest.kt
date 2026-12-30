@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -176,12 +177,29 @@ class ExampleRobolectricTest {
         val diveVy = p.vy
         assertTrue("Diving should descend faster than level glide (dive=$diveVy glide=$glideVy)", kotlin.math.abs(diveVy) > kotlin.math.abs(glideVy))
 
-        // Open parachute -> blooms smoothly and slows descent
+        // Holding live Dive button activates diving even at level pitch and descends much faster
+        p.pitch = 0f
+        engine.setDivingState(true)
+        repeat(20) { engine.step(0.05f) }
+        val btnDiveSnap = engine.snapshot()
+        assertTrue("Holding dive button should report isDiving=true", btnDiveSnap.isDiving)
+        assertTrue("Button dive should descend significantly faster than level glide (vy=${p.vy}, glide=$glideVy)", kotlin.math.abs(p.vy) > kotlin.math.abs(glideVy) * 1.8f)
+        engine.setDivingState(false)
+        engine.step(0.05f)
+        assertTrue("Releasing dive button at level pitch should stop diving", !engine.snapshot().isDiving)
+
+        // Open parachute -> blooms smoothly, glides faster horizontally, and descends slower than free-fall
         engine.doJump()
         assertTrue("Second jump tap opens chute", p.parachuteOpen)
+        assertTrue("Opening chute clears isDiving", !engine.snapshot().isDiving)
+        engine.keyW = true
         repeat(20) { engine.step(0.05f) }
+        engine.keyW = false
+        val chuteHorizSpd = kotlin.math.hypot(p.glideVx, p.glideVz)
         assertTrue("Canopy deploy blend should animate open (${p.chuteOpenBlend})", p.chuteOpenBlend > 0.75f)
-        assertTrue("Open chute should descend slower than free-fall", kotlin.math.abs(p.vy) < kotlin.math.abs(glideVy))
+        assertTrue("Open chute should descend slower than free-fall (vy=${p.vy}, glide=$glideVy)", kotlin.math.abs(p.vy) < kotlin.math.abs(glideVy))
+        assertTrue("Open chute descent should be faster than old 34 u/s (vy=${p.vy})", kotlin.math.abs(p.vy) > 44f)
+        assertTrue("Open chute horizontal speed should be faster than old 208 u/s (spd=$chuteHorizSpd)", chuteHorizSpd > 280f)
 
         // Simulate final approach to touchdown
         p.py = engine.floorAt(p.x, p.y, p.py) + 12f
@@ -498,8 +516,8 @@ class ExampleRobolectricTest {
         }
         assertTrue("Braking must produce finite non-zero pitch dive (${buggy.suspPitch})", buggy.suspPitch.isFinite() && buggy.suspPitch > 0.01f)
 
-        val marutiTurn = com.example.game.Vehicle(
-            kind = com.example.game.VehicleKind.MARUTI,
+        val koraTurn = com.example.game.Vehicle(
+            kind = com.example.game.VehicleKind.KORA,
             x = 5200f,
             y = com.example.game.GameConst.ROAD_EW_Y,
             ang = 0f,
@@ -507,8 +525,8 @@ class ExampleRobolectricTest {
             speed = 220f
             prevSpeed = 220f
         }
-        val xlTurn = com.example.game.Vehicle(
-            kind = com.example.game.VehicleKind.XL100,
+        val muleTurn = com.example.game.Vehicle(
+            kind = com.example.game.VehicleKind.MULE,
             x = 5200f,
             y = com.example.game.GameConst.ROAD_EW_Y,
             ang = 0f,
@@ -517,15 +535,20 @@ class ExampleRobolectricTest {
             prevSpeed = 180f
         }
         repeat(15) {
-            engine.updateVehicleSuspension(marutiTurn, 0.03f, steerInput = 1f)
-            engine.updateVehicleSuspension(xlTurn, 0.03f, steerInput = 1f)
+            engine.updateVehicleSuspension(koraTurn, 0.03f, steerInput = 1f)
+            engine.updateVehicleSuspension(muleTurn, 0.03f, steerInput = 1f)
         }
-        assertTrue("Maruti should roll outward on turn (${marutiTurn.suspRoll})", marutiTurn.suspRoll < -0.01f)
-        assertTrue("XL100 should lean inward on turn (${xlTurn.suspRoll})", xlTurn.suspRoll > 0.05f)
+        assertTrue("Kora Hatch should roll outward on turn (${koraTurn.suspRoll})", koraTurn.suspRoll < -0.01f)
+        assertTrue("Mule Cargo should lean inward on turn (${muleTurn.suspRoll})", muleTurn.suspRoll > 0.05f)
         assertTrue(
             "All wheel compressions and heave must remain finite",
             buggy.suspHeave.isFinite() && buggy.wheelComp.all { it.isFinite() && kotlin.math.abs(it) <= 5.41f }
         )
+        // Verify fictional vehicle names only
+        com.example.game.VehicleKind.entries.forEach { kind ->
+            val u = kind.label.uppercase()
+            assertTrue("Unexpected real brand in ${kind.label}", !u.contains("MARUTI") && !u.contains("SUZUKI") && !u.contains("TVS") && !u.contains("XL100"))
+        }
         snd.release()
     }
 
@@ -589,6 +612,7 @@ class ExampleRobolectricTest {
     fun `action buttons render inline svg icons with compact labels and trigger callbacks`() {
         val icons = listOf(
             ActionIcons.Fire,
+            ActionIcons.Bullet,
             ActionIcons.Scope,
             ActionIcons.Reload,
             ActionIcons.Jump,
@@ -608,6 +632,7 @@ class ExampleRobolectricTest {
         }
 
         val clicked = mutableSetOf<String>()
+        val selectedSlots = mutableListOf<Int>()
         composeRule.setContent {
             BattleGroundTheme {
                 HudOverlay(
@@ -616,6 +641,12 @@ class ExampleRobolectricTest {
                         inPlane = false,
                         parachuting = false,
                         inVehicle = false,
+                        slot0Name = "AK-M",
+                        slot0Ammo = 30,
+                        slot1Name = "MP5",
+                        slot1Ammo = 24,
+                        reserveAmmo = 165,
+                        activeSlot = 0,
                         medkits = 2,
                         frags = 3,
                     ),
@@ -626,7 +657,7 @@ class ExampleRobolectricTest {
                     onUseMed = { clicked.add("med") },
                     onThrowFrag = { clicked.add("frag") },
                     onToggleVehicle = {},
-                    onSelectSlot = {},
+                    onSelectSlot = { selectedSlots.add(it) },
                     onJump = { clicked.add("jump") },
                     onReload = { clicked.add("reload") },
                     onToggleScope = { clicked.add("scope") },
@@ -644,17 +675,50 @@ class ExampleRobolectricTest {
             }
         }
 
-        listOf("btn_fire", "btn_scope", "btn_reload", "btn_jump", "btn_crouch", "btn_emote", "btn_bag", "btn_med", "btn_frag")
+        listOf("btn_fire", "btn_scope", "btn_reload", "btn_jump", "btn_crouch", "btn_emote", "btn_bag", "btn_med", "btn_frag", "slot_0", "slot_1")
             .forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed() }
-        listOf("FIRE", "SCOPE", "RLD", "JUMP", "CROUCH", "EMOTE", "BAG", "MED 2", "FRAG 3")
+        // Fire, Reload, and weapon slot chips must not render removed text labels
+        composeRule.onNodeWithText("FIRE").assertDoesNotExist()
+        composeRule.onNodeWithText("RLD").assertDoesNotExist()
+        composeRule.onNodeWithText("IN HAND").assertDoesNotExist()
+        // Remaining buttons keep their labels, and ammo chips keep count + small weapon name
+        listOf("SCOPE", "JUMP", "CROUCH", "EMOTE", "BAG", "MED 2", "FRAG 3", "30 / 165", "24 / 165", "AK-M", "MP5")
             .forEach { lbl -> composeRule.onNodeWithText(lbl).assertIsDisplayed() }
+        // Accessibility labels stay intact on icon-only buttons and weapon chips
+        composeRule.onNodeWithTag("btn_fire").assertContentDescriptionEquals("Hold to fire")
+        composeRule.onNodeWithTag("btn_reload").assertContentDescriptionEquals("Reload weapon")
+        composeRule.onNodeWithTag("slot_0").assertContentDescriptionEquals("AK-M selected, 30 of 165 ammo")
+        composeRule.onNodeWithTag("slot_1").assertContentDescriptionEquals("MP5, 24 of 165 ammo")
 
         listOf("btn_scope", "btn_reload", "btn_jump", "btn_crouch", "btn_emote", "btn_bag", "btn_med", "btn_frag")
             .forEach { tag -> composeRule.onNodeWithTag(tag).performClick() }
+        composeRule.onNodeWithTag("slot_1").performClick()
         assertEquals(
             setOf("scope", "reload", "jump", "crouch", "emote", "bag", "med", "frag"),
             clicked,
         )
+        assertEquals(listOf(1), selectedSlots)
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h400dp-land")
+    fun `hud editor renders icon-only fire and reload ghosts and saves layout`() {
+        var saved = false
+        composeRule.setContent {
+            BattleGroundTheme {
+                com.example.ui.screens.HudEditorOverlay(
+                    config = GameConfig(),
+                    onCancel = {},
+                    onSave = { _, _ -> saved = true },
+                )
+            }
+        }
+        listOf("hud_drag_combat", "hud_drag_fire", "hud_drag_utility", "hud_drag_weapons", "hud_editor_save")
+            .forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed() }
+        composeRule.onNodeWithText("FIRE").assertDoesNotExist()
+        composeRule.onNodeWithText("RLD").assertDoesNotExist()
+        composeRule.onNodeWithTag("hud_editor_save").performClick()
+        assertTrue("HUD editor Save button should invoke onSave", saved)
     }
 
     @Test
@@ -715,6 +779,210 @@ class ExampleRobolectricTest {
         assertTrue("Cooldown must arm cleanly so next frame step() does not double-fire", p.fireCdMs > 0f)
         engine.setFiringState(false)
         snd.release()
+    }
+
+    @Test
+    fun `metric building scale, 0_6m jump limit, solid stair-side walls, and ammo pickup labels work`() {
+        // 1. Metric scale check (1.8m player = 45u -> 25u/m)
+        assertEquals(1.8f, com.example.game.GameConst.PLAYER_HEIGHT_M, 0.001f)
+        assertEquals(25.0f, com.example.game.GameConst.UNITS_PER_METER, 0.001f)
+        assertEquals(80.0f, com.example.game.GameConst.FLOOR_HEIGHT, 0.001f)
+        assertEquals(55.0f, com.example.game.GameConst.DOOR_HEIGHT, 0.001f)
+        assertEquals(30.0f, com.example.game.GameConst.DOOR_WIDTH, 0.001f)
+        assertEquals(25.0f, com.example.game.GameConst.WINDOW_SILL, 0.001f)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = GameEngine(
+            com.example.game.GamePreferences(context),
+            com.example.game.SoundEngine(context),
+        )
+        engine.startMatch()
+        engine.ejectFromPlane()
+        val p = engine.player!!
+        p.parachuting = false
+        p.parachuteOpen = false
+
+        // 2. Jump peak height stays ~0.6 m (15 units), never near 1 floor (80 units)
+        p.x = 5200f
+        p.y = 6400f
+        val groundY = com.example.game.terrainHeight(p.x, p.y)
+        p.py = groundY
+        p.vy = 0f
+        engine.doJump()
+        var peakRise = 0f
+        repeat(45) {
+            engine.step(0.016f)
+            peakRise = kotlin.math.max(peakRise, p.py - groundY)
+        }
+        assertTrue("Jump height should be ~0.6m (15u), got $peakRise", peakRise in 11f..17.5f)
+
+        // 3. Building walls solid on all sides except front doorway (no fake east stair-side doorway)
+        val h = engine.houses.first()
+        assertEquals("House door width should be 1.2m (30u)", com.example.game.GameConst.DOOR_WIDTH, h.doorW, 0.01f)
+        val eastWallX = h.x + h.w - h.wallT * 0.5f
+        val midZ = h.y + h.h * 0.5f
+        // Ground floor east wall blocks & pushes player outside
+        p.x = eastWallX
+        p.y = midZ
+        p.py = h.baseY + 2f
+        p.vy = 0f
+        engine.step(0.016f)
+        assertTrue("East stair-side ground wall must be solid and push player out (x=${p.x}, eastWall=${h.x + h.w})", p.x >= h.x + h.w || p.x <= h.x + h.w - h.wallT)
+        // Second floor east wall must ALSO be solid (previously wall checks stopped at FLOOR_HEIGHT - 8)
+        p.x = eastWallX
+        p.y = midZ
+        p.py = h.baseY + com.example.game.GameConst.FLOOR_HEIGHT + 12f
+        engine.step(0.016f)
+        assertTrue("Second-floor east wall must remain solid (x=${p.x})", p.x >= h.x + h.w || p.x <= h.x + h.w - h.wallT)
+
+        // Real front doorway (center of south/y wall) remains passable
+        val doorCenterX = h.x + h.w * 0.5f
+        p.x = doorCenterX
+        p.y = h.y + h.wallT * 0.5f
+        p.py = h.baseY + 4f
+        engine.step(0.016f)
+        assertTrue(
+            "Real front doorway must allow player to stay centered in opening (x=${p.x}, doorX=$doorCenterX)",
+            kotlin.math.abs(p.x - doorCenterX) < 1.0f && kotlin.math.abs(p.y - (h.y + h.wallT * 0.5f)) < 1.0f,
+        )
+
+        // 4. Ammo pickup adds count and projects floating name + count label
+        engine.pickups.clear()
+        p.x = 5200f
+        p.y = 6400f
+        p.py = com.example.game.terrainHeight(5200f, 6400f)
+        p.ang = 0f
+        p.pitch = 0f
+        val amPickup = com.example.game.Pickup(
+            x = 5280f,
+            y = 6400f,
+            z = com.example.game.terrainHeight(5280f, 6400f),
+            type = "am",
+            rare = false,
+            amount = 45,
+        )
+        engine.pickups.add(amPickup)
+        val vMat = FloatArray(16)
+        val pMat = FloatArray(16)
+        android.opengl.Matrix.setLookAtM(vMat, 0, p.x, p.py + 50f, p.y, p.x + 120f, p.py + 10f, p.y, 0f, 1f, 0f)
+        android.opengl.Matrix.perspectiveM(pMat, 0, 58f, 1.8f, 2f, 5000f)
+        android.opengl.Matrix.multiplyMM(engine.lastVp, 0, pMat, 0, vMat, 0)
+
+        val labelSnap = engine.snapshot()
+        assertTrue("Nearby ammo pickup should project floating label", labelSnap.pickupLabels.any { it.title == "AMMO" && it.countText == "x45" })
+
+        val reserveBefore = p.reserveAmmo
+        p.x = amPickup.x
+        p.y = amPickup.y
+        p.py = amPickup.z
+        engine.step(0.016f)
+        assertEquals("Picking up ammo should add pickup.amount to reserve", reserveBefore + 45, p.reserveAmmo)
+
+        // 7. Dev tool gating blocks teleport/freecam when devToolsEnabled = false
+        engine.devToolsEnabled = false
+        engine.toggleFreeCam()
+        engine.setDevMapOpen(true)
+        assertTrue("Free Cam must be disabled when devToolsEnabled is false", !engine.freeCamEnabled)
+        assertTrue("Dev Map must be disabled when devToolsEnabled is false", !engine.devMapOpen)
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h400dp-land")
+    fun `release hud hides dev buttons and driving hides crosshair while showing pickup labels`() {
+        composeRule.setContent {
+            BattleGroundTheme {
+                HudOverlay(
+                    hud = GameHudSnapshot(
+                        phase = GamePhase.PLAY,
+                        inVehicle = true,
+                        vehicleLabel = "KORA HATCH",
+                        vehicleSpeedKmh = 64,
+                        pickupLabels = listOf(
+                            com.example.game.ScreenPickupLabel(0.5f, 0.5f, "AMMO", "x45", isAmmo = true, distMeters = 3),
+                        ),
+                    ),
+                    config = GameConfig(),
+                    onOpenSettings = {},
+                    onPause = {},
+                    onOpenBag = {},
+                    onUseMed = {},
+                    onThrowFrag = {},
+                    onToggleVehicle = {},
+                    onSelectSlot = {},
+                    onJump = {},
+                    onReload = {},
+                    onToggleScope = {},
+                    onToggleCrouch = {},
+                    onEmote = {},
+                    onSetFiring = {},
+                    onLookDelta = { _, _ -> },
+                    onDismissTutorial = {},
+                    onToggleFreeCam = {},
+                    onCycleFreeCamSpeed = {},
+                    onSetFreeCamAlt = {},
+                    onOpenDevMap = {},
+                    onDropPlayerAtCam = {},
+                    showDevTools = false,
+                )
+            }
+        }
+        composeRule.onNodeWithTag("btn_dev_freecam").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn_dev_teleport").assertDoesNotExist()
+        composeRule.onNodeWithTag("hud_crosshair").assertDoesNotExist()
+        composeRule.onNodeWithTag("pickup_label_0").assertIsDisplayed()
+        composeRule.onNodeWithText("AMMO").assertIsDisplayed()
+        composeRule.onNodeWithText("x45").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h400dp-land")
+    fun `free-fall shows live dive button and hides it when parachute opens`() {
+        val openState = androidx.compose.runtime.mutableStateOf(false)
+        composeRule.setContent {
+            BattleGroundTheme {
+                HudOverlay(
+                    hud = GameHudSnapshot(
+                        phase = GamePhase.PLAY,
+                        inPlane = false,
+                        parachuting = true,
+                        parachuteOpen = openState.value,
+                        isDiving = !openState.value,
+                        altitudeMeters = 280,
+                        descentSpeedMps = 48,
+                    ),
+                    config = GameConfig(),
+                    onOpenSettings = {},
+                    onPause = {},
+                    onOpenBag = {},
+                    onUseMed = {},
+                    onThrowFrag = {},
+                    onToggleVehicle = {},
+                    onSelectSlot = {},
+                    onJump = {},
+                    onReload = {},
+                    onToggleScope = {},
+                    onToggleCrouch = {},
+                    onEmote = {},
+                    onSetFiring = {},
+                    onLookDelta = { _, _ -> },
+                    onDismissTutorial = {},
+                    onToggleFreeCam = {},
+                    onCycleFreeCamSpeed = {},
+                    onSetFreeCamAlt = {},
+                    onOpenDevMap = {},
+                    onDropPlayerAtCam = {},
+                    onSetDiving = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("btn_dive").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_open_chute").assertIsDisplayed()
+        composeRule.onNodeWithText("DIVING").assertIsDisplayed()
+
+        composeRule.runOnIdle { openState.value = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_dive").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn_open_chute").assertDoesNotExist()
     }
 }
 

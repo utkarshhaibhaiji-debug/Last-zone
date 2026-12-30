@@ -59,6 +59,7 @@ import com.example.ui.theme.RajdhaniFontFamily
 import com.example.ui.theme.TacticalBorder
 import com.example.ui.theme.TacticalGlass
 import com.example.ui.theme.TacticalRed
+import com.example.ui.theme.TacticalRedLight
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -133,7 +134,7 @@ fun ScopeOverlay(visible: Boolean, label: String) {
 @Composable
 fun CrosshairOverlay(spread: Float, visible: Boolean) {
     if (!visible) return
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    Canvas(modifier = Modifier.fillMaxSize().testTag("hud_crosshair")) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.48f
         val gap = (8f + spread * 14f) * density
@@ -240,6 +241,59 @@ fun DamageNumbersLayer(hud: GameHudSnapshot) {
                         )
                     },
             )
+        }
+    }
+}
+
+@Composable
+fun PickupLabelsLayer(hud: GameHudSnapshot) {
+    if (hud.pickupLabels.isEmpty()) return
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("pickup_labels_layer"),
+    ) {
+        val density = LocalDensity.current
+        val wPx = with(density) { maxWidth.toPx() }
+        val hPx = with(density) { maxHeight.toPx() }
+        hud.pickupLabels.forEachIndexed { idx, lbl ->
+            val accent = if (lbl.isAmmo) Amber else Cyan
+            Surface(
+                color = Color(0xCC0A120F),
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.78f)),
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (lbl.xFrac * wPx - 34f * density.density).roundToInt(),
+                            (lbl.yFrac * hPx - 28f * density.density).roundToInt(),
+                        )
+                    }
+                    .testTag("pickup_label_$idx"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = lbl.title,
+                        color = accent,
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        lineHeight = 11.sp,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = lbl.countText,
+                        color = Color.White,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp,
+                    )
+                }
+            }
         }
     }
 }
@@ -593,12 +647,14 @@ fun AltitudeMeterCard(
         hud.inPlane -> Amber
         hud.parachuteOpen && hud.altitudeMeters < 45 -> EmeraldLight
         hud.parachuteOpen -> Cyan
+        hud.isDiving -> TacticalRedLight
         else -> Amber
     }
     val phaseLabel = stringResource(
         when {
             hud.inPlane -> R.string.hud_alt_plane
             hud.parachuteOpen -> R.string.hud_alt_chute
+            hud.isDiving -> R.string.hud_dive
             else -> R.string.hud_alt_freefall
         },
     )

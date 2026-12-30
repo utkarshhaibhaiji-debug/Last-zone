@@ -592,12 +592,12 @@ internal object StaticWorldBatcher {
         val wt = h.wallT
         val lw = mx - h.doorW * 0.5f - h.x
         val rw = h.x + h.w - (mx + h.doorW * 0.5f)
-        val gm = my - h.doorW * 0.45f
-        val gx = my + h.doorW * 0.45f
-        val rgFrontLen = gm - h.y
-        val rgBackLen = h.y + h.h - gx
-        val roofW = h.w - 72f
-        val roofCx = h.x + (h.w - 78f) * 0.5f
+        val doorH = GameConst.DOOR_HEIGHT
+        val winSill = GameConst.WINDOW_SILL
+        val winH = GameConst.WINDOW_HEIGHT
+        val stairWellW = 74f
+        val roofW = h.w - stairWellW
+        val roofCx = h.x + (h.w - stairWellW) * 0.5f
 
         // 1. Poured concrete plinth & doorstep
         val retTop = by + 1.2f
@@ -608,8 +608,7 @@ internal object StaticWorldBatcher {
         low.emit(StaticBucket.CONCRETE, box, mx + h.doorW * 0.5f + rw * 0.5f, by + 2.6f, h.y + wt * 0.5f - 2.2f, rw + 4f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 0.70f)
         low.emit(StaticBucket.CONCRETE, box, mx, by + 2.6f, h.y + h.h - wt * 0.5f + 2.2f, h.w + 8f, 5.2f, wt + 4.4f, 0f, cErangelRoofDark, 0.70f)
         low.emit(StaticBucket.CONCRETE, box, h.x + wt * 0.5f - 2.2f, by + 2.6f, my, wt + 4.4f, 5.2f, h.h + 8f, 0f, cErangelRoofDark, 0.70f)
-        low.emit(StaticBucket.CONCRETE, box, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, h.y + rgFrontLen * 0.5f, wt + 4.4f, 5.2f, rgFrontLen + 4f, 0f, cErangelRoofDark, 0.70f)
-        low.emit(StaticBucket.CONCRETE, box, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, gx + rgBackLen * 0.5f, wt + 4.4f, 5.2f, rgBackLen + 4f, 0f, cErangelRoofDark, 0.70f)
+        low.emit(StaticBucket.CONCRETE, box, h.x + h.w - wt * 0.5f + 2.2f, by + 2.6f, my, wt + 4.4f, 5.2f, h.h + 8f, 0f, cErangelRoofDark, 0.70f)
 
         val stepBot = min(by - 12f, h.stepGroundY - 10f)
         val step1H = (by + 4.4f) - stepBot
@@ -617,16 +616,15 @@ internal object StaticWorldBatcher {
         low.emit(StaticBucket.CONCRETE, box, mx, stepBot + step1H * 0.5f, h.y - 10f, h.doorW + 18f, step1H, 20f, 0f, cErangelRoofDark, 0.68f)
         low.emit(StaticBucket.CONCRETE, box, mx, stepBot + step2H * 0.5f, h.y - 22f, h.doorW + 24f, step2H, 8f, 0f, cErangelTrim, 0.62f)
 
-        // 2. Ground floor chipped/stained stucco walls
+        // 2. Ground floor chipped/stained stucco walls (only real front doorway has an opening)
         low.emit(StaticBucket.STUCCO, box, h.x + lw * 0.5f, by + fh * 0.5f, h.y + wt * 0.5f, lw, fh, wt, 0f, wallCol, 0.72f)
         low.emit(StaticBucket.STUCCO, box, mx + h.doorW * 0.5f + rw * 0.5f, by + fh * 0.5f, h.y + wt * 0.5f, rw, fh, wt, 0f, wallCol, 0.72f)
         low.emit(StaticBucket.STUCCO, box, mx, by + fh * 0.5f, h.y + h.h - wt * 0.5f, h.w, fh, wt, 0f, wallCol, 0.72f)
         low.emit(StaticBucket.STUCCO, box, h.x + wt * 0.5f, by + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 0.72f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f, by + fh * 0.5f, h.y + rgFrontLen * 0.5f, wt, fh, rgFrontLen, 0f, wallCol, 0.72f)
-        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f, by + fh * 0.5f, gx + rgBackLen * 0.5f, wt, fh, rgBackLen, 0f, wallCol, 0.72f)
+        low.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f, by + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 0.72f)
 
-        val doorH = fh * 0.88f
-        low.emit(StaticBucket.STUCCO, box, mx, by + fh * 0.94f + 2f, h.y + wt * 0.5f, h.doorW, fh - doorH - 4f, wt, 0f, wallCol, 0.72f)
+        val lintelH = (fh - doorH).coerceAtLeast(4f)
+        low.emit(StaticBucket.STUCCO, box, mx, by + doorH + lintelH * 0.5f, h.y + wt * 0.5f, h.doorW, lintelH, wt, 0f, wallCol, 0.72f)
 
         // Weathered brick lower wainscot course + damp stain skirt
         val brickH = 22f
@@ -635,8 +633,7 @@ internal object StaticWorldBatcher {
         low.emit(StaticBucket.BRICK, box, mx + h.doorW * 0.5f + rw * 0.5f, brickY, h.y - 0.65f, rw, brickH, 1.3f, 0f, cBrickBase, 0.82f)
         low.emit(StaticBucket.BRICK, box, mx, brickY, h.y + h.h + 0.65f, h.w, brickH, 1.3f, 0f, cBrickBase, 0.82f)
         low.emit(StaticBucket.BRICK, box, h.x - 0.65f, brickY, my, 1.3f, brickH, h.h, 0f, cBrickBase, 0.82f)
-        low.emit(StaticBucket.BRICK, box, h.x + h.w + 0.65f, brickY, h.y + rgFrontLen * 0.5f, 1.3f, brickH, rgFrontLen, 0f, cBrickBase, 0.82f)
-        low.emit(StaticBucket.BRICK, box, h.x + h.w + 0.65f, brickY, gx + rgBackLen * 0.5f, 1.3f, brickH, rgBackLen, 0f, cBrickBase, 0.82f)
+        low.emit(StaticBucket.BRICK, box, h.x + h.w + 0.65f, brickY, my, 1.3f, brickH, h.h, 0f, cBrickBase, 0.82f)
 
         // Exposed chipped-plaster brick patch accents
         low.emit(StaticBucket.BRICK, box, mx - h.w * 0.14f, by + fh * 0.70f, h.y + h.h + 0.5f, 26f, 16f, 0.9f, 0f, cBrickDark, 0.85f)
@@ -647,37 +644,35 @@ internal object StaticWorldBatcher {
         low.emit(StaticBucket.STUCCO, box, mx + h.doorW * 0.5f + rw * 0.5f, by + 9.0f, h.y - 1.1f, rw, 8f, 1.1f, 0f, cErangelWeather, 0.66f)
         low.emit(StaticBucket.STUCCO, box, mx, by + 9.0f, h.y + h.h + 1.1f, h.w, 8f, 1.1f, 0f, cErangelWeather, 0.66f)
         low.emit(StaticBucket.STUCCO, box, h.x - 1.1f, by + 9.0f, my, 1.1f, 8f, h.h, 0f, cErangelWeather, 0.66f)
+        low.emit(StaticBucket.STUCCO, box, h.x + h.w + 1.1f, by + 9.0f, my, 1.1f, 8f, h.h, 0f, cErangelWeather, 0.66f)
 
-        // 3. Door frames, ajar weathered wood door panels & corrugated rusted awnings
-        low.emit(StaticBucket.WOOD, box, mx - h.doorW * 0.5f - 2.2f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.4f, doorH, wt + 6f, 0f, cWood, 0.45f)
-        low.emit(StaticBucket.WOOD, box, mx + h.doorW * 0.5f + 2.2f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.4f, doorH, wt + 6f, 0f, cWood, 0.45f)
-        low.emit(StaticBucket.WOOD, box, mx, by + doorH + 3.0f, h.y + wt * 0.5f, h.doorW + 12f, 6.0f, wt + 8f, 0f, cWood, 0.45f)
+        // 3. Front door frame (2.2 x 1.2 m), ajar weathered wood door panel & corrugated rusted awning
+        low.emit(StaticBucket.WOOD, box, mx - h.doorW * 0.5f - 2.0f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.0f, doorH, wt + 5f, 0f, cWood, 0.45f)
+        low.emit(StaticBucket.WOOD, box, mx + h.doorW * 0.5f + 2.0f, by + doorH * 0.5f, h.y + wt * 0.5f, 4.0f, doorH, wt + 5f, 0f, cWood, 0.45f)
+        low.emit(StaticBucket.WOOD, box, mx, by + doorH + 2.5f, h.y + wt * 0.5f, h.doorW + 10f, 5.0f, wt + 6f, 0f, cWood, 0.45f)
         // Ajar door slab pushed against inside jamb (keeps doorway fully open for players)
-        low.emit(StaticBucket.WOOD, box, mx - h.doorW * 0.46f, by + doorH * 0.48f, h.y + wt + 14f, 3.0f, doorH * 0.94f, 28f, 0.25f, cDoorWood, 0.62f)
-        val sideDoorW = h.doorW * 0.9f
-        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH * 0.5f, gm - 2.2f, wt + 6f, doorH, 4.4f, 0f, cWood, 0.45f)
-        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH * 0.5f, gx + 2.2f, wt + 6f, doorH, 4.4f, 0f, cWood, 0.45f)
-        low.emit(StaticBucket.WOOD, box, h.x + h.w - wt * 0.5f, by + doorH + 3.0f, my, wt + 8f, 6.0f, sideDoorW + 10f, 0f, cWood, 0.45f)
+        val leafLen = (h.doorW * 0.90f).coerceAtLeast(22f)
+        low.emit(StaticBucket.WOOD, box, mx - h.doorW * 0.46f, by + doorH * 0.48f, h.y + wt + leafLen * 0.5f, 2.8f, doorH * 0.94f, leafLen, 0.22f, cDoorWood, 0.62f)
 
-        val awnW = h.doorW + 30f
-        low.emit(StaticBucket.METAL_RUST, box, mx, by + fh * 0.95f, h.y - 13f, awnW, 2.4f, 28f, 0f, cErangelRust, 0.88f, pitchZ = 0f)
-        low.emit(StaticBucket.METAL_RUST, box, mx, by + fh * 0.91f, h.y - 26f, awnW + 2f, 3.2f, 2.4f, 0f, cErangelIron, 0.45f)
+        val awnW = h.doorW + 26f
+        low.emit(StaticBucket.METAL_RUST, box, mx, by + doorH + 10f, h.y - 13f, awnW, 2.4f, 28f, 0f, cErangelRust, 0.88f, pitchZ = 0f)
+        low.emit(StaticBucket.METAL_RUST, box, mx, by + doorH + 7.5f, h.y - 26f, awnW + 2f, 3.2f, 2.4f, 0f, cErangelIron, 0.45f)
         for (side in erangelSides) {
-            val brX = mx + side * (h.doorW * 0.5f + 10f)
-            low.emit(StaticBucket.IRON_GLASS, box, brX, by + fh * 0.86f, h.y - 12f, 2.4f, 2.4f, 24f, 0f, cErangelIron, 0.25f)
-            low.emit(StaticBucket.IRON_GLASS, box, brX, by + fh * 0.80f, h.y - 4f, 2.4f, 11f, 2.4f, 0f, cErangelIron, 0.25f)
+            val brX = mx + side * (h.doorW * 0.5f + 8f)
+            low.emit(StaticBucket.IRON_GLASS, box, brX, by + doorH + 4f, h.y - 12f, 2.2f, 2.2f, 24f, 0f, cErangelIron, 0.25f)
+            low.emit(StaticBucket.IRON_GLASS, box, brX, by + doorH - 1f, h.y - 4f, 2.2f, 10f, 2.2f, 0f, cErangelIron, 0.25f)
         }
 
-        // 4. Ground floor windows with security bars & rain stains
-        val gfWinY = by + fh * 0.54f
-        if (lw > 56f) emitErangelWindow(low, box, h.x + lw * 0.5f, gfWinY, h.y - 0.5f, 32f, 24f, true, -1f, securityBars = true)
-        if (rw > 56f) emitErangelWindow(low, box, mx + h.doorW * 0.5f + rw * 0.5f, gfWinY, h.y - 0.5f, 32f, 24f, true, -1f, securityBars = true)
-        emitErangelWindow(low, box, mx - h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f, securityBars = true)
-        emitErangelWindow(low, box, mx + h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f, securityBars = true)
-        emitErangelWindow(low, box, h.x - 0.5f, gfWinY, my - h.h * 0.23f, 34f, 24f, false, -1f, securityBars = true)
-        emitErangelWindow(low, box, h.x - 0.5f, gfWinY, my + h.h * 0.23f, 34f, 24f, false, -1f, securityBars = true)
-        if (rgFrontLen > 52f) emitErangelWindow(low, box, h.x + h.w + 0.5f, gfWinY, h.y + rgFrontLen * 0.5f, 30f, 24f, false, 1f, securityBars = true)
-        if (rgBackLen > 52f) emitErangelWindow(low, box, h.x + h.w + 0.5f, gfWinY, gx + rgBackLen * 0.5f, 30f, 24f, false, 1f, securityBars = true)
+        // 4. Ground floor windows (1.0 m sill, 1.2 m tall) with security bars & rain stains
+        val gfWinY = by + winSill + winH * 0.5f
+        if (lw > 52f) emitErangelWindow(low, box, h.x + lw * 0.5f, gfWinY, h.y - 0.5f, 32f, winH, true, -1f, securityBars = true)
+        if (rw > 52f) emitErangelWindow(low, box, mx + h.doorW * 0.5f + rw * 0.5f, gfWinY, h.y - 0.5f, 32f, winH, true, -1f, securityBars = true)
+        emitErangelWindow(low, box, mx - h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, winH, true, 1f, securityBars = true)
+        emitErangelWindow(low, box, mx + h.w * 0.24f, gfWinY, h.y + h.h + 0.5f, 36f, winH, true, 1f, securityBars = true)
+        emitErangelWindow(low, box, h.x - 0.5f, gfWinY, my - h.h * 0.23f, 34f, winH, false, -1f, securityBars = true)
+        emitErangelWindow(low, box, h.x - 0.5f, gfWinY, my + h.h * 0.23f, 34f, winH, false, -1f, securityBars = true)
+        emitErangelWindow(low, box, h.x + h.w + 0.5f, gfWinY, my - h.h * 0.23f, 32f, winH, false, 1f, securityBars = true)
+        emitErangelWindow(low, box, h.x + h.w + 0.5f, gfWinY, my + h.h * 0.23f, 32f, winH, false, 1f, securityBars = true)
 
         // Pillars & stairs
         for (pl in h.pillars) {
@@ -705,26 +700,39 @@ internal object StaticWorldBatcher {
         low.emit(StaticBucket.IRON_GLASS, box, dpX + 1.5f, by + fh * 0.35f, dpZ, 4.2f, 2.2f, 5.2f, 0f, cErangelIron, 0.30f)
         low.emit(StaticBucket.IRON_GLASS, box, dpX + 1.5f, by + fh * 0.75f, dpZ, 4.2f, 2.2f, 5.2f, 0f, cErangelIron, 0.30f)
 
-        // Upper floor: pilasters, cornice, walls, balcony, pipes, AC unit, windows, roof, tank, bulkhead
+        // Upper floor: pilasters, cornice, floor slab (open over stairwell), all 4 solid walls & 1.0m sill windows
         val upPilH = rh - fh
         up.emit(StaticBucket.CONCRETE, box, h.x + 2f, by + fh + upPilH * 0.5f, h.y + 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.68f)
         up.emit(StaticBucket.CONCRETE, box, h.x + h.w - 2f, by + fh + upPilH * 0.5f, h.y + 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.68f)
         up.emit(StaticBucket.CONCRETE, box, h.x + 2f, by + fh + upPilH * 0.5f, h.y + h.h - 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.68f)
         up.emit(StaticBucket.CONCRETE, box, h.x + h.w - 2f, by + fh + upPilH * 0.5f, h.y + h.h - 2f, 14f, upPilH, 14f, 0f, cErangelTrim, 0.68f)
 
-        up.emit(StaticBucket.CONCRETE, box, mx, by + fh - 0.2f, my, h.w + 12f, 6.0f, h.h + 12f, 0f, cErangelTrim, 0.66f)
-        up.emit(StaticBucket.CONCRETE, box, mx, by + fh - 1.5f, my, h.w + 4f, 3.6f, h.h + 4f, 0f, cErangelRoof, 0.66f)
+        // Exterior mid-floor cornice trim & interior floor slab leaving stairwell opening clear
+        up.emit(StaticBucket.CONCRETE, box, mx, by + fh - 0.2f, h.y - 2f, h.w + 12f, 6.0f, 8f, 0f, cErangelTrim, 0.66f)
+        up.emit(StaticBucket.CONCRETE, box, mx, by + fh - 0.2f, h.y + h.h + 2f, h.w + 12f, 6.0f, 8f, 0f, cErangelTrim, 0.66f)
+        up.emit(StaticBucket.CONCRETE, box, h.x - 2f, by + fh - 0.2f, my, 8f, 6.0f, h.h + 12f, 0f, cErangelTrim, 0.66f)
+        up.emit(StaticBucket.CONCRETE, box, h.x + h.w + 2f, by + fh - 0.2f, my, 8f, 6.0f, h.h + 12f, 0f, cErangelTrim, 0.66f)
+        up.emit(StaticBucket.CONCRETE, box, roofCx, by + fh - 1.5f, my, roofW, 3.6f, h.h + 4f, 0f, cErangelRoof, 0.66f)
+        val frontEntrySlabLen = (h.stairY1 - h.y).coerceAtLeast(12f)
+        up.emit(StaticBucket.CONCRETE, box, h.x + h.w - stairWellW * 0.5f, by + fh - 1.5f, h.y + frontEntrySlabLen * 0.5f, stairWellW, 3.6f, frontEntrySlabLen, 0f, cErangelRoof, 0.66f)
 
+        // All 4 upper-floor exterior walls solid
+        up.emit(StaticBucket.STUCCO, box, mx, by + fh + fh * 0.5f, h.y + wt * 0.5f, h.w, fh, wt, 0f, wallCol, 0.72f)
         up.emit(StaticBucket.STUCCO, box, mx, by + fh + fh * 0.5f, h.y + h.h - wt * 0.5f, h.w, fh, wt, 0f, wallCol, 0.72f)
         up.emit(StaticBucket.STUCCO, box, h.x + wt * 0.5f, by + fh + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 0.72f)
+        up.emit(StaticBucket.STUCCO, box, h.x + h.w - wt * 0.5f, by + fh + fh * 0.5f, my, wt, fh, h.h, 0f, wallCol, 0.72f)
         // Upper chipped-brick accent patch
         up.emit(StaticBucket.BRICK, box, h.x - 0.5f, by + fh + fh * 0.26f, my - h.h * 0.04f, 0.9f, 15f, 22f, 0f, cBrickDark, 0.85f)
 
-        val ufWinY = by + fh + fh * 0.54f
-        emitErangelWindow(up, box, mx - h.w * 0.24f, ufWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f)
-        emitErangelWindow(up, box, mx + h.w * 0.24f, ufWinY, h.y + h.h + 0.5f, 36f, 24f, true, 1f)
-        emitErangelWindow(up, box, h.x - 0.5f, ufWinY, my - h.h * 0.23f, 34f, 24f, false, -1f)
-        emitErangelWindow(up, box, h.x - 0.5f, ufWinY, my + h.h * 0.23f, 34f, 24f, false, -1f)
+        val ufWinY = by + fh + winSill + winH * 0.5f
+        emitErangelWindow(up, box, mx - h.w * 0.24f, ufWinY, h.y - 0.5f, 34f, winH, true, -1f)
+        emitErangelWindow(up, box, mx + h.w * 0.24f, ufWinY, h.y - 0.5f, 34f, winH, true, -1f)
+        emitErangelWindow(up, box, mx - h.w * 0.24f, ufWinY, h.y + h.h + 0.5f, 36f, winH, true, 1f)
+        emitErangelWindow(up, box, mx + h.w * 0.24f, ufWinY, h.y + h.h + 0.5f, 36f, winH, true, 1f)
+        emitErangelWindow(up, box, h.x - 0.5f, ufWinY, my - h.h * 0.23f, 34f, winH, false, -1f)
+        emitErangelWindow(up, box, h.x - 0.5f, ufWinY, my + h.h * 0.23f, 34f, winH, false, -1f)
+        emitErangelWindow(up, box, h.x + h.w + 0.5f, ufWinY, my - h.h * 0.23f, 32f, winH, false, 1f)
+        emitErangelWindow(up, box, h.x + h.w + 0.5f, ufWinY, my + h.h * 0.23f, 32f, winH, false, 1f)
 
         // Projecting upper-floor balcony with concrete corbel brackets & rusted iron railing
         val balSide = if (houseIndex % 2 == 0) -1f else 1f
@@ -833,7 +841,7 @@ internal object StaticWorldBatcher {
 
         val lw = mx - hut.doorW * 0.5f - hut.x
         val rw = hut.x + hut.w - (mx + hut.doorW * 0.5f)
-        val doorH = hh * 0.78f
+        val doorH = GameConst.DOOR_HEIGHT.coerceAtMost(hh - 6f)
         b.emit(wallBucket, box, hut.x + lw * 0.5f, by + hh * 0.5f, hut.y + wt * 0.5f, lw, hh, wt, 0f, wallCol, wallTexMix)
         b.emit(wallBucket, box, mx + hut.doorW * 0.5f + rw * 0.5f, by + hh * 0.5f, hut.y + wt * 0.5f, rw, hh, wt, 0f, wallCol, wallTexMix)
         b.emit(wallBucket, box, mx, by + doorH + (hh - doorH) * 0.5f, hut.y + wt * 0.5f, hut.doorW, hh - doorH, wt, 0f, wallCol, wallTexMix)
@@ -842,14 +850,15 @@ internal object StaticWorldBatcher {
         b.emit(StaticBucket.WOOD, box, mx + hut.doorW * 0.5f + 1.5f, by + doorH * 0.5f, hut.y + wt * 0.5f, 3.2f, doorH, wt + 4f, 0f, cWood, 0.45f)
         b.emit(StaticBucket.WOOD, box, mx, by + doorH + 1.8f, hut.y + wt * 0.5f, hut.doorW + 7f, 3.6f, wt + 5f, 0f, cWood, 0.45f)
         // Propped-open weathered wooden door leaf flush along outer hinge
-        b.emit(StaticBucket.WOOD, box, mx - hut.doorW * 0.46f, by + doorH * 0.48f, hut.y + wt + 12f, 2.6f, doorH * 0.94f, 24f, 0.22f, cDoorWood, 0.65f)
+        val hutLeafW = (hut.doorW * 0.88f).coerceAtLeast(22f)
+        b.emit(StaticBucket.WOOD, box, mx - hut.doorW * 0.46f, by + doorH * 0.48f, hut.y + wt + hutLeafW * 0.5f, 2.6f, doorH * 0.94f, hutLeafW, 0.22f, cDoorWood, 0.65f)
 
         b.emit(wallBucket, box, mx, by + hh * 0.5f, hut.y + hut.h - wt * 0.5f, hut.w, hh, wt, 0f, wallCol, wallTexMix)
         b.emit(wallBucket, box, hut.x + hut.w - wt * 0.5f, by + hh * 0.5f, my, wt, hh, hut.h, 0f, wallCol, wallTexMix)
 
-        val winW = 36f
-        val winBot = 18f
-        val winTop = 40f
+        val winW = 34f
+        val winBot = GameConst.WINDOW_SILL
+        val winTop = winBot + GameConst.WINDOW_HEIGHT
         val frontSeg = (my - winW * 0.5f) - hut.y
         val backSeg = (hut.y + hut.h) - (my + winW * 0.5f)
         b.emit(wallBucket, box, hut.x + wt * 0.5f, by + hh * 0.5f, hut.y + frontSeg * 0.5f, wt, hh, frontSeg, 0f, wallCol, wallTexMix)

@@ -43,6 +43,7 @@ class GameEngine(
     val fences = ArrayList<Fence>()
     val mountains = ArrayList<Mountain>()
     val propColliders = ArrayList<SolidPropCircle>()
+    val utilityPoles = ArrayList<UtilityPole>()
     val vehicles = ArrayList<Vehicle>()
     val pickups = ArrayList<Pickup>()
     val players = ArrayList<Combatant>()
@@ -77,6 +78,8 @@ class GameEngine(
     var settingsOpen: Boolean = false
         private set
     @Volatile
+    var devToolsEnabled: Boolean = com.example.BuildConfig.DEBUG
+    @Volatile
     var devMapOpen: Boolean = false
         private set
     @Volatile
@@ -93,6 +96,8 @@ class GameEngine(
     private var freeCamVy: Float = 0f
     private var freeCamVz: Float = 0f
     private var freeCamAltInput: Float = 0f
+    @Volatile
+    private var diveHeld: Boolean = false
     var showTutorial: Boolean = !preferences.isTutorialSeen()
         private set
     var lastResult: MatchResult? = null
@@ -314,8 +319,8 @@ class GameEngine(
             val stepGroundY = terrainHeight(hx + hw * 0.5f, hy - 22f)
             houses.add(
                 House(
-                    x = hx, y = hy, w = hw, h = hh, wallT = 16f, doorW = 104f,
-                    stairX = hx + hw - 58f, stairY1 = hy + 56f, stairY2 = hy + hh - 56f, landingLen = 46f,
+                    x = hx, y = hy, w = hw, h = hh, wallT = 16f, doorW = GameConst.DOOR_WIDTH,
+                    stairX = hx + hw - 44f, stairY1 = hy + 56f, stairY2 = hy + hh - 56f, landingLen = 46f,
                     pillars = listOf(
                         Pillar(hx + hw * 0.24f, hy + hh * 0.34f, 28f, 28f),
                         Pillar(hx + hw * 0.50f, hy + hh * 0.64f, 30f, 26f),
@@ -363,7 +368,7 @@ class GameEngine(
             huts.add(
                 Hut(
                     x = hx, y = hy, w = hw, h = hh,
-                    wallT = 10f, doorW = 54f, height = 56f,
+                    wallT = 10f, doorW = GameConst.DOOR_WIDTH, height = GameConst.FLOOR_HEIGHT,
                     baseY = baseY, style = hs[4],
                     minGroundY = minGroundY,
                     stepGroundY = stepGroundY,
@@ -446,14 +451,14 @@ class GameEngine(
             fences.add(Fence(fx, fy, fw, fh, 30f, terrainHeight(fx + fw * 0.5f, fy + fh * 0.5f)))
         }
 
-        val marutiColors = arrayOf(
+        val koraColors = arrayOf(
             floatArrayOf(0.92f, 0.93f, 0.94f), // Superior White
             floatArrayOf(0.70f, 0.74f, 0.78f), // Silky Silver
             floatArrayOf(0.84f, 0.16f, 0.18f), // Solid Fire Red
             floatArrayOf(0.14f, 0.42f, 0.72f), // Cerulean Blue
             floatArrayOf(0.92f, 0.76f, 0.14f), // Classic Yellow
         )
-        val xl100Colors = arrayOf(
+        val muleColors = arrayOf(
             floatArrayOf(0.16f, 0.44f, 0.24f), // Heavy Duty Green
             floatArrayOf(0.46f, 0.12f, 0.18f), // Mineral Maroon
             floatArrayOf(0.86f, 0.18f, 0.16f), // Bright Red
@@ -468,30 +473,30 @@ class GameEngine(
         )
         fun addV(x: Float, y: Float, kind: VehicleKind) {
             val palette = when (kind) {
-                VehicleKind.MARUTI -> marutiColors
-                VehicleKind.XL100 -> xl100Colors
+                VehicleKind.KORA -> koraColors
+                VehicleKind.MULE -> muleColors
                 VehicleKind.BUGGY -> buggyColors
             }
             val col = palette[vehicles.size % palette.size]
             vehicles.add(Vehicle(kind, x, y, rnd(0f, 6.2832f), col))
         }
         // Showcase vehicles right along the highway between Gorari & Bikramganj
-        addV(5320f, 6340f, VehicleKind.MARUTI)
-        addV(5080f, 6460f, VehicleKind.XL100)
+        addV(5320f, 6340f, VehicleKind.KORA)
+        addV(5080f, 6460f, VehicleKind.MULE)
         addV(5440f, 6470f, VehicleKind.BUGGY)
         // Gorari vehicles (roundabout & central pull-off courtyards)
-        addV(3480f, 6280f, VehicleKind.XL100)
-        addV(3620f, 6500f, VehicleKind.MARUTI)
+        addV(3480f, 6280f, VehicleKind.MULE)
+        addV(3620f, 6500f, VehicleKind.KORA)
         addV(3180f, 5800f, VehicleKind.BUGGY)
-        addV(4260f, 5740f, VehicleKind.MARUTI)
+        addV(4260f, 5740f, VehicleKind.KORA)
         // Bikramganj vehicles (highway, central pull-off yards & wide avenues)
-        addV(7940f, 6350f, VehicleKind.MARUTI)
-        addV(8420f, 6450f, VehicleKind.XL100)
+        addV(7940f, 6350f, VehicleKind.KORA)
+        addV(8420f, 6450f, VehicleKind.MULE)
         addV(7840f, 6000f, VehicleKind.BUGGY)
-        addV(8440f, 5940f, VehicleKind.MARUTI)
-        addV(9490f, 6350f, VehicleKind.XL100)
+        addV(8440f, 5940f, VehicleKind.KORA)
+        addV(9490f, 6350f, VehicleKind.MULE)
         addV(6710f, 6460f, VehicleKind.BUGGY)
-        addV(7800f, 7250f, VehicleKind.MARUTI)
+        addV(7800f, 7250f, VehicleKind.KORA)
         addV(9580f, 7260f, VehicleKind.BUGGY)
         val kinds = VehicleKind.entries
         for (i in 0 until 44) {
@@ -670,6 +675,8 @@ class GameEngine(
         q.inPlane = false
         q.parachuting = true
         q.parachuteOpen = false
+        q.diving = false
+        q.diveBlend = 0f
         q.chuteOpenBlend = 0f
         q.landingRollT = 0f
         q.x = (plane.x + rnd(-10f, 10f)).coerceIn(480f, GameConst.MAP - 480f)
@@ -686,8 +693,9 @@ class GameEngine(
             crouch = false
             scoped = false
             firing = false
+            diveHeld = false
             soundEngine.playTone(260f, 140f, 0.14f, 0.10f)
-            showToast("SKYDIVE · STEER TO LAND")
+            showToast("SKYDIVE · STEER OR HOLD DIVE")
         }
     }
 
@@ -703,7 +711,7 @@ class GameEngine(
         feed.clear(); damageNumbers.clear()
         scoped = false; crouch = false; sprinting = false; firing = false
         bagOpen = false; settingsOpen = false; devMapOpen = false
-        freeCamEnabled = false; freeCamAltInput = 0f
+        freeCamEnabled = false; freeCamAltInput = 0f; diveHeld = false
         freeCamVx = 0f; freeCamVy = 0f; freeCamVz = 0f
         moveX = 0f; moveY = 0f; joyActive = false
         lastResult = null
@@ -732,6 +740,8 @@ class GameEngine(
             q.inPlane = true
             q.parachuting = false
             q.parachuteOpen = false
+            q.diving = false
+            q.diveBlend = 0f
             q.x = plane.x
             q.y = plane.y
             q.py = plane.z - 22f
@@ -753,7 +763,7 @@ class GameEngine(
     fun goLobby() = synchronized(lock) {
         phase = GamePhase.LOBBY
         firing = false; scoped = false; bagOpen = false; settingsOpen = false
-        devMapOpen = false; freeCamEnabled = false; freeCamAltInput = 0f
+        devMapOpen = false; freeCamEnabled = false; freeCamAltInput = 0f; diveHeld = false
         freeCamVx = 0f; freeCamVy = 0f; freeCamVz = 0f
         moveX = 0f; moveY = 0f; joyActive = false
         damageNumbers.clear()
@@ -764,6 +774,7 @@ class GameEngine(
         if (phase == GamePhase.PLAY) {
             phase = GamePhase.PAUSE
             firing = false
+            diveHeld = false
             moveX = 0f; moveY = 0f; joyActive = false
         }
     }
@@ -828,9 +839,14 @@ class GameEngine(
     }
 
     fun setDevMapOpen(open: Boolean) = synchronized(lock) {
+        if (open && !devToolsEnabled) {
+            devMapOpen = false
+            return@synchronized
+        }
         devMapOpen = open
         if (open) {
             firing = false
+            diveHeld = false
             freeCamAltInput = 0f
             joyActive = false
             moveX = 0f
@@ -851,10 +867,15 @@ class GameEngine(
     }
 
     fun toggleFreeCam() = synchronized(lock) {
+        if (!devToolsEnabled) {
+            freeCamEnabled = false
+            return@synchronized
+        }
         if (phase != GamePhase.PLAY && phase != GamePhase.PAUSE) return@synchronized
         freeCamEnabled = !freeCamEnabled
         firing = false
         scoped = false
+        diveHeld = false
         freeCamAltInput = 0f
         freeCamVx = 0f
         freeCamVy = 0f
@@ -875,6 +896,7 @@ class GameEngine(
     }
 
     fun cycleFreeCamSpeed() = synchronized(lock) {
+        if (!devToolsEnabled) return@synchronized
         freeCamSpeedIdx = (freeCamSpeedIdx + 1) % 3
         showToast("CAM SPEED · ${freeCamSpeedLabel()}")
     }
@@ -890,6 +912,7 @@ class GameEngine(
         movePlayer: Boolean = true,
         flyCamHere: Boolean = false,
     ) = synchronized(lock) {
+        if (!devToolsEnabled) return@synchronized
         val cx = x.coerceIn(24f, GameConst.MAP - 24f)
         val cz = z.coerceIn(24f, GameConst.MAP - 24f)
         val groundY = terrainHeight(cx, cz)
@@ -946,6 +969,7 @@ class GameEngine(
     }
 
     fun dropPlayerAtCam() = synchronized(lock) {
+        if (!devToolsEnabled) return@synchronized
         val p = player ?: return@synchronized
         val cx = freeCamX.coerceIn(24f, GameConst.MAP - 24f)
         val cz = freeCamZ.coerceIn(24f, GameConst.MAP - 24f)
@@ -1056,6 +1080,8 @@ class GameEngine(
         if (p.parachuting) {
             if (!p.parachuteOpen) {
                 p.parachuteOpen = true
+                p.diving = false
+                diveHeld = false
                 soundEngine.playParachuteOpen()
                 showToast("CHUTE OPENED")
             }
@@ -1065,9 +1091,14 @@ class GameEngine(
             crouch = false
             p.crouch = false
             p.emoteTimer = 0f
-            p.vy = 250f
+            p.vy = GameConst.JUMP_VELOCITY
             soundEngine.playTone(180f, 340f, 0.06f, 0.08f)
         }
+    }
+
+    fun setDivingState(active: Boolean) = synchronized(lock) {
+        val p = player
+        diveHeld = active && phase == GamePhase.PLAY && p != null && !p.dead && p.parachuting && !p.parachuteOpen
     }
 
     fun triggerReload() = synchronized(lock) {
@@ -1220,7 +1251,18 @@ class GameEngine(
                 p.x = nx + ex / e * p.r
                 p.y = ny + ey / e * p.r
             } else {
-                p.y = ry - p.r
+                // Center landed inside wall rect: push out along shallowest face
+                val dLeft = p.x - rx
+                val dRight = (rx + rw) - p.x
+                val dTop = p.y - ry
+                val dBot = (ry + rh) - p.y
+                val minD = min(min(dLeft, dRight), min(dTop, dBot))
+                when (minD) {
+                    dLeft -> p.x = rx - p.r
+                    dRight -> p.x = rx + rw + p.r
+                    dTop -> p.y = ry - p.r
+                    else -> p.y = ry + rh + p.r
+                }
             }
         }
     }
@@ -1229,7 +1271,7 @@ class GameEngine(
         for (h in houses) {
             if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
                 val base = h.baseY
-                if (abs(x - h.stairX) <= 36f && y >= h.stairY1 && y <= h.stairY2 + h.landingLen) {
+                if (abs(x - h.stairX) <= 32f && y >= h.stairY1 && y <= h.stairY2 + h.landingLen) {
                     val sh = if (y > h.stairY2) GameConst.FLOOR_HEIGHT
                     else ((y - h.stairY1) / max(1f, h.stairY2 - h.stairY1)) * GameConst.FLOOR_HEIGHT
                     val target = base + if (py >= base + GameConst.FLOOR_HEIGHT - 16f) GameConst.FLOOR_HEIGHT + sh else sh
@@ -1269,10 +1311,8 @@ class GameEngine(
             if (abs(rz - GameConst.FLOOR_HEIGHT) < 4f || abs(rz - GameConst.ROOF_HEIGHT) < 4f) return true
             if (rz < GameConst.ROOF_HEIGHT) {
                 val mx = h.x + h.w * 0.5f
-                val my = h.y + h.h * 0.5f
-                if (y < h.y + h.wallT && !(rz < GameConst.FLOOR_HEIGHT * 0.88f && abs(x - mx) < h.doorW * 0.5f)) return true
-                if (y > h.y + h.h - h.wallT || x < h.x + h.wallT) return true
-                if (x > h.x + h.w - h.wallT && !(rz < GameConst.FLOOR_HEIGHT * 0.88f && abs(y - my) < h.doorW * 0.45f)) return true
+                if (y < h.y + h.wallT && !(rz < GameConst.DOOR_HEIGHT && abs(x - mx) < h.doorW * 0.5f)) return true
+                if (y > h.y + h.h - h.wallT || x < h.x + h.wallT || x > h.x + h.w - h.wallT) return true
             }
         }
         for (hut in huts) {
@@ -1282,12 +1322,13 @@ class GameEngine(
             if (rz >= hut.height - 2f) return true
             val mx = hut.x + hut.w * 0.5f
             val my = hut.y + hut.h * 0.5f
-            // Front wall (doorway cutout)
-            if (y < hut.y + hut.wallT && !(rz < hut.height * 0.78f && abs(x - mx) < hut.doorW * 0.5f)) return true
+            // Front wall (only real doorway cutout)
+            if (y < hut.y + hut.wallT && !(rz < GameConst.DOOR_HEIGHT && abs(x - mx) < hut.doorW * 0.5f)) return true
             // Back & right walls
             if (y > hut.y + hut.h - hut.wallT || x > hut.x + hut.w - hut.wallT) return true
-            // Left wall (window cutout lets bullets pass through)
-            if (x < hut.x + hut.wallT && !(rz in 18f..40f && abs(y - my) < 18f)) return true
+            // Left wall (1.0m sill window cutout lets bullets pass through)
+            val winTop = GameConst.WINDOW_SILL + GameConst.WINDOW_HEIGHT
+            if (x < hut.x + hut.wallT && !(rz in GameConst.WINDOW_SILL..winTop && abs(y - my) < 17f)) return true
         }
         return false
     }
@@ -1324,9 +1365,17 @@ class GameEngine(
                 v.x = nx + ox * r
                 v.y = ny + oy * r
             } else {
-                ox = 0f
-                oy = -1f
-                v.y = ry - r
+                val dLeft = v.x - rx
+                val dRight = (rx + rw) - v.x
+                val dTop = v.y - ry
+                val dBot = (ry + rh) - v.y
+                val minD = min(min(dLeft, dRight), min(dTop, dBot))
+                when (minD) {
+                    dLeft -> { ox = -1f; oy = 0f; v.x = rx - r }
+                    dRight -> { ox = 1f; oy = 0f; v.x = rx + rw + r }
+                    dTop -> { ox = 0f; oy = -1f; v.y = ry - r }
+                    else -> { ox = 0f; oy = 1f; v.y = ry + rh + r }
+                }
             }
             val vn = v.vx * ox + v.vy * oy
             if (vn < 0f) {
@@ -1361,15 +1410,15 @@ class GameEngine(
     }
 
     private fun vehicleCircleOffset(kind: VehicleKind): Float = when (kind) {
-        VehicleKind.MARUTI -> 19f
+        VehicleKind.KORA -> 19f
         VehicleKind.BUGGY -> 18f
-        VehicleKind.XL100 -> 16f
+        VehicleKind.MULE -> 16f
     }
 
     private fun vehicleCircleRadius(kind: VehicleKind): Float = when (kind) {
-        VehicleKind.MARUTI -> 19f
+        VehicleKind.KORA -> 19f
         VehicleKind.BUGGY -> 21f
-        VehicleKind.XL100 -> 10.5f
+        VehicleKind.MULE -> 10.5f
     }
 
     private fun resolveVehicle(v: Vehicle) {
@@ -1439,13 +1488,11 @@ class GameEngine(
         for (h in houses) {
             if (v.x + vr <= h.x || v.x - vr >= h.x + h.w || v.y + vr <= h.y || v.y - vr >= h.y + h.h) continue
             val mx = h.x + h.w * 0.5f
-            val my = h.y + h.h * 0.5f
             if (pushVehicleRect(v, h.x, h.y, mx - h.doorW * 0.5f - h.x, h.wallT)) hit = true
             if (pushVehicleRect(v, mx + h.doorW * 0.5f, h.y, h.x + h.w - (mx + h.doorW * 0.5f), h.wallT)) hit = true
             if (pushVehicleRect(v, h.x, h.y + h.h - h.wallT, h.w, h.wallT)) hit = true
             if (pushVehicleRect(v, h.x, h.y, h.wallT, h.h)) hit = true
-            if (pushVehicleRect(v, h.x + h.w - h.wallT, h.y, h.wallT, my - h.doorW * 0.45f - h.y)) hit = true
-            if (pushVehicleRect(v, h.x + h.w - h.wallT, my + h.doorW * 0.45f, h.wallT, h.y + h.h - (my + h.doorW * 0.45f))) hit = true
+            if (pushVehicleRect(v, h.x + h.w - h.wallT, h.y, h.wallT, h.h)) hit = true
             for (pil in h.pillars) {
                 if (pushVehicleRect(v, pil.x, pil.y, pil.w, pil.h)) hit = true
             }
@@ -1553,19 +1600,27 @@ class GameEngine(
             }
         }
         for (h in houses) {
-            if (p.py < h.baseY + GameConst.FLOOR_HEIGHT - 8f &&
+            if (p.py < h.baseY + GameConst.ROOF_HEIGHT - 6f &&
                 p.x + pr > h.x && p.x - pr < h.x + h.w &&
                 p.y + pr > h.y && p.y - pr < h.y + h.h
             ) {
                 val mx = h.x + h.w * 0.5f
-                val my = h.y + h.h * 0.5f
-                pushRect(p, h.x, h.y, mx - h.doorW * 0.5f - h.x, h.wallT)
-                pushRect(p, mx + h.doorW * 0.5f, h.y, h.x + h.w - (mx + h.doorW * 0.5f), h.wallT)
+                val groundLevel = p.py < h.baseY + GameConst.DOOR_HEIGHT
+                if (groundLevel) {
+                    // Only real front doorway is open on the ground floor
+                    pushRect(p, h.x, h.y, mx - h.doorW * 0.5f - h.x, h.wallT)
+                    pushRect(p, mx + h.doorW * 0.5f, h.y, h.x + h.w - (mx + h.doorW * 0.5f), h.wallT)
+                } else {
+                    // Upper floor front wall is completely solid
+                    pushRect(p, h.x, h.y, h.w, h.wallT)
+                }
+                // Back, west, and east (stair-side) exterior walls are completely solid on both floors
                 pushRect(p, h.x, h.y + h.h - h.wallT, h.w, h.wallT)
                 pushRect(p, h.x, h.y, h.wallT, h.h)
-                pushRect(p, h.x + h.w - h.wallT, h.y, h.wallT, my - h.doorW * 0.45f - h.y)
-                pushRect(p, h.x + h.w - h.wallT, my + h.doorW * 0.45f, h.wallT, h.y + h.h - (my + h.doorW * 0.45f))
-                for (pil in h.pillars) pushRect(p, pil.x, pil.y, pil.w, pil.h)
+                pushRect(p, h.x + h.w - h.wallT, h.y, h.wallT, h.h)
+                if (p.py < h.baseY + GameConst.FLOOR_HEIGHT - 6f) {
+                    for (pil in h.pillars) pushRect(p, pil.x, pil.y, pil.w, pil.h)
+                }
             }
         }
         for (hut in huts) {
@@ -1605,11 +1660,11 @@ class GameEngine(
                 wheelBaseHalf = 23.0f; trackHalf = 21.5f
                 springK = 54f; damperC = 7.8f; maxTravel = 5.4f
             }
-            VehicleKind.XL100 -> {
+            VehicleKind.MULE -> {
                 wheelBaseHalf = 20.8f; trackHalf = 0.0f
                 springK = 78f; damperC = 11.2f; maxTravel = 2.6f
             }
-            VehicleKind.MARUTI -> {
+            VehicleKind.KORA -> {
                 wheelBaseHalf = 22.2f; trackHalf = 16.5f
                 springK = 68f; damperC = 9.6f; maxTravel = 3.4f
             }
@@ -1655,10 +1710,10 @@ class GameEngine(
         val pitchDiveTarget = (-accel / 2400f).coerceIn(-0.085f, 0.085f) +
             ((frontTargetH - rearTargetH) / (wheelBaseHalf * 4.5f)).coerceIn(-0.09f, 0.09f)
 
-        // Lateral cornering roll (XL100 leans INTO turns; cars/buggy lean OUTWARD)
+        // Lateral cornering roll (Mule moped leans INTO turns; cars/buggy lean OUTWARD)
         val spdNorm = (v.speed / v.kind.maxSpeed).coerceIn(-1f, 1f)
-        val leanSign = if (v.kind == VehicleKind.XL100) 1f else -1f
-        val rollTarget = (leanSign * steerInput * spdNorm * if (v.kind == VehicleKind.XL100) 0.34f else 0.13f) +
+        val leanSign = if (v.kind == VehicleKind.MULE) 1f else -1f
+        val rollTarget = (leanSign * steerInput * spdNorm * if (v.kind == VehicleKind.MULE) 0.34f else 0.13f) +
             if (trackHalf > 0.5f) ((leftTargetH - rightTargetH) / (trackHalf * 4.8f)).coerceIn(-0.09f, 0.09f) else 0f
 
         // Chassis vertical heave spring-damper responding to wheel average & bump energy
@@ -2197,31 +2252,47 @@ class GameEngine(
                 val agl = max(0f, p.py - groundHere)
                 if (!p.parachuteOpen && agl <= 410f) {
                     p.parachuteOpen = true
+                    p.diving = false
+                    diveHeld = false
                     soundEngine.playParachuteOpen()
                     showToast("CHUTE OPENED · FLARE ON LAND")
                 }
                 val targetChute = if (p.parachuteOpen) 1f else 0f
                 p.chuteOpenBlend += (targetChute - p.chuteOpenBlend) * min(1f, 5.2f * dt)
 
-                // Steer forward + pitch down dives faster; neutral glides flatter and farther
+                // Hold Dive button or pitch down + steer forward to dive steeply; neutral glides flatter
                 val diveAmt = if (!p.parachuteOpen) {
-                    (((-p.pitch - 0.35f) / 0.72f).coerceIn(0f, 1f) * max(0.35f, -sy)).coerceIn(0f, 1f)
-                } else 0f
-                val glideSpd = if (p.parachuteOpen) {
-                    // Slow slightly during final touchdown flare
-                    if (agl < 95f) 150f else 208f
+                    if (diveHeld) {
+                        1f
+                    } else {
+                        (((-p.pitch - 0.28f) / 0.68f).coerceIn(0f, 1f) * max(0.35f, -sy)).coerceIn(0f, 1f)
+                    }
                 } else {
-                    295f - diveAmt * 95f
+                    diveHeld = false
+                    0f
+                }
+                p.diving = !p.parachuteOpen && diveAmt > 0.35f
+                p.diveBlend += (diveAmt - p.diveBlend) * min(1f, 7.5f * dt)
+
+                val glideSpd = if (p.parachuteOpen) {
+                    // Faster canopy glide with slight slowdown during final touchdown flare
+                    if (agl < 95f) 245f else 340f
+                } else {
+                    295f - diveAmt * 85f
                 }
                 val targetFall = if (p.parachuteOpen) {
                     if (agl < 100f) {
                         val tFlare = (agl / 100f).coerceIn(0f, 1f)
-                        16f + tFlare * 18f
-                    } else 34f
+                        22f + tFlare * 30f
+                    } else 52f
                 } else {
-                    62f + diveAmt * 56f
+                    68f + diveAmt * 104f
                 }
-                val vyEase = min(1f, if (p.parachuteOpen) 4.4f * dt else 2.8f * dt)
+                val vyEase = min(1f, when {
+                    p.parachuteOpen -> 4.8f * dt
+                    diveAmt > 0.35f -> 4.6f * dt
+                    else -> 3.0f * dt
+                })
                 p.vy += (-targetFall - p.vy) * vyEase
 
                 val fwdIn = if (ml < 0.08f) 0.32f else -sy
@@ -2235,7 +2306,7 @@ class GameEngine(
                 if (p.y < borderPad) tvz += ((borderPad - p.y) / borderPad) * 180f
                 else if (p.y > GameConst.MAP - borderPad) tvz -= ((p.y - (GameConst.MAP - borderPad)) / borderPad) * 180f
 
-                val hEase = min(1f, if (p.parachuteOpen) 3.8f * dt else 3.2f * dt)
+                val hEase = min(1f, if (p.parachuteOpen) 4.5f * dt else 3.4f * dt)
                 p.glideVx += (tvx - p.glideVx) * hEase
                 p.glideVz += (tvz - p.glideVz) * hEase
                 p.x = (p.x + p.glideVx * dt).coerceIn(120f, GameConst.MAP - 120f)
@@ -2258,6 +2329,9 @@ class GameEngine(
                     p.glideVz = 0f
                     p.parachuting = false
                     p.parachuteOpen = false
+                    p.diving = false
+                    p.diveBlend = 0f
+                    diveHeld = false
                     p.chuteOpenBlend = 0f
                     p.airBlend = 0f
                     p.pitch = p.pitch.coerceIn(-0.78f, 0.68f)
@@ -2281,9 +2355,9 @@ class GameEngine(
                 v.speed += (ts - v.speed) * min(1f, 3.2f * dt)
                 if (abs(v.speed) > 6f) {
                     val steer = when (v.kind) {
-                        VehicleKind.XL100 -> 2.75f
+                        VehicleKind.MULE -> 2.75f
                         VehicleKind.BUGGY -> 2.15f
-                        VehicleKind.MARUTI -> 1.95f
+                        VehicleKind.KORA -> 1.95f
                     }
                     v.ang += sx * steer * dt * if (v.speed >= 0f) 1f else -1f
                 }
@@ -2295,16 +2369,16 @@ class GameEngine(
                 v.y = (v.y + v.vy * dt).coerceIn(60f, GameConst.MAP - 60f)
                 val wheelRad = when (v.kind) {
                     VehicleKind.BUGGY -> 10.5f
-                    VehicleKind.XL100 -> 8.5f
-                    VehicleKind.MARUTI -> 8.2f
+                    VehicleKind.MULE -> 8.5f
+                    VehicleKind.KORA -> 8.2f
                 }
                 v.wheelSpin += (v.speed * dt) / wheelRad
                 resolveVehicle(v)
                 updateVehicleSuspension(v, dt, sx)
                 val engineKindIdx = when (v.kind) {
-                    VehicleKind.MARUTI -> 0
+                    VehicleKind.KORA -> 0
                     VehicleKind.BUGGY -> 1
-                    VehicleKind.XL100 -> 2
+                    VehicleKind.MULE -> 2
                 }
                 val spdRatio = (abs(v.speed) / v.kind.maxSpeed).coerceIn(0f, 1.2f)
                 soundEngine.updateEngineSound(true, spdRatio, engineKindIdx)
@@ -2314,7 +2388,7 @@ class GameEngine(
                 val dustChance = if (config.graphicsQuality == GraphicsQuality.LOW) 0.22f else 0.52f
                 if (abs(v.speed) > 55f && Random.nextFloat() < dustChance) {
                     val rx = -fy; val rz = fx
-                    val wheelOffsets = if (v.kind == VehicleKind.XL100) floatArrayOf(0f) else floatArrayOf(-17f, 17f)
+                    val wheelOffsets = if (v.kind == VehicleKind.MULE) floatArrayOf(0f) else floatArrayOf(-17f, 17f)
                     val maxP = when (config.graphicsQuality) {
                         GraphicsQuality.LOW -> 90
                         GraphicsQuality.MEDIUM -> 160
@@ -2370,7 +2444,7 @@ class GameEngine(
                     p.py = fl
                 } else if (p.py > fl || p.vy != 0f) {
                     val prevVy = p.vy
-                    p.vy -= 620f * dt
+                    p.vy -= GameConst.GRAVITY * dt
                     p.py += p.vy * dt
                     if (p.py <= fl) {
                         if (prevVy < -140f) {
@@ -2451,10 +2525,10 @@ class GameEngine(
             if (p.parachuting) {
                 val fallSpd = abs(p.vy)
                 if (p.parachuteOpen) {
-                    windGain = (0.18f + (fallSpd / 85f) * 0.22f).coerceIn(0.16f, 0.42f)
-                    windBright = 0.34f
+                    windGain = (0.20f + (fallSpd / 110f) * 0.24f).coerceIn(0.18f, 0.46f)
+                    windBright = 0.36f
                 } else {
-                    val norm = ((fallSpd - 30f) / 90f).coerceIn(0f, 1f)
+                    val norm = ((fallSpd - 30f) / 145f).coerceIn(0f, 1f)
                     windGain = 0.28f + norm * 0.68f
                     windBright = 0.45f + norm * 0.55f
                 }
@@ -2485,11 +2559,11 @@ class GameEngine(
                 val dxT = b.dropTargetX - b.x
                 val dyT = b.dropTargetY - b.y
                 val dT = hypot(dxT, dyT)
-                val glide = if (b.parachuteOpen) (if (bAgl < 90f) 150f else 215f) else 295f
+                val glide = if (b.parachuteOpen) (if (bAgl < 90f) 240f else 330f) else 295f
                 val targetFall = if (b.parachuteOpen) {
-                    if (bAgl < 95f) 18f + (bAgl / 95f) * 20f else 38f
+                    if (bAgl < 95f) 22f + (bAgl / 95f) * 28f else 52f
                 } else 78f
-                b.vy += (-targetFall - b.vy) * min(1f, 3.6f * dt)
+                b.vy += (-targetFall - b.vy) * min(1f, if (b.parachuteOpen) 4.4f * dt else 3.6f * dt)
                 if (dT > 24f) {
                     val nx = dxT / dT; val ny = dyT / dT
                     b.glideVx += (nx * glide - b.glideVx) * min(1f, 3.2f * dt)
@@ -2639,7 +2713,7 @@ class GameEngine(
                 var took = false
                 when {
                     it.type == "med" && q.medkits < 6 -> { q.medkits++; took = true }
-                    it.type == "am" && q.reserveAmmo < 300 -> { q.reserveAmmo = min(300, q.reserveAmmo + 45); took = true }
+                    it.type == "am" && q.reserveAmmo < 300 -> { q.reserveAmmo = min(300, q.reserveAmmo + it.amount); took = true }
                     it.type == "fr" && q.frags < 5 -> { q.frags++; took = true }
                     it.type == "v1" && q.armor < 35f -> { q.vestTier = 1; q.armor = 40f; took = true }
                     it.type == "v2" && q.armor < 65f -> { q.vestTier = 2; q.armor = 70f; took = true }
@@ -2666,8 +2740,11 @@ class GameEngine(
                     pickups.removeAt(k)
                     if (q.isPlayer) {
                         soundEngine.playTone(620f, 980f, 0.06f, 0.09f)
-                        val label = if (it.type.startsWith("w")) WEAPONS[it.type.substring(1).toInt()].fullName
-                        else it.type.uppercase()
+                        val label = when {
+                            it.type.startsWith("w") -> WEAPONS[it.type.substring(1).toInt()].fullName
+                            it.type == "am" -> "${it.amount} AMMO"
+                            else -> it.type.uppercase()
+                        }
                         showToast("+ $label")
                     }
                 }
@@ -2797,6 +2874,42 @@ class GameEngine(
             }
         } else emptyList()
 
+        val projectedPickups = if (phase == GamePhase.PLAY && !p.dead && !p.inPlane && !p.parachuting && p.vehicle == null && !freeCamEnabled) {
+            val m = lastVp
+            val candidates = ArrayList<Pair<Float, ScreenPickupLabel>>(8)
+            for (pk in pickups) {
+                val dx = pk.x - p.x
+                if (abs(dx) > 220f) continue
+                val dy = pk.y - p.y
+                if (abs(dy) > 220f || abs(pk.z - p.py) > 95f) continue
+                val d = hypot(dx, dy)
+                if (d > 220f) continue
+                val pz = pk.z + 17f
+                val cx = m[0] * pk.x + m[4] * pz + m[8] * pk.y + m[12]
+                val cy = m[1] * pk.x + m[5] * pz + m[9] * pk.y + m[13]
+                val cw = m[3] * pk.x + m[7] * pz + m[11] * pk.y + m[15]
+                if (cw <= 0.1f) continue
+                val xf = cx / cw * 0.5f + 0.5f
+                val yf = -cy / cw * 0.5f + 0.5f
+                if (xf !in 0.08f..0.92f || yf !in 0.12f..0.82f) continue
+                val (title, countTxt) = when {
+                    pk.type == "am" -> "AMMO" to "x${pk.amount}"
+                    pk.type == "med" -> "MEDKIT" to "x${pk.amount}"
+                    pk.type == "fr" -> "FRAG" to "x${pk.amount}"
+                    pk.type.startsWith("w") -> {
+                        val w = WEAPONS[pk.type.substring(1).toInt()]
+                        w.shortName to "${pk.amount} RND"
+                    }
+                    pk.type.startsWith("v") -> "VEST L${pk.type.substring(1)}" to "ARMOR"
+                    pk.type.startsWith("h") -> "HELM L${pk.type.substring(1)}" to "GEAR"
+                    else -> pk.type.uppercase() to "x${pk.amount}"
+                }
+                val distM = (d / GameConst.UNITS_PER_METER).roundToInt().coerceAtLeast(1)
+                candidates.add(d to ScreenPickupLabel(xf, yf, title, countTxt, pk.type == "am", distM))
+            }
+            candidates.sortedBy { it.first }.take(6).map { it.second }
+        } else emptyList()
+
         val enemyDots = if (phase == GamePhase.PLAY) {
             players.mapNotNull { q ->
                 if (q.dead || q.isPlayer) null
@@ -2855,6 +2968,7 @@ class GameEngine(
             toast = toastText,
             feed = feed.toList(),
             damageNumbers = projectedDmg,
+            pickupLabels = projectedPickups,
             playerX = p.x,
             playerY = p.y,
             playerAng = p.ang,
@@ -2884,6 +2998,7 @@ class GameEngine(
             inPlane = p.inPlane,
             parachuting = p.parachuting,
             parachuteOpen = p.parachuteOpen,
+            isDiving = p.parachuting && !p.parachuteOpen && p.diving,
             altitudeMeters = max(0, ((p.py - terrainHeight(p.x, p.y)) / 3.2f).roundToInt()),
             descentSpeedMps = max(0, (-p.vy / 3.2f).roundToInt()),
             autoChuteAltMeters = (410f / 3.2f).roundToInt(),

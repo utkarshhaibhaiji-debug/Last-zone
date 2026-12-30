@@ -92,6 +92,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                 Lifecycle.Event.ON_RESUME -> surfaceHolder[0]?.onResume()
                 Lifecycle.Event.ON_PAUSE -> {
                     viewModel.setFiring(false)
+                    viewModel.setDiving(false)
                     viewModel.setFreeCamAltitudeInput(0f)
                     surfaceHolder[0]?.onPause()
                 }
@@ -148,6 +149,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                     onToggleVehicle = viewModel::toggleVehicle,
                     onSelectSlot = viewModel::selectSlot,
                     onJump = viewModel::jump,
+                    onSetDiving = viewModel::setDiving,
                     onReload = viewModel::reload,
                     onToggleScope = viewModel::toggleScope,
                     onToggleCrouch = viewModel::toggleCrouch,
@@ -175,7 +177,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
         }
 
         // Secondary modals
-        if (devMapOpen && hud.phase == GamePhase.PLAY) {
+        if (BuildConfig.DEBUG && devMapOpen && hud.phase == GamePhase.PLAY) {
             DevTeleportModal(
                 hud = hud,
                 onTeleport = viewModel::teleportTo,
