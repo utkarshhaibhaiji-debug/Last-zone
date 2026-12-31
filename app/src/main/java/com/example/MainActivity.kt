@@ -31,6 +31,7 @@ import com.example.ui.screens.BagModal
 import com.example.ui.screens.DevTeleportModal
 import com.example.ui.screens.HudEditorOverlay
 import com.example.ui.screens.HudOverlay
+import com.example.ui.screens.LoadingScreen
 import com.example.ui.screens.LobbyOverlay
 import com.example.ui.screens.PauseModal
 import com.example.ui.screens.ResultModal
@@ -82,6 +83,7 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
     val settingsOpen by viewModel.settingsOpen.collectAsStateWithLifecycle()
     val devMapOpen by viewModel.devMapOpen.collectAsStateWithLifecycle()
     val hudEditorOpen by viewModel.hudEditorOpen.collectAsStateWithLifecycle()
+    val loading by viewModel.loading.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val surfaceHolder = remember { arrayOfNulls<GameSurfaceView>(1) }
@@ -214,5 +216,6 @@ private fun BattleGroundApp(viewModel: GameViewModel) {
                 onSave = viewModel::saveHudLayout,
             )
         }
+        LoadingScreen(loading = loading)
     }
 }

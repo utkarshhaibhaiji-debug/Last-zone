@@ -10,6 +10,7 @@ import com.example.game.GameHudSnapshot
 import com.example.game.GamePreferences
 import com.example.game.HudLayout
 import com.example.game.LifetimeStats
+import com.example.game.LoadingState
 import com.example.game.SoundEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,20 +45,25 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _hudEditorOpen = MutableStateFlow(false)
     val hudEditorOpen: StateFlow<Boolean> = _hudEditorOpen.asStateFlow()
 
+    private val _loading = MutableStateFlow(engine.loadingState)
+    val loading: StateFlow<LoadingState> = _loading.asStateFlow()
+
     init {
         engine.onConfigChanged = { _config.value = it }
         engine.onStatsChanged = { _stats.value = it }
 
         viewModelScope.launch {
             while (isActive) {
+                val load = engine.loadingState
+                if (_loading.value != load) _loading.value = load
                 val snap = engine.snapshot()
                 _hud.value = snap
                 _bagOpen.value = engine.bagOpen
                 _settingsOpen.value = engine.settingsOpen
                 _devMapOpen.value = engine.devMapOpen
-                val active = snap.joystickActive || snap.hitMarkerAlpha > 0.01f ||
+                val active = !load.isReady || snap.joystickActive || snap.hitMarkerAlpha > 0.01f ||
                     snap.hurtAlpha > 0.01f || snap.damageNumbers.isNotEmpty()
-                delay(if (active) 45L else 80L)
+                delay(if (!load.isReady) 35L else if (active) 45L else 80L)
             }
         }
     }

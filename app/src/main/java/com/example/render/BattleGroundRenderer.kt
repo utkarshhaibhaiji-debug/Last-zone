@@ -425,6 +425,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
     fun initGl(): Boolean {
         return try {
             initialized = false
+            engine.updateLoadingProgress(0.08f, "Compiling shaders...")
             GLES20.glClearColor(0.76f, 0.87f, 0.95f, 1f)
             skyProg = try {
                 linkProgram(SKY_VS, SKY_FS)
@@ -553,7 +554,10 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             lastGiSig = -1L
             staticCache = null
 
-            tex = ProceduralTextures()
+            tex = ProceduralTextures { prog, label ->
+                engine.updateLoadingProgress(prog, label)
+            }
+            engine.updateLoadingProgress(0.62f, "Building terrain & sculpted props...")
             meshBox = makeBox(1f)
             meshChamfer = makeChamferBoxMesh(bevel = 0.16f)
             meshSphere = makeSphereMesh(rings = 8, slices = 12)
@@ -569,6 +573,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             )
             chunkedTerrain = HighPolySculpt.buildChunkedTerrain()
             sculptedMeshes = HighPolySculpt.buildSculptedMeshes(::uploadColoredMesh)
+            engine.updateLoadingProgress(0.74f, "Building roads, aircraft & characters...")
             meshOcean = makeOceanMesh(seg = 40)
             meshCyl = makeCyl(12, 1f, 1f, true, 1f, centered = false)
             meshCylC = makeCyl(14, 0.5f, 0.5f, true, 2f, centered = true)
@@ -588,17 +593,21 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 false
             }
             synchronized(engine.lock) {
+                engine.updateLoadingProgress(0.84f, "Generating foliage & ground detail...")
                 rebuildGiTextureIfNeeded()
                 makeGrassChunks()
                 makeGroundDetailChunks()
+                engine.updateLoadingProgress(0.93f, "Batching buildings & scenery...")
                 rebuildStaticWorldIfNeeded()
             }
             lastNs = System.nanoTime()
             initialized = true
+            engine.updateLoadingProgress(0.98f, "Rendering first frame...")
             true
         } catch (t: Throwable) {
             Log.e(TAG, "GL init failed", t)
             initialized = false
+            engine.updateLoadingProgress(1f, "Ready", ready = true)
             false
         }
     }
@@ -623,6 +632,9 @@ class BattleGroundRenderer(private val engine: GameEngine) {
 
         synchronized(engine.lock) {
             renderScene(textures)
+        }
+        if (!engine.loadingState.isReady) {
+            engine.updateLoadingProgress(1f, "Ready", ready = true)
         }
     }
 

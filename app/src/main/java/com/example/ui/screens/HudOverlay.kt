@@ -1002,10 +1002,10 @@ private fun WeaponSlotChip(
         ammo,
         reserve,
     )
-    // Keep 48.dp minimum touch target while rendering a compact 38.dp visual chip
+    // Keep 48.dp minimum touch target while rendering a compact 38.dp icon-only chip
     Box(
         modifier = Modifier
-            .widthIn(min = 78.dp)
+            .width(58.dp)
             .heightIn(min = 48.dp)
             .semantics { contentDescription = cdText }
             .clickable(onClick = onClick)
@@ -1017,43 +1017,15 @@ private fun WeaponSlotChip(
             shape = RoundedCornerShape(8.dp),
             border = BorderStroke(if (active) 2.dp else 1.dp, if (active) Amber else TacticalBorder),
             modifier = Modifier
-                .widthIn(min = 78.dp)
+                .fillMaxWidth()
                 .height(38.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Icon(
-                        imageVector = ActionIcons.Bullet,
-                        contentDescription = null,
-                        tint = if (active) Amber else Foreground.copy(alpha = 0.85f),
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = "$ammo / $reserve",
-                        color = if (active) Color.White else Foreground.copy(alpha = 0.85f),
-                        fontFamily = RajdhaniFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        lineHeight = 13.5.sp,
-                        maxLines = 1,
-                    )
-                }
-                Text(
-                    text = name,
-                    color = if (active) Amber.copy(alpha = 0.92f) else Muted,
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 8.5.sp,
-                    lineHeight = 9.5.sp,
-                    letterSpacing = 0.5.sp,
-                    maxLines = 1,
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = ActionIcons.Bullet,
+                    contentDescription = null,
+                    tint = if (active) Amber else Foreground.copy(alpha = 0.85f),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }

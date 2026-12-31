@@ -146,4 +146,6 @@
     <string name="label_master_vol_fmt">Master Volume: %1$d%%</string>
     <string name="label_sfx_vol_fmt">SFX Volume: %1$d%%</string>
     <string name="label_ambient_vol_fmt">Engine &amp; Wind: %1$d%%</string>
+    <string name="loading_subtitle">INITIALIZING BATTLEFIELD</string>
+    <string name="loading_percent_fmt">%1$d%%</string>
 </resources>

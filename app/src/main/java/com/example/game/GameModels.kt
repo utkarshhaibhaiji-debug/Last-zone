@@ -659,7 +659,7 @@ data class GameHudSnapshot(
     val isDiving: Boolean = false,
     val altitudeMeters: Int = 0,
     val descentSpeedMps: Int = 0,
-    val autoChuteAltMeters: Int = 128,
+    val autoChuteAltMeters: Int = 75,
     val dropMaxAltMeters: Int = 485,
     val planeActive: Boolean = false,
     val planeIsDrop: Boolean = false,
@@ -670,4 +670,10 @@ data class GameHudSnapshot(
     val planeX: Float = 0f,
     val planeY: Float = 0f,
     val planeAng: Float = 0f,
+)
+
+data class LoadingState(
+    val progress: Float = 0f,
+    val stage: String = "Preparing battlefield...",
+    val isReady: Boolean = false,
 )

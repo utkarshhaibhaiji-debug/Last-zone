@@ -98,6 +98,20 @@ class GameEngine(
     private var freeCamAltInput: Float = 0f
     @Volatile
     private var diveHeld: Boolean = false
+    @Volatile
+    var loadingState: LoadingState = LoadingState(progress = 0.04f, stage = "Loading audio & world...")
+        private set
+
+    fun updateLoadingProgress(progress: Float, stage: String, ready: Boolean = false) {
+        val clamped = progress.coerceIn(0f, 1f)
+        val prev = loadingState
+        loadingState = LoadingState(
+            progress = max(prev.progress, clamped),
+            stage = stage,
+            isReady = ready,
+        )
+    }
+
     var showTutorial: Boolean = !preferences.isTutorialSeen()
         private set
     var lastResult: MatchResult? = null
@@ -2250,7 +2264,7 @@ class GameEngine(
                 if (ml > 1f) { sx /= ml; sy /= ml }
                 val groundHere = terrainHeight(p.x, p.y)
                 val agl = max(0f, p.py - groundHere)
-                if (!p.parachuteOpen && agl <= 410f) {
+                if (!p.parachuteOpen && agl <= 240f) {
                     p.parachuteOpen = true
                     p.diving = false
                     diveHeld = false
@@ -2276,22 +2290,22 @@ class GameEngine(
 
                 val glideSpd = if (p.parachuteOpen) {
                     // Faster canopy glide with slight slowdown during final touchdown flare
-                    if (agl < 95f) 245f else 340f
+                    if (agl < 95f) 265f else 365f
                 } else {
-                    295f - diveAmt * 85f
+                    310f - diveAmt * 85f
                 }
                 val targetFall = if (p.parachuteOpen) {
                     if (agl < 100f) {
                         val tFlare = (agl / 100f).coerceIn(0f, 1f)
-                        22f + tFlare * 30f
-                    } else 52f
+                        28f + tFlare * 40f
+                    } else 68f
                 } else {
-                    68f + diveAmt * 104f
+                    84f + diveAmt * 121f
                 }
                 val vyEase = min(1f, when {
-                    p.parachuteOpen -> 4.8f * dt
-                    diveAmt > 0.35f -> 4.6f * dt
-                    else -> 3.0f * dt
+                    p.parachuteOpen -> 5.2f * dt
+                    diveAmt > 0.35f -> 5.0f * dt
+                    else -> 3.2f * dt
                 })
                 p.vy += (-targetFall - p.vy) * vyEase
 
@@ -2525,10 +2539,10 @@ class GameEngine(
             if (p.parachuting) {
                 val fallSpd = abs(p.vy)
                 if (p.parachuteOpen) {
-                    windGain = (0.20f + (fallSpd / 110f) * 0.24f).coerceIn(0.18f, 0.46f)
+                    windGain = (0.20f + (fallSpd / 130f) * 0.24f).coerceIn(0.18f, 0.46f)
                     windBright = 0.36f
                 } else {
-                    val norm = ((fallSpd - 30f) / 145f).coerceIn(0f, 1f)
+                    val norm = ((fallSpd - 30f) / 175f).coerceIn(0f, 1f)
                     windGain = 0.28f + norm * 0.68f
                     windBright = 0.45f + norm * 0.55f
                 }
@@ -2554,16 +2568,16 @@ class GameEngine(
             if (b.parachuting) {
                 val gHere = terrainHeight(b.x, b.y)
                 val bAgl = max(0f, b.py - gHere)
-                if (!b.parachuteOpen && bAgl <= 410f) b.parachuteOpen = true
+                if (!b.parachuteOpen && bAgl <= 240f) b.parachuteOpen = true
                 b.chuteOpenBlend += ((if (b.parachuteOpen) 1f else 0f) - b.chuteOpenBlend) * min(1f, 5.2f * dt)
                 val dxT = b.dropTargetX - b.x
                 val dyT = b.dropTargetY - b.y
                 val dT = hypot(dxT, dyT)
-                val glide = if (b.parachuteOpen) (if (bAgl < 90f) 240f else 330f) else 295f
+                val glide = if (b.parachuteOpen) (if (bAgl < 90f) 255f else 355f) else 310f
                 val targetFall = if (b.parachuteOpen) {
-                    if (bAgl < 95f) 22f + (bAgl / 95f) * 28f else 52f
-                } else 78f
-                b.vy += (-targetFall - b.vy) * min(1f, if (b.parachuteOpen) 4.4f * dt else 3.6f * dt)
+                    if (bAgl < 95f) 28f + (bAgl / 95f) * 40f else 68f
+                } else 96f
+                b.vy += (-targetFall - b.vy) * min(1f, if (b.parachuteOpen) 5.0f * dt else 3.8f * dt)
                 if (dT > 24f) {
                     val nx = dxT / dT; val ny = dyT / dT
                     b.glideVx += (nx * glide - b.glideVx) * min(1f, 3.2f * dt)
@@ -3001,7 +3015,7 @@ class GameEngine(
             isDiving = p.parachuting && !p.parachuteOpen && p.diving,
             altitudeMeters = max(0, ((p.py - terrainHeight(p.x, p.y)) / 3.2f).roundToInt()),
             descentSpeedMps = max(0, (-p.vy / 3.2f).roundToInt()),
-            autoChuteAltMeters = (410f / 3.2f).roundToInt(),
+            autoChuteAltMeters = (240f / 3.2f).roundToInt(),
             dropMaxAltMeters = ((1680f - 120f) / 3.2f).roundToInt(),
             planeActive = plane.active,
             planeIsDrop = plane.isDropPlane,

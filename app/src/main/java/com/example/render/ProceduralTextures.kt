@@ -10,7 +10,9 @@ import kotlin.math.sin
  * driven by periodic 2D Perlin fBM noise so terrain, plaster, asphalt, camo,
  * foliage, and wood surfaces look organic with zero tile seams.
  */
-class ProceduralTextures {
+class ProceduralTextures(
+    onProgress: (Float, String) -> Unit = { _, _ -> },
+) {
     val grass: Int
     val stucco: Int
     val container: Int
@@ -36,6 +38,7 @@ class ProceduralTextures {
 
     init {
         maxAnisotropy = queryMaxAnisotropy()
+        onProgress(0.20f, "Baking ground & surface textures...")
         grass = makeTex(128) { buf, s ->
             val inv = 1f / s
             for (y in 0 until s) {
@@ -102,6 +105,7 @@ class ProceduralTextures {
                 }
             }
         }
+        onProgress(0.28f, "Baking road & asphalt textures...")
         asphalt = makeTex(256) { buf, s ->
             val inv = 1f / s
             val nPts = 7
@@ -477,6 +481,7 @@ class ProceduralTextures {
         terrainGrass = uploadRgb565Mip(ts, grassBuf)
         terrainDirt = uploadRgb565Mip(ts, dirtBuf)
         terrainRock = uploadRgb565Mip(ts, rockBuf)
+        onProgress(0.46f, "Generating terrain normal maps...")
 
         // Sobel tangent-space normal map + B=roughness + A=height/cavity AO
         val normBuf = ByteBuffer.allocateDirect(tn * 4)
@@ -665,6 +670,7 @@ class ProceduralTextures {
                 }
             }
         }
+        onProgress(0.58f, "Textures ready")
     }
 
     private fun putRgb(buf: ByteBuffer, r: Int, g: Int, b: Int) {

@@ -144,7 +144,7 @@ class ExampleRobolectricTest {
         assertTrue("Drop plane should fly at high altitude (z=${engine.plane.z})", engine.plane.z >= 1600f)
         val planeSnap = engine.snapshot()
         assertTrue("dropMaxAltMeters should exceed 400m (got ${planeSnap.dropMaxAltMeters})", planeSnap.dropMaxAltMeters > 400)
-        assertTrue("autoChuteAltMeters should be in 100..150m (got ${planeSnap.autoChuteAltMeters})", planeSnap.autoChuteAltMeters in 100..150)
+        assertTrue("autoChuteAltMeters should be lower in 65..85m (got ${planeSnap.autoChuteAltMeters})", planeSnap.autoChuteAltMeters in 65..85)
         val x0 = engine.plane.x
         val y0 = engine.plane.y
         val ang = engine.plane.ang
@@ -165,7 +165,7 @@ class ExampleRobolectricTest {
         repeat(20) { engine.step(0.05f) }
         val glideVy = p.vy
         val fallSnap = engine.snapshot()
-        assertTrue("Free-fall speed should ease smoothly (vy=$glideVy)", kotlin.math.abs(glideVy) < 90f)
+        assertTrue("Free-fall speed should be faster while easing smoothly (vy=$glideVy)", kotlin.math.abs(glideVy) in 70f..110f)
         assertTrue("Descent speed telemetry should be positive (got ${fallSnap.descentSpeedMps})", fallSnap.descentSpeedMps > 0)
         assertTrue("Landing target should remain finite", p.landTargetX.isFinite() && p.landTargetY.isFinite())
 
@@ -198,8 +198,8 @@ class ExampleRobolectricTest {
         val chuteHorizSpd = kotlin.math.hypot(p.glideVx, p.glideVz)
         assertTrue("Canopy deploy blend should animate open (${p.chuteOpenBlend})", p.chuteOpenBlend > 0.75f)
         assertTrue("Open chute should descend slower than free-fall (vy=${p.vy}, glide=$glideVy)", kotlin.math.abs(p.vy) < kotlin.math.abs(glideVy))
-        assertTrue("Open chute descent should be faster than old 34 u/s (vy=${p.vy})", kotlin.math.abs(p.vy) > 44f)
-        assertTrue("Open chute horizontal speed should be faster than old 208 u/s (spd=$chuteHorizSpd)", chuteHorizSpd > 280f)
+        assertTrue("Open chute descent should be faster than old 52 u/s (vy=${p.vy})", kotlin.math.abs(p.vy) > 58f)
+        assertTrue("Open chute horizontal speed should be faster than old 208 u/s (spd=$chuteHorizSpd)", chuteHorizSpd > 310f)
 
         // Simulate final approach to touchdown
         p.py = engine.floorAt(p.x, p.y, p.py) + 12f
@@ -677,12 +677,11 @@ class ExampleRobolectricTest {
 
         listOf("btn_fire", "btn_scope", "btn_reload", "btn_jump", "btn_crouch", "btn_emote", "btn_bag", "btn_med", "btn_frag", "slot_0", "slot_1")
             .forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed() }
-        // Fire, Reload, and weapon slot chips must not render removed text labels
-        composeRule.onNodeWithText("FIRE").assertDoesNotExist()
-        composeRule.onNodeWithText("RLD").assertDoesNotExist()
-        composeRule.onNodeWithText("IN HAND").assertDoesNotExist()
-        // Remaining buttons keep their labels, and ammo chips keep count + small weapon name
-        listOf("SCOPE", "JUMP", "CROUCH", "EMOTE", "BAG", "MED 2", "FRAG 3", "30 / 165", "24 / 165", "AK-M", "MP5")
+        // Fire, Reload, and ammo buttons must be icon-only with no text labels
+        listOf("FIRE", "RLD", "IN HAND", "30 / 165", "24 / 165", "AK-M", "MP5")
+            .forEach { removed -> composeRule.onNodeWithText(removed).assertDoesNotExist() }
+        // Remaining action buttons keep their labels
+        listOf("SCOPE", "JUMP", "CROUCH", "EMOTE", "BAG", "MED 2", "FRAG 3")
             .forEach { lbl -> composeRule.onNodeWithText(lbl).assertIsDisplayed() }
         // Accessibility labels stay intact on icon-only buttons and weapon chips
         composeRule.onNodeWithTag("btn_fire").assertContentDescriptionEquals("Hold to fire")
@@ -983,6 +982,30 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn_dive").assertDoesNotExist()
         composeRule.onNodeWithTag("btn_open_chute").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h400dp-land")
+    fun `loading screen displays real progress bar and hides when ready`() {
+        val loadState = androidx.compose.runtime.mutableStateOf(
+            com.example.game.LoadingState(progress = 0.46f, stage = "Generating terrain normal maps...", isReady = false),
+        )
+        composeRule.setContent {
+            BattleGroundTheme {
+                com.example.ui.screens.LoadingScreen(loading = loadState.value)
+            }
+        }
+        composeRule.onNodeWithTag("loading_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("loading_progress_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("Generating terrain normal maps...").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            loadState.value = com.example.game.LoadingState(progress = 1f, stage = "Ready", isReady = true)
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("loading_screen").assertDoesNotExist()
     }
 }
 

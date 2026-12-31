@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -351,8 +352,8 @@ fun HudEditorOverlay(
                         textAlign = TextAlign.Center,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GhostAmmoChip(name = "AK-M", count = "30 / 165", active = true)
-                        GhostAmmoChip(name = "MP5", count = "30 / 165", active = false)
+                        GhostAmmoChip(active = true)
+                        GhostAmmoChip(active = false)
                     }
                 }
             }
@@ -479,45 +480,22 @@ fun HudEditorOverlay(
 
 @Composable
 private fun GhostAmmoChip(
-    name: String,
-    count: String,
     active: Boolean,
 ) {
     Surface(
         color = if (active) Amber.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f),
         shape = RoundedCornerShape(7.dp),
         border = BorderStroke(if (active) 1.8.dp else 1.dp, if (active) Amber else Color.White.copy(alpha = 0.42f)),
+        modifier = Modifier
+            .width(44.dp)
+            .height(30.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Icon(
-                    imageVector = ActionIcons.Bullet,
-                    contentDescription = null,
-                    tint = if (active) Amber else Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(11.dp),
-                )
-                Text(
-                    text = count,
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontFamily = RajdhaniFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.5.sp,
-                    lineHeight = 11.sp,
-                )
-            }
-            Text(
-                text = name,
-                color = if (active) Amber else Color.White.copy(alpha = 0.72f),
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 7.5.sp,
-                lineHeight = 8.5.sp,
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = ActionIcons.Bullet,
+                contentDescription = null,
+                tint = if (active) Amber else Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(18.dp),
             )
         }
     }
