@@ -1369,4 +1369,62 @@ class ExampleRobolectricTest {
         assertEquals("RightHand basis column must be normalized", 1f, col0Len, 0.001f)
         assertEquals(100f + 0.4f * sc, rhWorld[12], 0.01f)
     }
+
+    @Test
+    fun `real uploaded character glb loads scales to 1_8m triggers StartWalking and suppresses 177cm root motion`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val bytes = ctx.assets.open("character.glb").use { it.readBytes() }
+        val model = com.example.render.GlbParser.parse(bytes)
+        assertTrue("app/src/main/assets/character.glb must parse", model != null)
+        model!!
+
+        assertEquals(1, model.primitives.size)
+        assertEquals(13560, model.primitives[0].vertexCount)
+        assertEquals(74340, model.primitives[0].indices.size)
+        assertTrue("Must locate mixamorig_RightHand", model.rightHandNodeIndex >= 0)
+        assertTrue("Must locate mixamorig_Hips", model.hipsNodeIndex >= 0)
+        assertTrue("Must locate StartWalking clip", model.startWalkingAnimIndex >= 0)
+        assertTrue("Embedded baseColor texture must be loaded", model.textures.isNotEmpty() && model.textures[0].isNotEmpty())
+
+        // Skinned bind height must include Root scale (0.010276) -> ~1.8m -> scaleToGame ~25.0
+        assertTrue("bindHeight should be ~1.8m, was ${model.bindHeight}", model.bindHeight in 1.6f..2.0f)
+        assertTrue("scaleToGame should be ~25.0, was ${model.scaleToGame}", model.scaleToGame in 22f..28f)
+
+        val anim = com.example.render.GlbAnimator(model)
+        val outUnique = FloatArray(model.primitives[0].vertexCount * 8)
+        val vCount = anim.skinPrimitiveUnique(0, outUnique)
+        assertEquals(13560, vCount)
+        assertTrue("Skinned vertices must all be finite", outUnique.all { it.isFinite() })
+
+        // Verify character's rendered height after scaleToGame is 45.0 units (1.8 m)
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        var i = 1
+        while (i < outUnique.size) {
+            if (outUnique[i] < minY) minY = outUnique[i]
+            if (outUnique[i] > maxY) maxY = outUnique[i]
+            i += 8
+        }
+        assertEquals(45.0f, (maxY - minY) * model.scaleToGame, 0.25f)
+
+        // Start moving -> triggers StartWalking and suppresses +177cm Z root motion
+        anim.update(isMoving = true, isRunning = false, dt = 0.05f)
+        assertTrue(anim.isPlayingStartWalking)
+        repeat(40) { anim.update(isMoving = true, isRunning = false, dt = 0.05f) }
+        val hipsPos = anim.globalMats[model.hipsNodeIndex]
+        assertTrue("Root X must stay near 0 (was ${hipsPos[12]})", kotlin.math.abs(hipsPos[12]) < 0.05f)
+        assertTrue("Root Z must stay near bind ~0.02 (was ${hipsPos[14]})", kotlin.math.abs(hipsPos[14]) < 0.08f)
+
+        val rhWorld = FloatArray(16)
+        val sc = model.scaleToGame
+        val rootMat = floatArrayOf(
+            sc, 0f, 0f, 0f,
+            0f, sc, 0f, 0f,
+            0f, 0f, sc, 0f,
+            0f, 0f, 0f, 1f,
+        )
+        assertTrue(anim.computeRightHandWorldMatrix(rootMat, rhWorld))
+        assertTrue(rhWorld.all { it.isFinite() })
+        assertTrue("Right hand world Y should be torso/arm height, was ${rhWorld[13]}", rhWorld[13] in 10f..48f)
+    }
 }

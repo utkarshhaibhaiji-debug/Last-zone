@@ -500,29 +500,59 @@ internal object GlbParser {
         val walkIdx = findAnimIndex(animations, listOf("Walk", "Walking"), containsFallback = "walking", excludeIdx = startWalkingIdx)
         val runIdx = findAnimIndex(animations, listOf("Run", "Running", "Sprint"), containsFallback = "run", excludeIdx = startWalkingIdx)
 
-        // Compute bind-pose vertical bounds in root space so character auto-scales cleanly to 1.8m (45.0f units)
+        // Compute exact bind-pose vertical bounds using full skinning matrices
+        // (essential for Mixamo GLBs where a parent Root node scales cm bones to meters!)
         val bindGlobals = Array(nodeCount) { FloatArray(16) }
         val localT = Array(nodeCount) { nodes[it].baseT }
         val localR = Array(nodeCount) { nodes[it].baseR }
         val localS = Array(nodeCount) { nodes[it].baseS }
         GlbMath.evalHierarchy(nodes, rootNodes, localT, localR, localS, bindGlobals)
 
+        val bindSkinMats = Array(skins.size) { sIdx ->
+            val sk = skins[sIdx]
+            FloatArray(sk.joints.size * 16).also { arr ->
+                for (j in sk.joints.indices) {
+                    val jNode = sk.joints[j]
+                    if (jNode in 0 until nodeCount) {
+                        GlbMath.mulMat4(bindGlobals[jNode], 0, sk.inverseBindMatrices, j * 16, arr, j * 16)
+                    } else {
+                        GlbMath.setIdentity(arr, j * 16)
+                    }
+                }
+            }
+        }
+
         var minY = Float.POSITIVE_INFINITY
         var maxY = Float.NEGATIVE_INFINITY
         val tmpV = FloatArray(3)
         for (p in primitives) {
-            val mat = bindGlobals[p.meshNodeIndex]
-            for (v in 0 until p.vertexCount) {
-                val px = p.positions[v * 3]
-                val py = p.positions[v * 3 + 1]
-                val pz = p.positions[v * 3 + 2]
-                if (p.skinIndex < 0) {
-                    GlbMath.transformPoint(mat, px, py, pz, tmpV)
+            val skinned = p.skinIndex in bindSkinMats.indices && p.joints != null && p.weights != null
+            if (skinned) {
+                val skinM = bindSkinMats[p.skinIndex]
+                val jts = p.joints!!
+                val wts = p.weights!!
+                for (v in 0 until p.vertexCount) {
+                    val p3 = v * 3
+                    val px = p.positions[p3]; val py = p.positions[p3 + 1]; val pz = p.positions[p3 + 2]
+                    val j4 = v * 4
+                    var oy = 0f
+                    for (k in 0 until 4) {
+                        val w = wts[j4 + k]
+                        if (w <= 0f) continue
+                        val mo = jts[j4 + k] * 16
+                        if (mo < 0 || mo + 15 >= skinM.size) continue
+                        oy += w * (skinM[mo + 1] * px + skinM[mo + 5] * py + skinM[mo + 9] * pz + skinM[mo + 13])
+                    }
+                    if (oy < minY) minY = oy
+                    if (oy > maxY) maxY = oy
+                }
+            } else {
+                val mat = bindGlobals[p.meshNodeIndex]
+                for (v in 0 until p.vertexCount) {
+                    val p3 = v * 3
+                    GlbMath.transformPoint(mat, p.positions[p3], p.positions[p3 + 1], p.positions[p3 + 2], tmpV)
                     if (tmpV[1] < minY) minY = tmpV[1]
                     if (tmpV[1] > maxY) maxY = tmpV[1]
-                } else {
-                    if (py < minY) minY = py
-                    if (py > maxY) maxY = py
                 }
             }
         }
@@ -932,25 +962,19 @@ internal class GlbAnimator(val model: GlbModel) {
         GlbMath.slerp(tmpQ0, tmpQ1, u, out)
     }
 
-    /**
-     * Skins primitive [primIdx] into interleaved `[px, py, pz, nx, ny, nz, u, v]` triangle-list
-     * floats (8 floats per output index vertex) in model space.
-     */
-    fun skinPrimitive(primIdx: Int, outInterleaved: FloatArray): Int {
+    private val maxVerts = model.primitives.maxOfOrNull { it.vertexCount } ?: 0
+    private val scratchSx = FloatArray(maxVerts)
+    private val scratchSy = FloatArray(maxVerts)
+    private val scratchSz = FloatArray(maxVerts)
+    private val scratchNx = FloatArray(maxVerts)
+    private val scratchNy = FloatArray(maxVerts)
+    private val scratchNz = FloatArray(maxVerts)
+
+    private fun computeSkinnedVerts(primIdx: Int) {
         val prim = model.primitives[primIdx]
-        val idxArr = prim.indices
         val vCount = prim.vertexCount
         val skinned = prim.skinIndex in model.skins.indices && prim.joints != null && prim.weights != null
         val skinM = if (skinned) skinMats[prim.skinIndex] else globalMats[prim.meshNodeIndex]
-
-        // Skin unique vertices into temporary reusable arrays? Wait: compute directly per index? No, caching unique verts is 3-5x faster!
-        val sx = FloatArray(vCount)
-        val sy = FloatArray(vCount)
-        val sz = FloatArray(vCount)
-        val nxArr = FloatArray(vCount)
-        val nyArr = FloatArray(vCount)
-        val nzArr = FloatArray(vCount)
-
         val pos = prim.positions
         val nrm = prim.normals
         if (skinned) {
@@ -977,36 +1001,69 @@ internal class GlbAnimator(val model: GlbModel) {
                 }
                 val nl = sqrt(onx * onx + ony * ony + onz * onz)
                 val invNl = if (nl > 1e-6f) 1f / nl else 1f
-                sx[v] = ox; sy[v] = oy; sz[v] = oz
-                nxArr[v] = onx * invNl; nyArr[v] = ony * invNl; nzArr[v] = onz * invNl
+                scratchSx[v] = ox; scratchSy[v] = oy; scratchSz[v] = oz
+                scratchNx[v] = onx * invNl; scratchNy[v] = ony * invNl; scratchNz[v] = onz * invNl
             }
         } else {
             for (v in 0 until vCount) {
                 val p3 = v * 3
                 val px = pos[p3]; val py = pos[p3 + 1]; val pz = pos[p3 + 2]
                 val nnx = nrm[p3]; val nny = nrm[p3 + 1]; val nnz = nrm[p3 + 2]
-                sx[v] = skinM[0] * px + skinM[4] * py + skinM[8] * pz + skinM[12]
-                sy[v] = skinM[1] * px + skinM[5] * py + skinM[9] * pz + skinM[13]
-                sz[v] = skinM[2] * px + skinM[6] * py + skinM[10] * pz + skinM[14]
+                scratchSx[v] = skinM[0] * px + skinM[4] * py + skinM[8] * pz + skinM[12]
+                scratchSy[v] = skinM[1] * px + skinM[5] * py + skinM[9] * pz + skinM[13]
+                scratchSz[v] = skinM[2] * px + skinM[6] * py + skinM[10] * pz + skinM[14]
                 val onx = skinM[0] * nnx + skinM[4] * nny + skinM[8] * nnz
                 val ony = skinM[1] * nnx + skinM[5] * nny + skinM[9] * nnz
                 val onz = skinM[2] * nnx + skinM[6] * nny + skinM[10] * nnz
                 val nl = sqrt(onx * onx + ony * ony + onz * onz)
                 val invNl = if (nl > 1e-6f) 1f / nl else 1f
-                nxArr[v] = onx * invNl; nyArr[v] = ony * invNl; nzArr[v] = onz * invNl
+                scratchNx[v] = onx * invNl; scratchNy[v] = ony * invNl; scratchNz[v] = onz * invNl
             }
         }
+    }
 
+    /**
+     * Skins unique vertices of primitive [primIdx] into interleaved `[px, py, pz, nx, ny, nz, u, v]`
+     * floats (8 floats per unique vertex) for fast indexed `glDrawElements` rendering.
+     */
+    fun skinPrimitiveUnique(primIdx: Int, outInterleaved: FloatArray): Int {
+        val prim = model.primitives[primIdx]
+        computeSkinnedVerts(primIdx)
+        val uvs = prim.uvs
+        val vCount = prim.vertexCount
+        var outOff = 0
+        for (v in 0 until vCount) {
+            outInterleaved[outOff] = scratchSx[v]
+            outInterleaved[outOff + 1] = scratchSy[v]
+            outInterleaved[outOff + 2] = scratchSz[v]
+            outInterleaved[outOff + 3] = scratchNx[v]
+            outInterleaved[outOff + 4] = scratchNy[v]
+            outInterleaved[outOff + 5] = scratchNz[v]
+            outInterleaved[outOff + 6] = uvs[v * 2]
+            outInterleaved[outOff + 7] = uvs[v * 2 + 1]
+            outOff += 8
+        }
+        return vCount
+    }
+
+    /**
+     * Skins primitive [primIdx] into interleaved `[px, py, pz, nx, ny, nz, u, v]` triangle-list
+     * floats (8 floats per output index vertex) in model space.
+     */
+    fun skinPrimitive(primIdx: Int, outInterleaved: FloatArray): Int {
+        val prim = model.primitives[primIdx]
+        val idxArr = prim.indices
+        computeSkinnedVerts(primIdx)
         val uvs = prim.uvs
         var outOff = 0
         for (ii in idxArr.indices) {
             val v = idxArr[ii]
-            outInterleaved[outOff] = sx[v]
-            outInterleaved[outOff + 1] = sy[v]
-            outInterleaved[outOff + 2] = sz[v]
-            outInterleaved[outOff + 3] = nxArr[v]
-            outInterleaved[outOff + 4] = nyArr[v]
-            outInterleaved[outOff + 5] = nzArr[v]
+            outInterleaved[outOff] = scratchSx[v]
+            outInterleaved[outOff + 1] = scratchSy[v]
+            outInterleaved[outOff + 2] = scratchSz[v]
+            outInterleaved[outOff + 3] = scratchNx[v]
+            outInterleaved[outOff + 4] = scratchNy[v]
+            outInterleaved[outOff + 5] = scratchNz[v]
             outInterleaved[outOff + 6] = uvs[v * 2]
             outInterleaved[outOff + 7] = uvs[v * 2 + 1]
             outOff += 8
