@@ -64,7 +64,7 @@ class GameSurfaceView(
             initialWidth = width,
             initialHeight = height,
             engine = engine,
-            renderer = BattleGroundRenderer(engine),
+            renderer = BattleGroundRenderer(engine, context.applicationContext.assets),
             previousThread = prev,
         )
         renderThread = thread

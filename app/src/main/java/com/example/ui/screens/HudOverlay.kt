@@ -1002,10 +1002,16 @@ private fun WeaponSlotChip(
         ammo,
         reserve,
     )
-    // Keep 48.dp minimum touch target while rendering a compact 38.dp icon-only chip
+    val shape = RoundedCornerShape(8.dp)
+    val bgColor = if (active) Amber.copy(alpha = 0.28f) else TacticalGlass
+    val borderColor = if (active) Amber else TacticalBorder
+    val borderWidth = if (active) 2.dp else 1.dp
+    val nameColor = if (active) Amber else Foreground
+    val ammoColor = if (active) Color.White else Foreground.copy(alpha = 0.78f)
+    // Keep 48.dp minimum touch target while rendering a compact name + ammo weapon card
     Box(
         modifier = Modifier
-            .width(58.dp)
+            .widthIn(min = 82.dp)
             .heightIn(min = 48.dp)
             .semantics { contentDescription = cdText }
             .clickable(onClick = onClick)
@@ -1013,19 +1019,35 @@ private fun WeaponSlotChip(
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
-            color = if (active) Amber.copy(alpha = 0.22f) else TacticalGlass,
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(if (active) 2.dp else 1.dp, if (active) Amber else TacticalBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp),
+            color = bgColor,
+            shape = shape,
+            border = BorderStroke(borderWidth, borderColor),
+            shadowElevation = if (active) 4.dp else 0.dp,
+            modifier = Modifier.height(40.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = ActionIcons.Bullet,
-                    contentDescription = null,
-                    tint = if (active) Amber else Foreground.copy(alpha = 0.85f),
-                    modifier = Modifier.size(22.dp),
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = name,
+                    color = nameColor,
+                    fontFamily = RajdhaniFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    lineHeight = 14.sp,
+                    letterSpacing = 0.5.sp,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "$ammo / $reserve",
+                    color = ammoColor,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp,
+                    lineHeight = 11.sp,
+                    maxLines = 1,
                 )
             }
         }

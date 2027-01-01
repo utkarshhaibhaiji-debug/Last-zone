@@ -306,6 +306,11 @@ internal class BoneRig(private val drawFn: MatrixDrawFn) {
         m[12] = worldX; m[13] = worldY; m[14] = worldZ; m[15] = 1f
     }
 
+    fun setCurrentMatrix(mat: FloatArray) {
+        top = 0
+        System.arraycopy(mat, 0, stack[0], 0, 16)
+    }
+
     fun push() {
         if (top >= stack.lastIndex) return
         System.arraycopy(stack[top], 0, stack[top + 1], 0, 16)

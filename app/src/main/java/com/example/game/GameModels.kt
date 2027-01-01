@@ -90,7 +90,7 @@ enum class VehicleKind(
 ) {
     KORA("KORA HATCH", 36f, 74f, 28f, 415f, floatArrayOf(0.92f, 0.93f, 0.94f)),
     BUGGY("SAND VIPER", 42f, 72f, 30f, 470f, floatArrayOf(0.95f, 0.62f, 0.14f)),
-    MULE("MULE CARGO", 18f, 56f, 18f, 385f, floatArrayOf(0.16f, 0.44f, 0.24f)),
+    MULE("MULE CARGO", 18f, 64f, 19f, 385f, floatArrayOf(0.16f, 0.44f, 0.24f)),
 }
 
 data class WeaponDef(

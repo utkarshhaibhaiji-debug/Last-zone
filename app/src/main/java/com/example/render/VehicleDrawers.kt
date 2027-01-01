@@ -1,7 +1,13 @@
 package com.example.render
 
+import com.example.game.Combatant
 import com.example.game.Vehicle
 import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Full 3D PBR material descriptor passed to the shader per draw call.
@@ -103,8 +109,126 @@ internal object VehicleDrawers {
     private val sides = floatArrayOf(-1f, 1f)
     private val axlesSuv = floatArrayOf(22.2f, -22.2f)
     private val axlesBuggy = floatArrayOf(23.0f, -23.0f)
-    private val crateEnds = floatArrayOf(-11.8f, -29.8f)
-    private val crateStraps = floatArrayOf(-16.2f, -25.4f)
+    private val crateEnds = floatArrayOf(-20.6f, -35.4f)
+    private val crateStraps = floatArrayOf(-24.2f, -31.8f)
+
+    // Mule Cargo moped geometry constants shared between steered handlebar and seated rider IK
+    internal const val MULE_STEER_PIVOT_F = 14.8f
+    internal const val MULE_GRIP_LOCAL_DF = -3.6f
+    internal const val MULE_GRIP_HALF_SPAN = 10.6f
+    internal const val MULE_GRIP_H = 31.2f
+    internal const val MULE_SEAT_TOP_H = 24.2f
+    internal const val MULE_HIP_F = -4.8f
+    internal const val MULE_HIP_H = 25.8f
+    internal const val MULE_FOOT_F = 4.6f
+    internal const val MULE_FOOT_HALF_SPAN = 7.2f
+    internal const val MULE_FOOT_H = 10.8f
+    internal const val MULE_CRATE_CENTER_F = -28.0f
+    internal const val MULE_CRATE_LENGTH = 15.2f
+
+    // Reusable rider scratch buffers (zero per-frame allocations)
+    private val riderGrip = FloatArray(3)
+    private val riderJoint = FloatArray(3)
+    private val riderShoulder = FloatArray(3)
+    private val cSkin = floatArrayOf(0.84f, 0.65f, 0.50f)
+    private val cGlove = floatArrayOf(0.14f, 0.14f, 0.16f)
+    private val cBoot = floatArrayOf(0.12f, 0.10f, 0.09f)
+    private val cVisor = floatArrayOf(0.08f, 0.12f, 0.16f)
+    private val matCloth = PbrMat(metal = 0.0f, rough = 0.84f, coat = 0.0f, texMix = 0.35f)
+    private val matSkin = PbrMat(metal = 0.0f, rough = 0.62f, coat = 0.0f, texMix = 0.05f, sss = 0.35f)
+    private val matHelmet = PbrMat(metal = 0.25f, rough = 0.26f, coat = 0.82f, texMix = 0.08f)
+
+    /**
+     * Exact chassis-local position (forward, up, right) of the Mule handlebar grip
+     * after rotating the steered front assembly around MULE_STEER_PIVOT_F by `steer`.
+     */
+    internal fun muleSteerGripPoint(steer: Float, sideSign: Float, out: FloatArray) {
+        val df = MULE_GRIP_LOCAL_DF
+        val dr = sideSign * MULE_GRIP_HALF_SPAN
+        val c = cos(steer)
+        val s = sin(steer)
+        out[0] = MULE_STEER_PIVOT_F + df * c + dr * s
+        out[1] = MULE_GRIP_H
+        out[2] = -df * s + dr * c
+    }
+
+    /**
+     * Returns whether the seated Mule rider should be rendered in third-person.
+     * Hides only the local player in FPP so the camera is never inside the rider's head.
+     */
+    internal fun shouldShowMuleRider(
+        hasDriver: Boolean,
+        driverIsPlayer: Boolean,
+        isLobby: Boolean,
+        freeCam: Boolean,
+        fpp: Boolean,
+    ): Boolean = hasDriver && !(driverIsPlayer && !isLobby && !freeCam && fpp)
+
+    /**
+     * Exact 2-bone analytic IK solver in chassis-local (f, h, r) coordinates.
+     */
+    internal fun solveTwoBoneIk(
+        rootF: Float, rootH: Float, rootR: Float,
+        tgtF: Float, tgtH: Float, tgtR: Float,
+        l1: Float, l2: Float,
+        poleF: Float, poleH: Float, poleR: Float,
+        outJoint: FloatArray,
+    ) {
+        val vx = tgtF - rootF
+        val vy = tgtH - rootH
+        val vz = tgtR - rootR
+        val rawD = sqrt(vx * vx + vy * vy + vz * vz)
+        val maxD = (l1 + l2) - 0.08f
+        val minD = kotlin.math.abs(l1 - l2) + 0.08f
+        val d = rawD.coerceIn(minD, maxD)
+        val invD = if (rawD > 0.0001f) 1f / rawD else 1f
+        val ux = vx * invD
+        val uy = vy * invD
+        val uz = vz * invD
+        val a = (l1 * l1 - l2 * l2 + d * d) / (2f * d)
+        val hSq = (l1 * l1 - a * a).coerceAtLeast(0f)
+        val h = sqrt(hSq)
+        val dot = poleF * ux + poleH * uy + poleR * uz
+        var px = poleF - dot * ux
+        var py = poleH - dot * uy
+        var pz = poleR - dot * uz
+        val pLen = sqrt(px * px + py * py + pz * pz)
+        if (pLen > 0.0001f) {
+            val invP = 1f / pLen
+            px *= invP; py *= invP; pz *= invP
+        } else {
+            px = 1f; py = 0f; pz = 0f
+        }
+        outJoint[0] = rootF + ux * a + px * h
+        outJoint[1] = rootH + uy * a + py * h
+        outJoint[2] = rootR + uz * a + pz * h
+    }
+
+    private fun drawSegment(
+        rig: BoneRig,
+        mesh: GpuMesh,
+        f0: Float, h0: Float, r0: Float,
+        f1: Float, h1: Float, r1: Float,
+        diaF: Float, diaR: Float,
+        col: FloatArray,
+        texId: Int,
+        mat: PbrMat,
+    ) {
+        val df = f1 - f0
+        val dh = h1 - h0
+        val dr = r1 - r0
+        val len = sqrt(df * df + dh * dh + dr * dr)
+        if (len < 0.05f) return
+        val horiz = hypot(df, dr)
+        val yaw = if (horiz > 0.0001f) atan2(-dr, df) else 0f
+        val tilt = -atan2(horiz, dh)
+        rig.push()
+        rig.translate((f0 + f1) * 0.5f, (h0 + h1) * 0.5f, (r0 + r1) * 0.5f)
+        if (yaw != 0f) rig.rotateY(yaw)
+        if (tilt != 0f) rig.rotateZ(tilt)
+        rig.draw(mesh, 0f, 0f, 0f, diaF, len, diaR, col, texId, mat)
+        rig.pop()
+    }
 
     fun drawKoraHatch(
         ops: VehicleDrawOps,
@@ -324,6 +448,8 @@ internal object VehicleDrawers {
         chamfer: GpuMesh = box,
         capsule: GpuMesh = box,
         suspBounce: Float = 0f,
+        rig: BoneRig? = null,
+        showRider: Boolean = false,
     ) {
         val x = v.x
         val y = v.y
@@ -353,85 +479,122 @@ internal object VehicleDrawers {
             pz: Float = 0f, rx: Float = 0f, yw: Float = 0f, sp: Float = 0f,
         ) = ops.drawPart(cyl, x, y, ang, f, r, h, dia, len, dia, col, texId, mat, pz, rx, yw, sp)
 
-        ops.drawGroundShadow(x, y, ang, 33f, 16f, 0.42f, tex.stucco)
+        ops.drawGroundShadow(x, y, ang, 38f, 16f, 0.44f, tex.stucco)
 
-        // Front & rear spoked motorcycle wheels driven by spring-damper fork/shock travel
-        val wFront = v.wheelComp[0] - v.suspHeave * 0.45f
-        val wRear = v.wheelComp[2] - v.suspHeave * 0.45f
-        drawDetailedWheel(
-            ops, box, wheel, tex,
-            x, y, ang, 21.0f, 0f, 9.2f + wFront,
-            radius = 9.2f, width = 3.8f, sideSign = 1f,
-            steer = steer, spin = spin,
-            rimCol = cChrome, rimMat = matChrome, spokeCount = 4, hasDisc = false, isMoped = true,
-            simpleLod = simpleLod,
-        )
+        // Clamp wheel travel so tires stay cleanly grounded and never clip into ground or fenders
+        val wFront = (v.wheelComp[0] - v.suspHeave * 0.45f).coerceIn(-1.2f, 2.2f)
+        val wRear = (v.wheelComp[2] - v.suspHeave * 0.45f).coerceIn(-1.2f, 2.2f)
+
+        // Rear spoked wheel fixed to swingarm
         drawDetailedWheel(
             ops, box, wheel, tex,
             x, y, ang, -20.5f, 0f, 9.2f + wRear,
             radius = 9.2f, width = 4.1f, sideSign = 1f,
             steer = 0f, spin = spin,
-            rimCol = cChrome, rimMat = matChrome, spokeCount = 4, hasDisc = false, isMoped = true,
+            rimCol = cChrome, rimMat = matChrome, spokeCount = 6, hasDisc = false, isMoped = true,
             simpleLod = simpleLod,
         )
 
-        // Step-through tubular steel main spine & flat cargo floorboard deck
+        // Step-through tubular steel main spine & flat rubberized floorboard footrest deck
         c(2.0f, 0f, 10.6f, 3.0f, 24.0f, body, tex.metalPaint, matPaint, pz = HALF_PI + 0.14f)
-        b(3.5f, 0f, 8.2f, 22.0f, 2.1f, 11.8f, body, tex.metalPaint, matPaint)
-        b(3.5f, 0f, 9.6f, 20.0f, 1.0f, 12.6f, cBumper, tex.asphalt, matRubber)
-        // Side tubular steel crash/footguard bars & kickstand
+        b(3.8f, 0f, 8.2f, 22.4f, 2.1f, 12.2f, body, tex.metalPaint, matPaint)
+        b(3.8f, 0f, 9.6f, 20.6f, 1.0f, 13.0f, cBumper, tex.asphalt, matRubber)
+        // Side footrest pegs aligned exactly with rider boot IK targets
+        for (side in sides) {
+            c(MULE_FOOT_F, side * MULE_FOOT_HALF_SPAN, 9.1f, 1.5f, 4.4f, cBumper, tex.stucco, matRubber, rx = HALF_PI)
+            if (!simpleLod) {
+                c(MULE_FOOT_F, side * 5.6f, 9.1f, 1.0f, 1.8f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI)
+            }
+        }
+        // Side tubular steel crash/footguard bars & center stand
         if (!simpleLod) {
             for (side in sides) {
                 c(11.5f, side * 7.8f, 12.6f, 1.2f, 10.0f, cChrome, tex.brushedMetal, matChrome, pz = 0.25f)
                 c(5.0f, side * 7.8f, 8.0f, 1.2f, 14.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
-                c(-1.0f, side * 8.2f, 7.2f, 1.4f, 4.6f, cBumper, tex.stucco, matRubber, rx = HALF_PI)
             }
             c(-3.2f, -4.8f, 4.8f, 1.0f, 6.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.55f)
             c(-3.2f, 4.8f, 4.8f, 1.0f, 6.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.55f)
         }
 
-        // Front angled steering column & painted leg shield apron (turns with steer)
-        b(15.2f, 0f, 18.8f, 5.2f, 18.5f, 6.4f, body, tex.metalPaint, matPaint, pz = 0.28f, yw = steer)
+        // === RIGIDLY PIVOTED FRONT STEERING ASSEMBLY ===
+        // Front wheel, forks, fender, leg shield, headlamp, gauge pod, handlebars, grips & mirrors
+        // all turn together around the steering column pivot (MULE_STEER_PIVOT_F, 0f).
+        if (rig != null) {
+            rig.push()
+            rig.translate(MULE_STEER_PIVOT_F, 0f, 0f)
+            rig.rotateY(steer)
+            rig.translate(-MULE_STEER_PIVOT_F, 0f, 0f)
+        }
+        val partSteer = if (rig != null) 0f else steer
+
+        drawDetailedWheel(
+            ops, box, wheel, tex,
+            x, y, ang, 21.0f, 0f, 9.2f + wFront,
+            radius = 9.2f, width = 3.8f, sideSign = 1f,
+            steer = partSteer, spin = spin,
+            rimCol = cChrome, rimMat = matChrome, spokeCount = 6, hasDisc = false, isMoped = true,
+            simpleLod = simpleLod,
+        )
+
+        // Front angled steering column & painted leg shield apron
+        b(15.2f, 0f, 18.8f, 5.2f, 18.2f, 6.8f, body, tex.metalPaint, matPaint, pz = 0.28f, yw = partSteer)
         if (!simpleLod) {
-            b(17.2f, 0f, 18.8f, 2.0f, 13.0f, 10.6f, body, tex.metalPaint, matPaint, pz = 0.28f, yw = steer)
-            b(18.5f, 0f, 20.6f, 0.9f, 1.8f, 6.6f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = steer)
+            b(17.1f, 0f, 18.8f, 2.0f, 12.6f, 10.6f, body, tex.metalPaint, matPaint, pz = 0.28f, yw = partSteer)
+            b(18.4f, 0f, 20.6f, 0.9f, 1.8f, 6.8f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = partSteer)
         }
 
-        // Twin telescopic chrome front forks + black rubber dust boots
+        // Twin telescopic chrome front forks + rubber dust boots + top steering triple clamp
         for (side in sides) {
-            c(19.2f, side * 3.1f, 14.8f, 1.9f, 14.2f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = steer)
+            c(19.2f, side * 3.1f, 14.8f, 1.9f, 14.2f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f, yw = partSteer)
             if (!simpleLod) {
-                c(19.7f, side * 3.1f, 12.2f, 2.4f, 4.6f, cBumper, tex.stucco, matRubber, pz = 0.28f, yw = steer)
+                c(19.7f, side * 3.1f, 12.2f, 2.4f, 4.6f, cBumper, tex.stucco, matRubber, pz = 0.28f, yw = partSteer)
+                c(21.0f, side * 3.1f, 9.2f + wFront, 2.2f, 1.6f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI, yw = partSteer)
             }
         }
+        b(16.2f, 0f, 25.8f, 3.0f, 1.3f, 8.6f, cDarkSteel, tex.brushedMetal, matDarkSteel, yw = partSteer)
+
         // Curved painted metallic front mudguard fender hugging the wheel
-        b(21.0f, 0f, 18.8f, 11.5f, 2.2f, 5.8f, body, tex.metalPaint, matPaint, pz = -0.05f, yw = steer)
+        b(21.0f, 0f, 19.0f, 11.8f, 2.0f, 5.8f, body, tex.metalPaint, matPaint, pz = -0.05f, yw = partSteer)
         if (!simpleLod) {
-            b(16.0f, 0f, 16.4f, 6.0f, 2.0f, 5.6f, body, tex.metalPaint, matPaint, pz = 0.72f, yw = steer)
+            b(16.2f, 0f, 16.5f, 6.2f, 1.8f, 5.6f, body, tex.metalPaint, matPaint, pz = 0.72f, yw = partSteer)
+            b(25.8f, 0f, 16.8f, 5.2f, 1.6f, 5.4f, body, tex.metalPaint, matPaint, pz = -0.68f, yw = partSteer)
         }
 
         // Classic round chrome headlamp bezel, glowing lens, amber indicators & speedometer pod
-        ops.drawPart(wheel, x, y, ang, 20.6f, 0f, 24.4f, 6.4f, 6.4f, 4.8f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI + steer)
-        ops.drawPart(wheel, x, y, ang, 23.1f, 0f, 24.4f, 5.2f, 5.2f, 1.0f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI + steer)
+        ops.drawPart(wheel, x, y, ang, 20.6f, 0f, 24.4f, 6.6f, 6.6f, 5.0f, cChrome, tex.brushedMetal, matChrome, yawY = HALF_PI + partSteer)
+        ops.drawPart(wheel, x, y, ang, 23.1f, 0f, 24.4f, 5.4f, 5.4f, 1.1f, cHeadlight, tex.stucco, matLamp, yawY = HALF_PI + partSteer)
         if (!simpleLod) {
-            c(16.2f, 0f, 28.4f, 4.6f, 2.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.45f, yw = steer)
-            c(16.0f, 0f, 29.0f, 3.6f, 1.2f, cPlate, tex.stucco, matPlate, pz = -0.45f, yw = steer)
+            c(16.2f, 0f, 28.6f, 4.8f, 2.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = -0.45f, yw = partSteer)
+            c(16.0f, 0f, 29.2f, 3.8f, 1.2f, cPlate, tex.stucco, matPlate, pz = -0.45f, yw = partSteer)
             for (side in sides) {
-                c(19.8f, side * 5.2f, 23.6f, 0.9f, 3.2f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI, yw = steer)
-                ops.drawPart(wheel, x, y, ang, 20.2f, side * 6.8f, 23.6f, 2.1f, 2.1f, 1.8f, cAmber, tex.stucco, matLamp, yawY = HALF_PI + steer)
+                c(19.8f, side * 5.2f, 23.8f, 0.9f, 3.4f, cDarkSteel, tex.brushedMetal, matDarkSteel, rx = HALF_PI, yw = partSteer)
+                ops.drawPart(wheel, x, y, ang, 20.2f, side * 6.9f, 23.8f, 2.2f, 2.2f, 1.8f, cAmber, tex.stucco, matLamp, yawY = HALF_PI + partSteer)
             }
         }
 
-        // Wide swept chrome handlebar, rubber grips, levers & stalk rear-view mirrors
-        c(14.0f, 0f, 30.2f, 1.7f, 25.0f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI, yw = steer)
-        if (!simpleLod) {
-            for (side in sides) {
-                c(13.8f, side * 12.2f, 30.2f, 2.4f, 5.2f, cSeat, tex.stucco, matRubber, rx = HALF_PI, yw = steer)
-                b(14.9f, side * 10.6f, 29.6f, 1.0f, 0.7f, 4.4f, cChrome, tex.brushedMetal, matChrome, yw = steer)
-                c(14.2f, side * 9.6f, 33.4f, 0.75f, 5.4f, cChrome, tex.brushedMetal, matChrome, rx = side * 0.22f, yw = steer)
-                b(14.3f, side * 10.6f, 36.2f, 1.2f, 2.2f, 3.8f, cDarkSteel, tex.brushedMetal, matDarkSteel, yw = steer)
-                b(13.6f, side * 10.6f, 36.2f, 0.5f, 1.7f, 3.2f, cMirror, tex.stucco, matMirror, yw = steer)
+        // Swept pull-back chrome handlebar, risers, rubber grips, brake levers & rear-view mirrors
+        val gripF = MULE_STEER_PIVOT_F + MULE_GRIP_LOCAL_DF
+        if (rig != null) {
+            drawSegment(rig, cyl, 15.0f, 26.2f, -2.2f, gripF + 1.6f, MULE_GRIP_H - 0.6f, -3.4f, 1.4f, 1.4f, cChrome, tex.brushedMetal, matChrome)
+            drawSegment(rig, cyl, 15.0f, 26.2f, 2.2f, gripF + 1.6f, MULE_GRIP_H - 0.6f, 3.4f, 1.4f, 1.4f, cChrome, tex.brushedMetal, matChrome)
+            drawSegment(rig, cyl, gripF + 1.6f, MULE_GRIP_H - 0.6f, -3.4f, gripF, MULE_GRIP_H, -MULE_GRIP_HALF_SPAN, 1.5f, 1.5f, cChrome, tex.brushedMetal, matChrome)
+            drawSegment(rig, cyl, gripF + 1.6f, MULE_GRIP_H - 0.6f, 3.4f, gripF, MULE_GRIP_H, MULE_GRIP_HALF_SPAN, 1.5f, 1.5f, cChrome, tex.brushedMetal, matChrome)
+        } else {
+            c(gripF, 0f, MULE_GRIP_H, 1.7f, 23.5f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI, yw = partSteer)
+        }
+        // Rubber grips, brake levers, stalk mirrors & reflective glass
+        for (side in sides) {
+            c(gripF, side * MULE_GRIP_HALF_SPAN, MULE_GRIP_H, 2.4f, 4.8f, cSeat, tex.stucco, matRubber, rx = HALF_PI, yw = partSteer)
+            if (!simpleLod) {
+                b(gripF + 1.5f, side * (MULE_GRIP_HALF_SPAN - 1.4f), MULE_GRIP_H - 0.6f, 1.0f, 0.7f, 4.2f, cChrome, tex.brushedMetal, matChrome, yw = partSteer)
+                c(gripF + 0.6f, side * 8.2f, MULE_GRIP_H + 3.4f, 0.75f, 5.8f, cChrome, tex.brushedMetal, matChrome, rx = side * 0.24f, yw = partSteer)
+                rb(gripF + 0.8f, side * 9.6f, MULE_GRIP_H + 6.4f, 1.2f, 2.4f, 4.0f, cDarkSteel, tex.brushedMetal, matDarkSteel, yw = partSteer)
+                b(gripF + 0.1f, side * 9.6f, MULE_GRIP_H + 6.4f, 0.45f, 1.8f, 3.4f, cMirror, tex.stucco, matMirror, yw = partSteer)
             }
+        }
+
+        if (rig != null) {
+            rig.pop()
         }
 
         // Exposed 100cc horizontal finned engine block, crankcase & chain cover
@@ -443,24 +606,31 @@ internal object VehicleDrawers {
         }
 
         // Under-seat rounded metallic fuel tank with chrome cap & trim strip
-        ops.drawPart(capsule, x, y, ang, -5.2f, 0f, 15.8f, 18.0f, 9.2f, 10.6f, body, tex.metalPaint, matPaint)
+        ops.drawPart(capsule, x, y, ang, -5.2f, 0f, 15.8f, 17.6f, 9.0f, 10.4f, body, tex.metalPaint, matPaint)
         if (!simpleLod) {
-            c(-6.5f, 0f, 20.1f, 3.2f, 1.2f, cChrome, tex.brushedMetal, matChrome)
+            c(-6.5f, 0f, 20.0f, 3.2f, 1.2f, cChrome, tex.brushedMetal, matChrome)
             for (side in sides) {
-                b(-5.2f, side * 5.2f, 16.0f, 13.0f, 1.4f, 0.6f, cChrome, tex.brushedMetal, matChrome)
+                b(-5.2f, side * 5.2f, 16.0f, 12.8f, 1.4f, 0.6f, cChrome, tex.brushedMetal, matChrome)
             }
         }
 
-        // Thick rounded ribbed leatherette rider seat + chrome rear grab hoop
-        rb(-4.6f, 0f, 22.0f, 17.4f, 4.6f, 10.8f, cSeat, tex.stucco, matSeat)
+        // Thick contoured ribbed leatherette rider seat + chrome rear grab hoop
+        rb(-5.4f, 0f, 22.0f, 16.4f, 4.4f, 10.8f, cSeat, tex.stucco, matSeat)
         if (!simpleLod) {
-            b(-12.6f, 0f, 23.6f, 2.2f, 1.8f, 10.2f, cChrome, tex.brushedMetal, matChrome)
+            // Subtle stitched seat ribbing
+            for (rf in floatArrayOf(-10.2f, -7.2f, -4.2f, -1.2f)) {
+                b(rf, 0f, 24.22f, 0.6f, 0.25f, 9.4f, cInterior, tex.stucco, matRubber)
+            }
+            b(-14.2f, 0f, 23.4f, 2.0f, 1.6f, 10.2f, cChrome, tex.brushedMetal, matChrome)
+            for (side in sides) {
+                c(-11.4f, side * 5.1f, 22.8f, 1.1f, 5.6f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI + 0.14f)
+            }
         }
 
         // Painted rear mudguard fender & rear twin coilover shock absorbers
-        b(-20.4f, 0f, 18.2f, 18.8f, 2.8f, 8.4f, body, tex.metalPaint, matPaint)
+        b(-20.4f, 0f, 18.2f, 18.8f, 2.6f, 8.2f, body, tex.metalPaint, matPaint)
         if (!simpleLod) {
-            b(-28.4f, 0f, 14.0f, 2.2f, 8.0f, 7.6f, cBumper, tex.stucco, matRubber, pz = 0.35f)
+            b(-29.2f, 0f, 14.0f, 2.2f, 7.6f, 7.4f, cBumper, tex.stucco, matRubber, pz = 0.35f)
             for (side in sides) {
                 c(-19.2f, side * 4.8f, 15.2f, 1.2f, 11.4f, cChrome, tex.brushedMetal, matChrome, pz = 0.28f)
                 c(-19.0f, side * 4.8f, 16.2f, 2.3f, 6.2f, cSpringRed, tex.metalPaint, matPaintAccent, pz = 0.28f)
@@ -470,46 +640,189 @@ internal object VehicleDrawers {
             }
         }
 
-        // === HEAVY-DUTY CARGO CARRIER RACK, WOODEN CRATE & PAINTED METAL PANNIERS ===
-        b(-20.8f, 0f, 22.0f, 22.5f, 2.0f, 16.4f, cSteel, tex.brushedMetal, matBrushedSteel)
+        // === CARGO RACK, SLATTED CRATE & PANNIERS SHIFTED CLEANLY BEHIND THE RIDER ===
+        b(MULE_CRATE_CENTER_F, 0f, 20.4f, 17.6f, 1.6f, 15.6f, cSteel, tex.brushedMetal, matBrushedSteel)
         for (side in sides) {
-            b(-20.6f, side * 9.8f, 16.8f, 14.5f, 8.2f, 4.8f, body, tex.metalPaint, matPaintAccent)
+            b(-26.8f, side * 9.6f, 16.4f, 12.6f, 7.6f, 4.2f, body, tex.metalPaint, matPaintAccent)
             if (!simpleLod) {
-                c(-21.2f, side * 6.8f, 16.2f, 1.3f, 13.6f, cSteel, tex.brushedMetal, matBrushedSteel, pz = -0.35f)
-                c(-20.8f, side * 8.1f, 24.4f, 1.2f, 22.0f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
-                b(-10.4f, side * 8.1f, 23.2f, 1.3f, 3.0f, 1.3f, cChrome, tex.brushedMetal, matChrome)
-                b(-31.2f, side * 8.1f, 23.2f, 1.3f, 3.0f, 1.3f, cChrome, tex.brushedMetal, matChrome)
-                b(-20.6f, side * 12.2f, 19.6f, 14.7f, 1.2f, 0.8f, cChrome, tex.brushedMetal, matChrome)
-                b(-20.6f, side * 12.3f, 17.8f, 2.2f, 1.6f, 0.8f, cChrome, tex.brushedMetal, matChrome)
+                c(-24.6f, side * 6.8f, 16.0f, 1.3f, 12.4f, cSteel, tex.brushedMetal, matBrushedSteel, pz = -0.35f)
+                c(MULE_CRATE_CENTER_F, side * 7.8f, 22.6f, 1.1f, 17.2f, cChrome, tex.brushedMetal, matChrome, pz = HALF_PI)
+                b(-19.6f, side * 7.8f, 21.6f, 1.2f, 2.4f, 1.2f, cChrome, tex.brushedMetal, matChrome)
+                b(-36.4f, side * 7.8f, 21.6f, 1.2f, 2.4f, 1.2f, cChrome, tex.brushedMetal, matChrome)
+                b(-26.8f, side * 11.7f, 19.0f, 12.8f, 1.1f, 0.7f, cChrome, tex.brushedMetal, matChrome)
             }
         }
         if (!simpleLod) {
-            c(-31.4f, 0f, 24.4f, 1.2f, 16.4f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI)
-            c(-10.2f, 0f, 24.8f, 1.3f, 16.4f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI)
+            c(-36.6f, 0f, 22.6f, 1.1f, 15.6f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI)
+            c(-19.4f, 0f, 22.6f, 1.1f, 15.6f, cChrome, tex.brushedMetal, matChrome, rx = HALF_PI)
         }
 
-        // Detailed slatted wooden cargo crate strapped securely on the flatbed
-        b(-20.8f, 0f, 28.0f, 18.2f, 10.6f, 13.6f, cCrate, tex.crateWood, matCrateWood)
+        // Sleeker slatted wooden cargo crate clear of rider's back and backpack
+        b(MULE_CRATE_CENTER_F, 0f, 25.4f, MULE_CRATE_LENGTH, 8.4f, 13.0f, cCrate, tex.crateWood, matCrateWood)
         if (!simpleLod) {
             for (cf in crateEnds) {
                 for (side in sides) {
-                    b(cf, side * 6.8f, 28.0f, 1.2f, 11.0f, 1.2f, cSteel, tex.brushedMetal, matBrushedSteel)
+                    b(cf, side * 6.5f, 25.4f, 1.1f, 8.8f, 1.1f, cSteel, tex.brushedMetal, matBrushedSteel)
                 }
             }
             for (sf in crateStraps) {
-                b(sf, 0f, 33.4f, 1.5f, 0.6f, 14.2f, cStrap, tex.stucco, matRubber)
-                b(sf, -7.0f, 28.0f, 1.5f, 11.2f, 0.6f, cStrap, tex.stucco, matRubber)
-                b(sf, 7.0f, 28.0f, 1.5f, 11.2f, 0.6f, cStrap, tex.stucco, matRubber)
-                b(sf, 7.3f, 25.0f, 2.2f, 2.0f, 1.0f, cChrome, tex.brushedMetal, matChrome)
+                b(sf, 0f, 29.7f, 1.4f, 0.5f, 13.5f, cStrap, tex.stucco, matRubber)
+                b(sf, -6.7f, 25.4f, 1.4f, 8.8f, 0.5f, cStrap, tex.stucco, matRubber)
+                b(sf, 6.7f, 25.4f, 1.4f, 8.8f, 0.5f, cStrap, tex.stucco, matRubber)
+                b(sf, 7.0f, 23.2f, 2.0f, 1.8f, 0.9f, cChrome, tex.brushedMetal, matChrome)
             }
         }
 
-        // Rear red tail lamp, amber turn blinkers & rear number plate
-        b(-30.6f, 0f, 18.2f, 2.0f, 3.2f, 5.6f, cTaillight, tex.stucco, matLamp)
+        // Rear red tail lamp, amber turn blinkers & rear number plate at tail of cargo rack
+        b(-36.8f, 0f, 18.6f, 1.8f, 2.8f, 5.2f, cTaillight, tex.stucco, matLamp)
         for (side in sides) {
-            b(-30.2f, side * 5.2f, 18.2f, 1.8f, 2.0f, 2.2f, cAmber, tex.stucco, matLamp)
+            b(-36.4f, side * 4.8f, 18.6f, 1.6f, 1.8f, 2.0f, cAmber, tex.stucco, matLamp)
         }
-        b(-30.4f, 0f, 14.0f, 0.9f, 2.8f, 6.8f, cPlate, tex.stucco, matPlate)
+        b(-36.6f, 0f, 14.8f, 0.9f, 2.6f, 6.4f, cPlate, tex.stucco, matPlate)
+
+        // Seated rider drawn inside the same slope-aligned, leaning vehicle chassis rig
+        val driver = v.driver
+        if (showRider && driver != null && rig != null) {
+            drawMuleRider(rig, box, cyl, chamfer, capsule, tex, driver, steer, simpleLod)
+        }
+    }
+
+    /**
+     * Draws an articulated seated rider directly inside the Mule Cargo chassis BoneRig so they
+     * automatically match ground slope, suspension heave/pitch/roll, turning yaw, and cornering lean.
+     */
+    private fun drawMuleRider(
+        rig: BoneRig,
+        box: GpuMesh,
+        cyl: GpuMesh,
+        chamfer: GpuMesh,
+        capsule: GpuMesh,
+        tex: ProceduralTextures,
+        rider: Combatant,
+        steer: Float,
+        simpleLod: Boolean,
+    ) {
+        val torsoLean = 0.30f
+        val torsoYaw = steer * 0.28f
+        val torsoRoll = -steer * 0.14f
+        val headYaw = steer * 0.55f
+
+        val hipF = MULE_HIP_F
+        val hipH = MULE_HIP_H
+        val torsoLen = 11.4f
+        val cosLean = cos(torsoLean)
+        val sinLean = sin(torsoLean)
+
+        // Pelvis seated squarely on the ribbed leatherette seat pad
+        rig.push()
+        rig.translate(hipF, hipH, 0f)
+        rig.rotateY(torsoYaw * 0.35f)
+        rig.rotateX(torsoRoll * 0.4f)
+        rig.draw(chamfer, 0f, 0f, 0f, 7.6f, 4.4f, 9.6f, rider.pantsColor, tex.stucco, matCloth)
+        rig.pop()
+
+        // Torso leaning slightly forward and gently into turns
+        rig.push()
+        rig.translate(hipF, hipH + 1.6f, 0f)
+        rig.rotateY(torsoYaw)
+        rig.rotateX(torsoRoll)
+        rig.rotateZ(-torsoLean)
+        rig.draw(chamfer, 0f, 5.4f, 0f, 7.2f, 11.2f, 10.6f, rider.bodyColor, tex.stucco, matCloth)
+        if (!simpleLod) {
+            val vestCol = if (rider.vestTier > 0) rider.vestColor else rider.accentColor
+            rig.draw(box, 0.2f, 5.8f, 0f, 7.8f, 8.2f, 10.9f, vestCol, tex.stucco, matCloth)
+            // Compact riding backpack kept tight against upper back so crate stays clear behind
+            rig.draw(chamfer, -5.2f, 5.8f, 0f, 3.6f, 8.2f, 7.8f, rider.packColor, tex.stucco, matCloth)
+        }
+
+        // Neck + head + helmet/hair tracking into the turn
+        rig.push()
+        rig.translate(0.2f, 12.2f, 0f)
+        rig.rotateZ(torsoLean * 0.65f)
+        rig.rotateY(headYaw)
+        rig.draw(cyl, 0f, -0.8f, 0f, 3.0f, 2.6f, 3.0f, cSkin, tex.stucco, matSkin)
+        rig.draw(capsule, 0f, 2.2f, 0f, 5.8f, 6.4f, 5.4f, cSkin, tex.stucco, matSkin)
+        if (rider.helmetTier > 0) {
+            rig.draw(chamfer, -0.2f, 3.0f, 0f, 6.8f, 4.8f, 6.6f, rider.helmetColor, tex.metalPaint, matHelmet)
+            rig.draw(box, 2.6f, 2.4f, 0f, 1.4f, 2.0f, 5.4f, cVisor, tex.stucco, matGlass)
+        } else {
+            rig.draw(chamfer, -0.3f, 3.6f, 0f, 6.2f, 3.4f, 5.8f, rider.hairColor, tex.stucco, matCloth)
+            rig.draw(box, 2.4f, 2.6f, 0f, 1.0f, 1.5f, 4.6f, cVisor, tex.stucco, matGlass)
+        }
+        rig.pop()
+        rig.pop()
+
+        // Compute exact chassis-local shoulder positions after torso lean/yaw/roll for arm IK
+        val cy = cos(torsoYaw); val sy = sin(torsoYaw)
+        val cx = cos(torsoRoll); val sx = sin(torsoRoll)
+        val shLocalX = torsoLen * sinLean
+        val shLocalY = torsoLen * cosLean
+
+        for (side in sides) {
+            // Arms: 2-bone IK from leaned/twisted shoulder straight to pivoted handlebar grip
+            val shLocalZ = side * 6.0f
+            val ry = shLocalY * cx - shLocalZ * sx
+            val rz = shLocalY * sx + shLocalZ * cx
+            riderShoulder[0] = hipF + shLocalX * cy + rz * sy
+            riderShoulder[1] = hipH + 1.6f + ry
+            riderShoulder[2] = -shLocalX * sy + rz * cy
+
+            muleSteerGripPoint(steer, side, riderGrip)
+            solveTwoBoneIk(
+                riderShoulder[0], riderShoulder[1], riderShoulder[2],
+                riderGrip[0], riderGrip[1], riderGrip[2],
+                l1 = 9.5f, l2 = 9.8f,
+                poleF = -0.35f, poleH = -0.55f, poleR = side * 0.75f,
+                outJoint = riderJoint,
+            )
+            drawSegment(
+                rig, capsule,
+                riderShoulder[0], riderShoulder[1], riderShoulder[2],
+                riderJoint[0], riderJoint[1], riderJoint[2],
+                2.8f, 2.8f, rider.bodyColor, tex.stucco, matCloth,
+            )
+            drawSegment(
+                rig, capsule,
+                riderJoint[0], riderJoint[1], riderJoint[2],
+                riderGrip[0], riderGrip[1], riderGrip[2],
+                2.4f, 2.4f, if (simpleLod) rider.bodyColor else cSkin, tex.stucco, matSkin,
+            )
+            // Gloved hand gripping handlebar
+            rig.push()
+            rig.translate(riderGrip[0], riderGrip[1], riderGrip[2])
+            rig.draw(chamfer, 0f, 0f, 0f, 2.5f, 2.4f, 2.8f, cGlove, tex.stucco, matRubber)
+            rig.pop()
+
+            // Legs: 2-bone IK from hip on seat to boot resting squarely on footrest peg
+            val legHipR = side * 3.8f
+            val footF = MULE_FOOT_F
+            val footH = MULE_FOOT_H
+            val footR = side * MULE_FOOT_HALF_SPAN
+            solveTwoBoneIk(
+                hipF + 0.6f, hipH - 0.6f, legHipR,
+                footF, footH, footR,
+                l1 = 9.6f, l2 = 9.6f,
+                poleF = 1.0f, poleH = 0.35f, poleR = side * 0.45f,
+                outJoint = riderJoint,
+            )
+            drawSegment(
+                rig, capsule,
+                hipF + 0.6f, hipH - 0.6f, legHipR,
+                riderJoint[0], riderJoint[1], riderJoint[2],
+                4.2f, 4.0f, rider.pantsColor, tex.stucco, matCloth,
+            )
+            drawSegment(
+                rig, capsule,
+                riderJoint[0], riderJoint[1], riderJoint[2],
+                footF, footH, footR,
+                3.2f, 3.2f, rider.pantsColor, tex.stucco, matCloth,
+            )
+            // Boot planted flat on footrest peg
+            rig.push()
+            rig.translate(footF + 1.0f, footH - 0.5f, footR)
+            rig.draw(chamfer, 0f, 0f, 0f, 5.2f, 2.4f, 3.1f, cBoot, tex.stucco, matRubber)
+            rig.pop()
+        }
     }
 
     fun drawBuggy(

@@ -677,9 +677,12 @@ class ExampleRobolectricTest {
 
         listOf("btn_fire", "btn_scope", "btn_reload", "btn_jump", "btn_crouch", "btn_emote", "btn_bag", "btn_med", "btn_frag", "slot_0", "slot_1")
             .forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed() }
-        // Fire, Reload, and ammo buttons must be icon-only with no text labels
-        listOf("FIRE", "RLD", "IN HAND", "30 / 165", "24 / 165", "AK-M", "MP5")
+        // Fire and Reload must stay icon-only with no text labels
+        listOf("FIRE", "RLD", "IN HAND")
             .forEach { removed -> composeRule.onNodeWithText(removed).assertDoesNotExist() }
+        // Weapon cards show owned gun names and ammo counts
+        listOf("AK-M", "MP5", "30 / 165", "24 / 165")
+            .forEach { shown -> composeRule.onNodeWithText(shown).assertIsDisplayed() }
         // Remaining action buttons keep their labels
         listOf("SCOPE", "JUMP", "CROUCH", "EMOTE", "BAG", "MED 2", "FRAG 3")
             .forEach { lbl -> composeRule.onNodeWithText(lbl).assertIsDisplayed() }
@@ -716,6 +719,8 @@ class ExampleRobolectricTest {
             .forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed() }
         composeRule.onNodeWithText("FIRE").assertDoesNotExist()
         composeRule.onNodeWithText("RLD").assertDoesNotExist()
+        composeRule.onNodeWithText("AK-M").assertIsDisplayed()
+        composeRule.onNodeWithText("MP5").assertIsDisplayed()
         composeRule.onNodeWithTag("hud_editor_save").performClick()
         assertTrue("HUD editor Save button should invoke onSave", saved)
     }
@@ -1007,6 +1012,361 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("loading_screen").assertDoesNotExist()
     }
+
+    @Test
+    fun `mule cargo scooty has visible tpp rider, pivoted steering grips, clear cargo crate, and fictional name`() {
+        val mule = com.example.game.VehicleKind.MULE
+        assertEquals("MULE CARGO", mule.label)
+        assertTrue("Expected fictional name without TVS/XL100", !mule.label.contains("TVS", true) && !mule.label.contains("XL100", true))
+        assertTrue("Scooty length should cover rear cargo rack (got ${mule.length})", mule.length >= 62f)
+        assertTrue("Scooty radius should cover rear frame (got ${mule.radius})", mule.radius >= 19f)
+
+        // Cargo crate front face must sit clearly behind the rider's hips and backpack
+        val crateFrontF = com.example.render.VehicleDrawers.MULE_CRATE_CENTER_F +
+            com.example.render.VehicleDrawers.MULE_CRATE_LENGTH * 0.5f
+        assertTrue(
+            "Cargo crate front ($crateFrontF) must clear rider back/hips (${com.example.render.VehicleDrawers.MULE_HIP_F})",
+            crateFrontF < com.example.render.VehicleDrawers.MULE_HIP_F - 12f,
+        )
+
+        // Rider visibility: shown in TPP for player & bots, hidden only for local player in FPP
+        assertTrue(com.example.render.VehicleDrawers.shouldShowMuleRider(hasDriver = true, driverIsPlayer = true, isLobby = false, freeCam = false, fpp = false))
+        assertTrue(com.example.render.VehicleDrawers.shouldShowMuleRider(hasDriver = true, driverIsPlayer = false, isLobby = false, freeCam = false, fpp = true))
+        assertTrue(!com.example.render.VehicleDrawers.shouldShowMuleRider(hasDriver = true, driverIsPlayer = true, isLobby = false, freeCam = false, fpp = true))
+        assertTrue(!com.example.render.VehicleDrawers.shouldShowMuleRider(hasDriver = false, driverIsPlayer = true, isLobby = false, freeCam = false, fpp = false))
+
+        // Steering right (steer = -0.42f) pulls right grip back closer to rider and pushes left grip forward
+        val leftStraight = FloatArray(3)
+        val rightStraight = FloatArray(3)
+        val leftTurnRight = FloatArray(3)
+        val rightTurnRight = FloatArray(3)
+        com.example.render.VehicleDrawers.muleSteerGripPoint(0f, -1f, leftStraight)
+        com.example.render.VehicleDrawers.muleSteerGripPoint(0f, 1f, rightStraight)
+        com.example.render.VehicleDrawers.muleSteerGripPoint(-0.42f, -1f, leftTurnRight)
+        com.example.render.VehicleDrawers.muleSteerGripPoint(-0.42f, 1f, rightTurnRight)
+        assertTrue("Right grip should move back on right turn", rightTurnRight[0] < rightStraight[0] - 2f)
+        assertTrue("Left grip should move forward on right turn", leftTurnRight[0] > leftStraight[0] + 2f)
+
+        // Both grips stay within 2-bone arm reach (l1 + l2 = 19.3f) of leaned/twisted shoulders at full steering lock
+        val torsoLean = 0.30f
+        val steer = -0.42f
+        val torsoYaw = steer * 0.28f
+        val torsoRoll = -steer * 0.14f
+        val shLocalX = 11.4f * kotlin.math.sin(torsoLean)
+        val shLocalY = 11.4f * kotlin.math.cos(torsoLean)
+        val cy = kotlin.math.cos(torsoYaw); val sy = kotlin.math.sin(torsoYaw)
+        val cx = kotlin.math.cos(torsoRoll); val sx = kotlin.math.sin(torsoRoll)
+        val grip = FloatArray(3)
+        val joint = FloatArray(3)
+        for (side in floatArrayOf(-1f, 1f)) {
+            val shLocalZ = side * 6.0f
+            val ry = shLocalY * cx - shLocalZ * sx
+            val rz = shLocalY * sx + shLocalZ * cx
+            val sF = com.example.render.VehicleDrawers.MULE_HIP_F + shLocalX * cy + rz * sy
+            val sH = com.example.render.VehicleDrawers.MULE_HIP_H + 1.6f + ry
+            val sR = -shLocalX * sy + rz * cy
+            com.example.render.VehicleDrawers.muleSteerGripPoint(steer, side, grip)
+            val d = kotlin.math.sqrt(
+                (grip[0] - sF) * (grip[0] - sF) +
+                    (grip[1] - sH) * (grip[1] - sH) +
+                    (grip[2] - sR) * (grip[2] - sR),
+            )
+            assertTrue("Grip must stay within arm reach (side=$side dist=$d)", d < 19.3f)
+
+            com.example.render.VehicleDrawers.solveTwoBoneIk(
+                sF, sH, sR, grip[0], grip[1], grip[2],
+                9.5f, 9.8f, -0.35f, -0.55f, side * 0.75f, joint,
+            )
+            val upper = kotlin.math.sqrt(
+                (joint[0] - sF) * (joint[0] - sF) +
+                    (joint[1] - sH) * (joint[1] - sH) +
+                    (joint[2] - sR) * (joint[2] - sR),
+            )
+            assertEquals(9.5f, upper, 0.1f)
+        }
+    }
+
+    @Test
+    fun `character two-handed weapon IK locks support hand across weapons and locomotion states`() {
+        assertEquals(1.8f, com.example.game.GameConst.PLAYER_HEIGHT_M, 0.001f)
+        assertEquals(45.0f, com.example.game.GameConst.PLAYER_HEIGHT_U, 0.001f)
+
+        val asm = com.example.render.AnimStateMachine(maxSlots = 4)
+        val skel = com.example.render.DualQuatSkeleton()
+        val pose = com.example.render.CharacterPose()
+        val mount = FloatArray(3)
+        val gripLocal = FloatArray(3)
+        val gripChest = FloatArray(3)
+        val ikAngles = FloatArray(4)
+        val elbowPos = FloatArray(3)
+
+        val l1 = 8.2f
+        val l2 = 9.0f
+
+        for (weaponId in 0..4) {
+            com.example.render.AnimStateMachine.weaponMountOffset(weaponId, mount)
+            com.example.render.AnimStateMachine.weaponSupportGripLocal(weaponId, pumpSlide = 0f, reloadMagDrop = 0f, reloadRack = 0f, out = gripLocal)
+            assertTrue("Mount offset must be finite for weapon $weaponId", mount.all { it.isFinite() })
+            assertTrue("Support grip must be finite for weapon $weaponId", gripLocal.all { it.isFinite() })
+
+            val states = listOf(
+                Triple(0f, false, 0f),   // idle
+                Triple(0.4f, false, 0f), // walk + reload
+                Triple(1.0f, false, 0f), // run
+                Triple(0.25f, true, 0f), // crouch
+                Triple(0f, false, 1f),   // jump
+            )
+            for ((idx, st) in states.withIndex()) {
+                val (speedNorm, crouching, air) = st
+                val c = com.example.game.Combatant(
+                    id = 0,
+                    isPlayer = true,
+                    name = "Test",
+                    x = 0f,
+                    y = 0f,
+                    ang = 0f,
+                    maxHp = 100f,
+                    bodyColor = floatArrayOf(0.24f, 0.36f, 0.50f),
+                    helmetColor = floatArrayOf(0.88f, 0.68f, 0.22f),
+                ).apply {
+                    activeSlot = 0
+                    slot0 = weaponId
+                    moveBlend = speedNorm
+                    sprintBlend = if (speedNorm >= 1.0f) 0.5f else 0f
+                    airBlend = air
+                    crouch = crouching
+                    reloadMsLeft = if (idx == 1) 400f else 0f
+                }
+                asm.evaluate(
+                    q = c,
+                    worldT = idx * 0.5f,
+                    dt = 0.016f,
+                    groundPitch = 0f,
+                    groundRoll = 0f,
+                    footDyL = 0f,
+                    footPitchL = 0f,
+                    footRollL = 0f,
+                    footDyR = 0f,
+                    footPitchR = 0f,
+                    footRollR = 0f,
+                    outPose = pose,
+                    outSkel = skel,
+                )
+                assertTrue(pose.lShoulderYaw.isFinite() && pose.lShoulderPitch.isFinite())
+                assertTrue(pose.lElbowYaw.isFinite() && pose.lElbowPitch.isFinite())
+                assertEquals(mount[0], pose.weaponMountX, 0.001f)
+                assertEquals(mount[1], pose.weaponMountY, 0.001f)
+                assertEquals(mount[2], pose.weaponMountZ, 0.001f)
+
+                com.example.render.AnimStateMachine.transformWeaponPointToChest(
+                    rShoulderX = 0.6f - pose.recoilBack * 0.45f,
+                    rShoulderY = 4.8f,
+                    rShoulderZ = 7.6f,
+                    rShYaw = pose.rShoulderYaw,
+                    rShRoll = pose.rShoulderRoll,
+                    rShPitch = pose.rShoulderPitch,
+                    rElbYaw = pose.rElbowYaw,
+                    rElbPitch = pose.rElbowPitch,
+                    wOffX = pose.weaponMountX - pose.recoilBack * 0.55f,
+                    wOffY = pose.weaponMountY + pose.weaponDropY,
+                    wOffZ = pose.weaponMountZ,
+                    wYaw = pose.weaponYawOffset,
+                    wPitch = pose.weaponPitchOffset,
+                    wRoll = pose.reloadCurve * 0.48f + pose.recoilRoll,
+                    localF = gripLocal[0],
+                    localY = gripLocal[1],
+                    localR = gripLocal[2],
+                    outChest = gripChest,
+                )
+                com.example.render.AnimStateMachine.solveLeftArmIk(
+                    shX = 0.8f, shY = 4.8f, shZ = -7.6f,
+                    tgtX = gripChest[0], tgtY = gripChest[1], tgtZ = gripChest[2],
+                    l1 = l1, l2 = l2,
+                    outAngles = ikAngles,
+                    outElbow = elbowPos,
+                )
+                // Reconstruct left elbow position from IK angles and confirm exact BoneRig Y -> Z alignment
+                val cy1 = kotlin.math.cos(ikAngles[0]); val sy1 = kotlin.math.sin(ikAngles[0])
+                val cp1 = kotlin.math.cos(ikAngles[1]); val sp1 = kotlin.math.sin(ikAngles[1])
+                val upperX = cp1 * cy1 * l1
+                val upperY = sp1 * l1
+                val upperZ = -cp1 * sy1 * l1
+                assertEquals(elbowPos[0], 0.8f + upperX, 0.05f)
+                assertEquals(elbowPos[1], 4.8f + upperY, 0.05f)
+                assertEquals(elbowPos[2], -7.6f + upperZ, 0.05f)
+            }
+        }
+    }
+
+    @Test
+    fun `glb character parses mixamorig rig plays StartWalking suppresses root motion and exposes right hand matrix`() {
+        val binBuf = java.nio.ByteBuffer.allocate(1024).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun align4() { while (binBuf.position() % 4 != 0) binBuf.put(0) }
+        fun mark(putFn: () -> Unit): Pair<Int, Int> {
+            align4()
+            val start = binBuf.position()
+            putFn()
+            val len = binBuf.position() - start
+            return start to len
+        }
+
+        val posRange = mark {
+            // 3 vertices forming a 1.8m-tall triangle
+            listOf(0f, 0f, 0f, 0.3f, 0f, 0f, 0f, 1.8f, 0f).forEach { binBuf.putFloat(it) }
+        }
+        val normRange = mark {
+            listOf(0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f).forEach { binBuf.putFloat(it) }
+        }
+        val uvRange = mark {
+            listOf(0f, 0f, 1f, 0f, 0f, 1f).forEach { binBuf.putFloat(it) }
+        }
+        val jointsRange = mark {
+            // 3 vertices * 4 unsigned byte joint indices (top vert follows RightHand=1, others Hips=0)
+            byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0).forEach { binBuf.put(it) }
+        }
+        val weightsRange = mark {
+            listOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f).forEach { binBuf.putFloat(it) }
+        }
+        val idxRange = mark {
+            listOf(0, 1, 2).forEach { binBuf.putShort(it.toShort()) }
+        }
+        val ibmRange = mark {
+            val id = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+            val handIbm = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, -0.4f, -1.0f, 0f, 1f)
+            id.forEach { binBuf.putFloat(it) }
+            handIbm.forEach { binBuf.putFloat(it) }
+        }
+        val timesRange = mark {
+            listOf(0f, 1.0f).forEach { binBuf.putFloat(it) }
+        }
+        val hipsTransRange = mark {
+            // Strong fake forward/sideways root motion (+5m X, +0.12m Y, +8m Z) — X and Z must be suppressed
+            listOf(0f, 0f, 0f, 5.0f, 0.12f, 8.0f).forEach { binBuf.putFloat(it) }
+        }
+        val handRotRange = mark {
+            // Rotate right hand 90 deg around Z during StartWalking
+            val s = kotlin.math.sin(kotlin.math.PI.toFloat() * 0.25f)
+            val c = kotlin.math.cos(kotlin.math.PI.toFloat() * 0.25f)
+            listOf(0f, 0f, 0f, 1f, 0f, 0f, s, c).forEach { binBuf.putFloat(it) }
+        }
+        align4()
+        val binData = ByteArray(binBuf.position())
+        binBuf.flip()
+        binBuf.get(binData)
+
+        val json = """
+        {
+          "asset": { "version": "2.0" },
+          "scene": 0,
+          "scenes": [{ "nodes": [0, 2] }],
+          "nodes": [
+            { "name": "mixamorig_Hips", "children": [1], "translation": [0, 0, 0] },
+            { "name": "mixamorig_RightHand", "translation": [0.4, 1.0, 0] },
+            { "name": "HeroMesh", "mesh": 0, "skin": 0 }
+          ],
+          "skins": [{ "joints": [0, 1], "inverseBindMatrices": 6 }],
+          "meshes": [{
+            "primitives": [{
+              "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "JOINTS_0": 3, "WEIGHTS_0": 4 },
+              "indices": 5
+            }]
+          }],
+          "bufferViews": [
+            { "buffer": 0, "byteOffset": ${posRange.first}, "byteLength": ${posRange.second} },
+            { "buffer": 0, "byteOffset": ${normRange.first}, "byteLength": ${normRange.second} },
+            { "buffer": 0, "byteOffset": ${uvRange.first}, "byteLength": ${uvRange.second} },
+            { "buffer": 0, "byteOffset": ${jointsRange.first}, "byteLength": ${jointsRange.second} },
+            { "buffer": 0, "byteOffset": ${weightsRange.first}, "byteLength": ${weightsRange.second} },
+            { "buffer": 0, "byteOffset": ${idxRange.first}, "byteLength": ${idxRange.second} },
+            { "buffer": 0, "byteOffset": ${ibmRange.first}, "byteLength": ${ibmRange.second} },
+            { "buffer": 0, "byteOffset": ${timesRange.first}, "byteLength": ${timesRange.second} },
+            { "buffer": 0, "byteOffset": ${hipsTransRange.first}, "byteLength": ${hipsTransRange.second} },
+            { "buffer": 0, "byteOffset": ${handRotRange.first}, "byteLength": ${handRotRange.second} }
+          ],
+          "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" },
+            { "bufferView": 3, "componentType": 5121, "count": 3, "type": "VEC4" },
+            { "bufferView": 4, "componentType": 5126, "count": 3, "type": "VEC4" },
+            { "bufferView": 5, "componentType": 5123, "count": 3, "type": "SCALAR" },
+            { "bufferView": 6, "componentType": 5126, "count": 2, "type": "MAT4" },
+            { "bufferView": 7, "componentType": 5126, "count": 2, "type": "SCALAR" },
+            { "bufferView": 8, "componentType": 5126, "count": 2, "type": "VEC3" },
+            { "bufferView": 9, "componentType": 5126, "count": 2, "type": "VEC4" }
+          ],
+          "animations": [{
+            "name": "StartWalking",
+            "samplers": [
+              { "input": 7, "output": 8, "interpolation": "LINEAR" },
+              { "input": 7, "output": 9, "interpolation": "LINEAR" }
+            ],
+            "channels": [
+              { "sampler": 0, "target": { "node": 0, "path": "translation" } },
+              { "sampler": 1, "target": { "node": 1, "path": "rotation" } }
+            ]
+          }]
+        }
+        """.trimIndent()
+        val rawJson = json.toByteArray(Charsets.UTF_8)
+        val padJson = (4 - (rawJson.size % 4)) % 4
+        val jsonLen = rawJson.size + padJson
+        val totalLen = 12 + 8 + jsonLen + 8 + binData.size
+
+        val glb = java.nio.ByteBuffer.allocate(totalLen).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        glb.putInt(0x46546C67) // magic "glTF"
+        glb.putInt(2)          // version 2
+        glb.putInt(totalLen)
+        glb.putInt(jsonLen)
+        glb.putInt(0x4E4F534A) // "JSON"
+        glb.put(rawJson)
+        repeat(padJson) { glb.put(' '.code.toByte()) }
+        glb.putInt(binData.size)
+        glb.putInt(0x004E4942) // "BIN\0"
+        glb.put(binData)
+
+        val model = com.example.render.GlbParser.parse(glb.array())
+        assertTrue("GLB model should parse", model != null)
+        model!!
+        assertEquals(0, model.hipsNodeIndex)
+        assertEquals(1, model.rightHandNodeIndex)
+        assertEquals(0, model.startWalkingAnimIndex)
+        assertEquals(25.0f, model.scaleToGame, 0.01f) // 45.0 / 1.8m = 25 units/m
+
+        val animator = com.example.render.GlbAnimator(model)
+        animator.update(isMoving = false, isRunning = false, dt = 0.016f)
+        assertEquals(0f, animator.activeAnimTime, 0.001f)
+
+        // Start moving -> triggers StartWalking and advances time
+        animator.update(isMoving = true, isRunning = false, dt = 0.05f)
+        assertTrue("StartWalking must trigger when movement begins", animator.isPlayingStartWalking)
+        repeat(10) { animator.update(isMoving = true, isRunning = false, dt = 0.05f) }
+        assertTrue(animator.activeAnimTime > 0.4f)
+
+        // Horizontal XZ root motion on hips must be suppressed while vertical Y bounce stays
+        val hipsGlobal = animator.globalMats[model.hipsNodeIndex]
+        assertEquals("Root X motion must be suppressed", 0f, hipsGlobal[12], 0.001f)
+        assertEquals("Root Z motion must be suppressed", 0f, hipsGlobal[14], 0.001f)
+        assertTrue("Vertical hip bounce should remain", hipsGlobal[13] > 0.04f)
+
+        // Skinning output must be finite with unit normals
+        val outVerts = FloatArray(3 * 8)
+        val count = animator.skinPrimitive(0, outVerts)
+        assertEquals(3, count)
+        assertTrue(outVerts.all { it.isFinite() })
+
+        // Right-hand world matrix must be orthonormal even with scaled root model matrix
+        val sc = model.scaleToGame
+        val rootMat = floatArrayOf(
+            sc, 0f, 0f, 0f,
+            0f, sc, 0f, 0f,
+            0f, 0f, sc, 0f,
+            100f, 5f, 200f, 1f,
+        )
+        val rhWorld = FloatArray(16)
+        assertTrue(animator.computeRightHandWorldMatrix(rootMat, rhWorld))
+        val col0Len = kotlin.math.sqrt(rhWorld[0] * rhWorld[0] + rhWorld[1] * rhWorld[1] + rhWorld[2] * rhWorld[2])
+        assertEquals("RightHand basis column must be normalized", 1f, col0Len, 0.001f)
+        assertEquals(100f + 0.4f * sc, rhWorld[12], 0.01f)
+    }
 }
-
-

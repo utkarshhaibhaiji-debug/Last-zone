@@ -1,5 +1,6 @@
 package com.example.render
 
+import android.content.res.AssetManager
 import android.opengl.GLES20
 import android.util.Log
 import com.example.game.Combatant
@@ -24,7 +25,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-class BattleGroundRenderer(private val engine: GameEngine) {
+class BattleGroundRenderer(
+    private val engine: GameEngine,
+    private val assets: AssetManager? = null,
+) {
     private var viewW = 1
     private var viewH = 1
     private var lastNs = 0L
@@ -298,6 +302,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
         0f, 0f, 1f,
     )
     private lateinit var characterLods: SkinnedCharacterMeshes.LodSet
+    private val glbPlayer = GlbCharacterRenderer()
     private var activeSkinPlayer: Combatant? = null
     private val skinModelMat = FloatArray(16)
     private val skinNormalMat = FloatArray(9)
@@ -586,6 +591,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             meshRoadLines = makeRoadLinesMesh()
             planeMeshes = PlaneDrawer.createMeshes(::uploadMesh)
             characterLods = SkinnedCharacterMeshes.createAll()
+            glbPlayer.loadFromAssets(assets, GlbCharacterRenderer.ASSET_PATH)
             clothReady = try {
                 clothSim.initGl()
                 clothSim.dynamicVbo != 0
@@ -734,20 +740,24 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val fx = cos(a); val fz = sin(a)
             val rx = -fz; val rz = fx
             val sh = if (engine.shake > 0.2f) sin(worldT * 90f) * engine.shake else 0f
+            val onMuleTpp = p.vehicle?.kind == VehicleKind.MULE && !engine.config.fpp
             val cb = when {
                 p.parachuting && p.parachuteOpen -> 196f
                 p.parachuting -> 134f - sin(p.pitch) * 32f
+                onMuleTpp -> 158f
                 p.vehicle != null -> 192f
                 engine.scoped -> -8f
                 engine.config.fpp -> -6f
                 else -> 134f
             }
             val cr = when {
+                onMuleTpp -> 0f
                 hideSelf || p.parachuting -> 0f
                 p.vehicle != null -> 10f
                 else -> 28f
             }
             val tgtSide = when {
+                onMuleTpp -> 0f
                 hideSelf || p.parachuting -> 0f
                 p.vehicle != null -> 8f
                 else -> 21f
@@ -756,6 +766,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             val cy = when {
                 p.parachuting && p.parachuteOpen -> p.py + 62f - sin(p.pitch) * 86f
                 p.parachuting -> p.py + 52f + p.diveBlend * 28f - sin(p.pitch) * 92f
+                onMuleTpp -> 76f + p.py
                 p.vehicle != null -> 86f + p.py - crouchDrop
                 hideSelf -> 35f + p.py - crouchDrop
                 else -> 72f + p.py - crouchDrop
@@ -825,6 +836,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             rawTgt[1] = when {
                 p.parachuting && p.parachuteOpen -> p.py + 18f + sin(p.pitch) * 215f
                 p.parachuting -> p.py + 12f + sin(p.pitch) * 235f
+                onMuleTpp -> 28f + p.py + sin(p.pitch) * 185f
                 hideSelf -> 33f + p.py - crouchDrop + sin(p.pitch) * 185f
                 else -> 28f + p.py - crouchDrop + sin(p.pitch) * 185f
             }
@@ -1283,6 +1295,14 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 VehicleKind.MULE -> VehicleDrawers.drawMuleCargoMoped(
                     vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
                     simpleLod = simpleLod, chamfer = meshChamfer, capsule = meshCapsule, suspBounce = suspBounce,
+                    rig = vehicleRig,
+                    showRider = VehicleDrawers.shouldShowMuleRider(
+                        hasDriver = v.driver != null,
+                        driverIsPlayer = v.driver?.isPlayer == true,
+                        isLobby = isLob,
+                        freeCam = freeCam,
+                        fpp = engine.config.fpp,
+                    ),
                 )
                 VehicleKind.BUGGY -> VehicleDrawers.drawBuggy(
                     vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
@@ -1400,7 +1420,7 @@ class BattleGroundRenderer(private val engine: GameEngine) {
             GraphicsQuality.HIGH -> 350f * 350f
         }
         for (q in engine.players) {
-            if ((q.dead && q.deathStayT <= 0f) || (q.isPlayer && hideSelf) || !visible(q.x, q.y, 1450f, 80f)) continue
+            if ((q.dead && q.deathStayT <= 0f) || (q.isPlayer && hideSelf) || q.vehicle?.kind == VehicleKind.MULE || !visible(q.x, q.y, 1450f, 80f)) continue
             val dxP = q.x - ex
             val dzP = q.y - ez
             val distSq = dxP * dxP + dzP * dzP
@@ -1489,6 +1509,41 @@ class BattleGroundRenderer(private val engine: GameEngine) {
                 footDyR = 0f
                 footPitchR = 0f
                 footRollR = 0f
+            }
+            if (q.isPlayer && glbPlayer.isLoaded && !q.dead) {
+                lastVbo = -1
+                lastTex = -1
+                lastHasVCol = 0
+                glbPlayer.updateAndDraw(
+                    q = q,
+                    dt = lastDt,
+                    groundY = charGroundY,
+                    rig = boneRig,
+                    props = charProps,
+                    tex = tex,
+                    softShadowTex = effects.softPuffTex,
+                    uM = uM,
+                    uNMat = uNMat,
+                    uCol = uCol,
+                    uAlpha = uAlpha,
+                    uTexMix = uTexMix,
+                    uSpec = uSpec,
+                    uMetal = uMetal,
+                    uRough = uRough,
+                    uCoat = uCoat,
+                    uMatFx = uMatFx,
+                    uVsSkinMode = uVsSkinMode,
+                    aP = aP,
+                    aN = aN,
+                    aUV = aUV,
+                    aBone = aBone,
+                    aWeight = aWeight,
+                    aVCol = aVCol,
+                )
+                lastVbo = -1
+                lastTex = -1
+                lastHasVCol = 0
+                continue
             }
             animStateMachine.evaluate(
                 q = q,

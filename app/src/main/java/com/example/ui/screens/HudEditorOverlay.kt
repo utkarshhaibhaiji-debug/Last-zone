@@ -483,19 +483,35 @@ private fun GhostAmmoChip(
     active: Boolean,
 ) {
     Surface(
-        color = if (active) Amber.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f),
+        color = if (active) Amber.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
         shape = RoundedCornerShape(7.dp),
         border = BorderStroke(if (active) 1.8.dp else 1.dp, if (active) Amber else Color.White.copy(alpha = 0.42f)),
         modifier = Modifier
-            .width(44.dp)
-            .height(30.dp),
+            .widthIn(min = 72.dp)
+            .height(34.dp),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = ActionIcons.Bullet,
-                contentDescription = null,
-                tint = if (active) Amber else Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(18.dp),
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = if (active) "AK-M" else "MP5",
+                color = if (active) Amber else Color.White,
+                fontFamily = RajdhaniFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                lineHeight = 11.5.sp,
+                maxLines = 1,
+            )
+            Text(
+                text = "30 / 120",
+                color = Color.White.copy(alpha = if (active) 0.95f else 0.72f),
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 8.5.sp,
+                lineHeight = 9.5.sp,
+                maxLines = 1,
             )
         }
     }

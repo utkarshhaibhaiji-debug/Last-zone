@@ -4,6 +4,7 @@ import com.example.game.Combatant
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -11,6 +12,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 internal enum class LocomotionState {
     IDLE,
@@ -87,6 +89,9 @@ internal class CharacterPose {
     var weaponYawOffset = 0.14f
     var weaponPitchOffset = 0f
     var weaponDropY = 0f
+    var weaponMountX = 1.35f
+    var weaponMountY = 1.75f
+    var weaponMountZ = -0.15f
     var equipBlend = 0f
 
     var recoilBack = 0f
@@ -132,6 +137,172 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
     }
 
     private val slots = Array(maxSlots) { AnimSlot() }
+    private val tmpSupportPos = FloatArray(3)
+    private val tmpElbowPos = FloatArray(3)
+
+    companion object {
+        // Right-hand mount offsets in right-wrist local frame so pistol grip sits inside curled right palm
+        fun weaponMountOffset(weaponId: Int, out: FloatArray) {
+            if (weaponId == 0) {
+                out[0] = 1.45f; out[1] = 1.55f; out[2] = 0.0f
+            } else {
+                out[0] = 1.35f; out[1] = 1.75f; out[2] = -0.15f
+            }
+        }
+
+        // Exact weapon-local support-hand grip point (handguard, pump, or Weaver cup)
+        fun weaponSupportGripLocal(weaponId: Int, pumpSlide: Float, reloadMagDrop: Float, reloadRack: Float, out: FloatArray) {
+            val baseF: Float
+            val baseY: Float
+            val baseZ: Float
+            val magF: Float
+            val magY: Float
+            val rackF: Float
+            val rackY: Float
+            when (weaponId) {
+                0 -> { // P18C Pistol: Weaver cup -> mag base -> slide rack
+                    baseF = 0.0f; baseY = -2.1f; baseZ = -0.65f
+                    magF = 0.0f; magY = -4.6f
+                    rackF = 2.6f; rackY = 1.6f
+                }
+                1 -> { // MP5 SMG: compact handguard -> curved mag -> charging handle
+                    baseF = 9.0f; baseY = -0.25f; baseZ = -0.45f
+                    magF = 5.6f; magY = -4.8f
+                    rackF = 6.8f; rackY = 1.8f
+                }
+                2 -> { // M870 Shotgun: pump wood forend (slides back on pump!)
+                    baseF = 11.4f - pumpSlide * 3.0f; baseY = -0.75f; baseZ = -0.35f
+                    magF = 3.8f; magY = -3.2f
+                    rackF = 8.4f; rackY = -0.6f
+                }
+                4 -> { // AWM Sniper: braced green forend stock -> box mag -> bolt handle
+                    baseF = 11.8f; baseY = -0.45f; baseZ = -0.35f
+                    magF = 6.2f; magY = -4.0f
+                    rackF = 2.4f; rackY = 1.8f
+                }
+                else -> { // AK-M Rifle: wood lower handguard -> curved bakelite mag -> charging handle
+                    baseF = 11.0f; baseY = -0.45f; baseZ = -0.35f
+                    magF = 6.4f; magY = -5.2f
+                    rackF = 4.2f; rackY = 1.6f
+                }
+            }
+            var f = baseF + (magF - baseF) * reloadMagDrop
+            var y = baseY + (magY - baseY) * reloadMagDrop
+            var z = baseZ * (1f - reloadMagDrop) - 0.15f * reloadMagDrop
+            if (reloadRack > 0.01f) {
+                f += (rackF - f) * reloadRack
+                y += (rackY - y) * reloadRack
+                z += (-0.95f - z) * reloadRack
+            }
+            out[0] = f; out[1] = y; out[2] = z
+        }
+
+        // Exact forward kinematics of a weapon-local point into CHEST-local coordinates
+        internal fun transformWeaponPointToChest(
+            rShoulderX: Float, rShoulderY: Float, rShoulderZ: Float,
+            rShYaw: Float, rShRoll: Float, rShPitch: Float,
+            rElbYaw: Float, rElbPitch: Float,
+            wOffX: Float, wOffY: Float, wOffZ: Float,
+            wYaw: Float, wPitch: Float, wRoll: Float,
+            localF: Float, localY: Float, localR: Float,
+            outChest: FloatArray,
+        ) {
+            var x = localF; var y = localY; var z = localR
+            fun rotX(rad: Float) {
+                if (rad == 0f) return
+                val c = cos(rad); val s = sin(rad)
+                val ny = y * c - z * s
+                val nz = y * s + z * c
+                y = ny; z = nz
+            }
+            fun rotZ(rad: Float) {
+                if (rad == 0f) return
+                val c = cos(rad); val s = sin(rad)
+                val nx = x * c - y * s
+                val ny = x * s + y * c
+                x = nx; y = ny
+            }
+            fun rotY(rad: Float) {
+                if (rad == 0f) return
+                val c = cos(rad); val s = sin(rad)
+                val nx = x * c + z * s
+                val nz = -x * s + z * c
+                x = nx; z = nz
+            }
+            // Inverse stack order matching BoneRig calls in ModelDrawers
+            rotX(wRoll)
+            rotZ(wPitch)
+            rotY(wYaw)
+            x += wOffX; y += wOffY; z += wOffZ
+            x += 6.4f
+            rotZ(rElbPitch)
+            rotY(rElbYaw)
+            x += 7.0f
+            rotZ(rShPitch)
+            rotX(rShRoll)
+            rotY(rShYaw)
+            outChest[0] = x + rShoulderX
+            outChest[1] = y + rShoulderY
+            outChest[2] = z + rShoulderZ
+        }
+
+        // Exact 2-bone analytical IK for Left Arm in CHEST space using BoneRig Y -> Z euler order
+        internal fun solveLeftArmIk(
+            shX: Float, shY: Float, shZ: Float,
+            tgtX: Float, tgtY: Float, tgtZ: Float,
+            l1: Float, l2: Float,
+            outAngles: FloatArray,
+            outElbow: FloatArray,
+        ) {
+            val vx = tgtX - shX; val vy = tgtY - shY; val vz = tgtZ - shZ
+            val rawD = sqrt(vx * vx + vy * vy + vz * vz)
+            val d = rawD.coerceIn(abs(l1 - l2) + 0.15f, l1 + l2 - 0.12f)
+            val invD = if (rawD > 0.0001f) 1f / rawD else 1f
+            val ux = vx * invD; val uy = vy * invD; val uz = vz * invD
+            val a = (l1 * l1 - l2 * l2 + d * d) / (2f * d)
+            val h = sqrt((l1 * l1 - a * a).coerceAtLeast(0f))
+            // Natural downward/outward-left elbow pole hint
+            val poleX = -0.30f; val poleY = -0.82f; val poleZ = -0.48f
+            val dot = poleX * ux + poleY * uy + poleZ * uz
+            var px = poleX - dot * ux; var py = poleY - dot * uy; var pz = poleZ - dot * uz
+            val pLen = sqrt(px * px + py * py + pz * pz)
+            if (pLen > 0.0001f) { px /= pLen; py /= pLen; pz /= pLen } else { px = 0f; py = -1f; pz = 0f }
+            val ex = shX + ux * a + px * h
+            val ey = shY + uy * a + py * h
+            val ez = shZ + uz * a + pz * h
+            outElbow[0] = ex; outElbow[1] = ey; outElbow[2] = ez
+
+            val dx1 = ex - shX; val dy1 = ey - shY; val dz1 = ez - shZ
+            val l1Inv = 1f / sqrt(dx1 * dx1 + dy1 * dy1 + dz1 * dz1).coerceAtLeast(0.0001f)
+            val u1x = dx1 * l1Inv; val u1y = dy1 * l1Inv; val u1z = dz1 * l1Inv
+            val shPitch = asin(u1y.coerceIn(-1f, 1f))
+            val shYaw = atan2(-u1z, u1x)
+
+            // Transform forearm direction into upper-arm local space (undo Y then Z)
+            val dx2 = tgtX - ex; val dy2 = tgtY - ey; val dz2 = tgtZ - ez
+            val l2Inv = 1f / sqrt(dx2 * dx2 + dy2 * dy2 + dz2 * dz2).coerceAtLeast(0.0001f)
+            val fx = dx2 * l2Inv; val fy = dy2 * l2Inv; val fz = dz2 * l2Inv
+            val cy = cos(shYaw); val sy = sin(shYaw)
+            val f1x = fx * cy - fz * sy
+            val f1y = fy
+            val f1z = fx * sy + fz * cy
+            val cp = cos(shPitch); val sp = sin(shPitch)
+            val f2x = f1x * cp + f1y * sp
+            val f2y = -f1x * sp + f1y * cp
+            val f2z = f1z
+            val elbPitch = asin(f2y.coerceIn(-1f, 1f))
+            val elbYaw = atan2(-f2z, f2x)
+
+            outAngles[0] = shYaw
+            outAngles[1] = shPitch
+            outAngles[2] = elbYaw
+            outAngles[3] = elbPitch
+        }
+    }
+
+    private val tmpIkAngles = FloatArray(4)
+    private val tmpMount = FloatArray(3)
+    private val tmpGripLocal = FloatArray(3)
 
     /**
      * Evaluates state weights, analytical foot IK, and 14-bone skeletal hierarchy into
@@ -716,30 +887,87 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
         val canopyElbow = 0.36f
 
         val combW = (1f - wEmote - wThrow - wSwim - wDeath - airArmW).coerceIn(0f, 1f)
-        outPose.rShoulderPitch = combRShoulderPitch * combW + emoteRShoulderPitch * wEmote +
+        outPose.weaponYawOffset = 0.14f - eqDip * 0.28f + eqRaise * 0.08f
+        outPose.weaponPitchOffset = -0.04f + rec * 0.12f * recScale - eqDip * 0.44f + eqRaise * 0.12f
+        outPose.weaponDropY = -eqDip * 2.5f + reloadMagDrop * 0.35f
+        weaponMountOffset(weaponId, tmpMount)
+        outPose.weaponMountX = tmpMount[0]
+        outPose.weaponMountY = tmpMount[1]
+        outPose.weaponMountZ = tmpMount[2]
+        outPose.equipBlend = eqDip
+        outPose.showWeaponInRightHand = wEmote < 0.35f && wThrow < 0.35f && wSwim < 0.35f && wDeath < 0.30f && airArmW < 0.35f
+
+        val rShPitchFinal = combRShoulderPitch * combW + emoteRShoulderPitch * wEmote +
             throwRShoulderPitch * wThrow + swimRShoulderPitch * wSwim + deathRShoulderPitch * wDeath +
             skydiveArmPitch * skydiveW + canopyArmPitch * canopyW -
             (wRun * 0.06f + wSprint * 0.14f) * locoBlend
-        outPose.rShoulderYaw = combRShoulderYaw * combW + emoteRShoulderYaw * wEmote +
+        val rShYawFinal = combRShoulderYaw * combW + emoteRShoulderYaw * wEmote +
             throwRShoulderYaw * wThrow + swimRShoulderYaw * wSwim + deathRShoulderYaw * wDeath +
             skydiveArmYaw * skydiveW + canopyArmYaw * canopyW
-        outPose.rShoulderRoll = emoteRShoulderRoll * wEmote + throwRShoulderRoll * wThrow + deathRShoulderRoll * wDeath
-        outPose.rElbowPitch = combRElbowPitch * combW + emoteRElbowPitch * wEmote +
+        val rShRollFinal = emoteRShoulderRoll * wEmote + throwRShoulderRoll * wThrow + deathRShoulderRoll * wDeath
+        val rElbPitchFinal = combRElbowPitch * combW + emoteRElbowPitch * wEmote +
             throwRElbowPitch * wThrow + swimRElbowPitch * wSwim + deathRElbowPitch * wDeath +
             skydiveElbow * skydiveW + canopyElbow * canopyW
-        outPose.rElbowYaw = combRElbowYaw * combW
+        val rElbYawFinal = combRElbowYaw * combW
 
-        outPose.lShoulderPitch = combLShoulderPitch * combW + emoteLShoulderPitch * wEmote +
+        outPose.rShoulderPitch = rShPitchFinal
+        outPose.rShoulderYaw = rShYawFinal
+        outPose.rShoulderRoll = rShRollFinal
+        outPose.rElbowPitch = rElbPitchFinal
+        outPose.rElbowYaw = rElbYawFinal
+
+        // Solve exact 2-bone left-arm IK onto the active weapon's support grip / magazine well / charging handle
+        var ikLShYaw = combLShoulderYaw
+        var ikLShPitch = combLShoulderPitch
+        var ikLElbYaw = combLElbowYaw
+        var ikLElbPitch = combLElbowPitch
+        if (outPose.showWeaponInRightHand && combW > 0.05f) {
+            weaponSupportGripLocal(weaponId, pumpSlide, reloadMagDrop, reloadRack, tmpGripLocal)
+            transformWeaponPointToChest(
+                rShoulderX = 0.6f - outPose.recoilBack * 0.45f,
+                rShoulderY = 4.8f,
+                rShoulderZ = 7.6f,
+                rShYaw = rShYawFinal,
+                rShRoll = rShRollFinal,
+                rShPitch = rShPitchFinal,
+                rElbYaw = rElbYawFinal,
+                rElbPitch = rElbPitchFinal,
+                wOffX = outPose.weaponMountX - outPose.recoilBack * 0.55f,
+                wOffY = outPose.weaponMountY + outPose.weaponDropY,
+                wOffZ = outPose.weaponMountZ,
+                wYaw = outPose.weaponYawOffset,
+                wPitch = outPose.weaponPitchOffset + q.recoilAnim * 0.08f,
+                wRoll = outPose.reloadCurve * 0.48f + outPose.recoilRoll,
+                localF = tmpGripLocal[0],
+                localY = tmpGripLocal[1],
+                localR = tmpGripLocal[2],
+                outChest = tmpSupportPos,
+            )
+            solveLeftArmIk(
+                shX = 0.8f, shY = 4.8f, shZ = -7.6f,
+                tgtX = tmpSupportPos[0], tgtY = tmpSupportPos[1], tgtZ = tmpSupportPos[2],
+                l1 = 8.2f, l2 = 9.0f,
+                outAngles = tmpIkAngles,
+                outElbow = tmpElbowPos,
+            )
+            val ikBlend = (1f - eqDip * 0.85f).coerceIn(0.15f, 1f)
+            ikLShYaw += (tmpIkAngles[0] - ikLShYaw) * ikBlend
+            ikLShPitch += (tmpIkAngles[1] - ikLShPitch) * ikBlend
+            ikLElbYaw += (tmpIkAngles[2] - ikLElbYaw) * ikBlend
+            ikLElbPitch += (tmpIkAngles[3] - ikLElbPitch) * ikBlend
+        }
+
+        outPose.lShoulderPitch = ikLShPitch * combW + emoteLShoulderPitch * wEmote +
             throwLShoulderPitch * wThrow + swimLShoulderPitch * wSwim + deathLShoulderPitch * wDeath +
             skydiveArmPitch * skydiveW + canopyArmPitch * canopyW
-        outPose.lShoulderYaw = combLShoulderYaw * combW + emoteLShoulderYaw * wEmote +
+        outPose.lShoulderYaw = ikLShYaw * combW + emoteLShoulderYaw * wEmote +
             throwLShoulderYaw * wThrow + swimLShoulderYaw * wSwim + deathLShoulderYaw * wDeath -
             skydiveArmYaw * skydiveW - canopyArmYaw * canopyW
         outPose.lShoulderRoll = emoteLShoulderRoll * wEmote + deathLShoulderRoll * wDeath
-        outPose.lElbowPitch = combLElbowPitch * combW + emoteLElbowPitch * wEmote +
+        outPose.lElbowPitch = ikLElbPitch * combW + emoteLElbowPitch * wEmote +
             throwLElbowPitch * wThrow + swimLElbowPitch * wSwim + deathLElbowPitch * wDeath +
             skydiveElbow * skydiveW + canopyElbow * canopyW
-        outPose.lElbowYaw = combLElbowYaw * combW
+        outPose.lElbowYaw = ikLElbYaw * combW
 
         // Combat wrist & finger articulation blended smoothly into emote hand gestures
         val combRWristPitch = 0.04f - eqDip * 0.28f + rec * 0.16f * recScale
@@ -770,12 +998,6 @@ internal class AnimStateMachine(maxSlots: Int = 32) {
         outPose.lFingerCurl = combLFingerCurl * restWristBlend + emoteLFingerCurl * wEmote
         outPose.lIndexCurl = combLIndexCurl * restWristBlend + emoteLIndexCurl * wEmote
         outPose.lThumbSpread = combLThumbSpread * restWristBlend + emoteLThumbSpread * wEmote
-
-        outPose.weaponYawOffset = 0.14f - eqDip * 0.28f + eqRaise * 0.08f
-        outPose.weaponPitchOffset = -0.04f + rec * 0.12f * recScale - eqDip * 0.44f + eqRaise * 0.12f
-        outPose.weaponDropY = -eqDip * 2.5f + reloadMagDrop * 0.35f
-        outPose.equipBlend = eqDip
-        outPose.showWeaponInRightHand = wEmote < 0.35f && wThrow < 0.35f && wSwim < 0.35f && wDeath < 0.30f && airArmW < 0.35f
 
         // === EVALUATE 14-BONE DUAL-QUATERNION HIERARCHY ===
         outSkel.evalBone(SkeletonBones.PELVIS, -1, 0f, outPose.pelvisY, 0f, outPose.hipYaw, outPose.hipRoll, outPose.hipPitch)

@@ -33,8 +33,8 @@ internal object SkinnedCharacterMeshes {
     )
 
     fun createAll(): LodSet = LodSet(
-        lod0 = buildLod(radSeg = 14, headSeg = 14, includeBootSculpt = true),
-        lod1 = buildLod(radSeg = 8, headSeg = 8, includeBootSculpt = false),
+        lod0 = buildLod(radSeg = 10, headSeg = 10, includeBootSculpt = true),
+        lod1 = buildLod(radSeg = 7, headSeg = 7, includeBootSculpt = false),
     )
 
     private data class RingSpec(
@@ -232,10 +232,10 @@ internal object SkinnedCharacterMeshes {
 
         // Sculpted muscular torso spanning pelvis (20.2) -> ribcage/abs -> pectorals/clavicles -> neck (34.4)
         run {
-            val torsoRows = if (radSeg >= 12) 16 else 10
-            val torsoSeg = if (radSeg >= 12) 28 else 16
+            val torsoRows = if (radSeg >= 10) 10 else 7
+            val torsoSeg = if (radSeg >= 10) 16 else 12
             val yMin = 20.2f
-            val yMax = 34.4f
+            val yMax = 34.2f
 
             val pos = Array(torsoRows) { Array(torsoSeg) { FloatArray(3) } }
             val nrm = Array(torsoRows) { Array(torsoSeg) { FloatArray(3) } }
@@ -492,17 +492,17 @@ internal object SkinnedCharacterMeshes {
         // =====================================================================
         // 3. TRANSLUCENT SSS SKIN PARTS (NECK, SCULPTED CRANIUM/JAW, FOREARMS)
         // =====================================================================
-        // Sculpted neck -> chin/jawline -> brow -> cranium dome
+        // Sculpted neck (33.8..36.2) -> crisp jawline -> brow -> cranium dome reaching ~44.6u (helmet top = 45.0u = 1.80 m)
         addLoftedTube(
             skinVerts,
             listOf(
-                RingSpec(0.15f, 33.8f, 0f, 2.45f, 0f, 2.35f, 0.00f, chs, hed, 0.55f, 0.45f),
-                RingSpec(0.30f, 35.4f, 0f, 2.25f, 0f, 2.15f, 0.14f, hed, chs, 0.82f, 0.18f),
-                RingSpec(0.85f, 36.8f, 0f, 3.65f, 0f, 3.15f, 0.30f, hed, hed, 1.00f, 0.00f),
-                RingSpec(0.95f, 38.8f, 0f, 4.30f, 0f, 3.85f, 0.52f, hed, hed, 1.00f, 0.00f),
-                RingSpec(0.45f, 41.2f, 0f, 4.35f, 0f, 4.05f, 0.74f, hed, hed, 1.00f, 0.00f),
-                RingSpec(-0.05f, 43.0f, 0f, 3.65f, 0f, 3.45f, 0.90f, hed, hed, 1.00f, 0.00f),
-                RingSpec(-0.20f, 44.0f, 0f, 2.20f, 0f, 2.10f, 1.00f, hed, hed, 1.00f, 0.00f),
+                RingSpec(0.15f, 33.8f, 0f, 2.35f, 0f, 2.25f, 0.00f, chs, hed, 0.55f, 0.45f),
+                RingSpec(0.28f, 35.8f, 0f, 2.15f, 0f, 2.08f, 0.16f, hed, chs, 0.85f, 0.15f),
+                RingSpec(0.85f, 36.8f, 0f, 3.55f, 0f, 3.05f, 0.30f, hed, hed, 1.00f, 0.00f),
+                RingSpec(0.95f, 39.0f, 0f, 4.30f, 0f, 3.85f, 0.52f, hed, hed, 1.00f, 0.00f),
+                RingSpec(0.45f, 41.6f, 0f, 4.35f, 0f, 4.05f, 0.74f, hed, hed, 1.00f, 0.00f),
+                RingSpec(-0.05f, 43.4f, 0f, 3.60f, 0f, 3.40f, 0.90f, hed, hed, 1.00f, 0.00f),
+                RingSpec(-0.20f, 44.6f, 0f, 2.15f, 0f, 2.05f, 1.00f, hed, hed, 1.00f, 0.00f),
             ),
             seg = headSeg,
             axis = 0,
