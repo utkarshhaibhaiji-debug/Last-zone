@@ -7,18 +7,23 @@ import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.util.Log
 import com.example.game.Combatant
+import com.example.game.Vehicle
+import com.example.game.VehicleKind
 import java.io.FileNotFoundException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Loads `app/src/main/assets/character.glb`, animates it via [GlbAnimator] (triggering
- * "StartWalking" when the player begins moving while keeping game-controlled world position),
- * draws each skinned primitive through the renderer's existing PBR `worldProg`, and attaches
- * equipped weapons directly to the `mixamorig_RightHand` joint frame.
+ * Loads `app/src/main/assets/character.glb`, animates it via [GlbAnimator] across every player
+ * state (on foot Idle/StartWalking/Walk/Run/Crouch, seated in Mule/Kora/Buggy with live limb IK,
+ * skydiving, parachuting, and death), draws each skinned primitive through the renderer's PBR
+ * `worldProg`, and attaches equipped weapons directly to the `mixamorig_RightHand` joint frame.
  */
 internal class GlbCharacterRenderer {
     companion object {
@@ -54,8 +59,22 @@ internal class GlbCharacterRenderer {
     private var whiteTexId = 0
 
     private val rootModelMat = FloatArray(16)
+    private val localSeatMat = FloatArray(16)
     private val normalMat = FloatArray(9)
     private val rightHandWorldMat = FloatArray(16)
+    private val weaponWorldMat = FloatArray(16)
+    private val vehicleSpec = GlbVehiclePoseSpec()
+    private val gripTmpL = FloatArray(3)
+    private val gripTmpR = FloatArray(3)
+    val lastMuzzleWorldPos = FloatArray(3)
+    var hasLastMuzzleWorldPos = false
+        private set
+
+    // Real ground-speed estimator so animation stride speed always matches actual player velocity
+    private var hasPrevPos = false
+    private var prevX = 0f
+    private var prevY = 0f
+    private var smoothedSpeed = 0f
 
     val isLoaded: Boolean
         get() = model != null && animator != null && prims.isNotEmpty()
@@ -86,6 +105,8 @@ internal class GlbCharacterRenderer {
         }
         model = null
         animator = null
+        hasPrevPos = false
+        smoothedSpeed = 0f
     }
 
     fun loadFromAssets(assets: AssetManager?, path: String = ASSET_PATH): Boolean {
@@ -94,7 +115,7 @@ internal class GlbCharacterRenderer {
         val bytes = try {
             assets.open(path).use { it.readBytes() }
         } catch (_: FileNotFoundException) {
-            Log.i(TAG, "assets/$path not found; using procedural skinned character fallback")
+            Log.i(TAG, "assets/$path not found")
             return false
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to open assets/$path", t)
@@ -146,7 +167,7 @@ internal class GlbCharacterRenderer {
         }
 
         // Create dynamic interleaved VBOs (pos3 + norm3 + uv2 = 8 floats = 32 bytes)
-        // Use static UNSIGNED_SHORT index buffers whenever vertexCount <= 65535 (5.5x faster on character.glb!)
+        // Use static UNSIGNED_SHORT index buffers whenever vertexCount <= 65535
         val builtPrims = ArrayList<GpuPrim>(parsed.primitives.size)
         val anim = GlbAnimator(parsed)
         for (pi in parsed.primitives.indices) {
@@ -201,10 +222,177 @@ internal class GlbCharacterRenderer {
         return true
     }
 
+    /**
+     * Converts a vehicle chassis-local point `(f, h, r)` into GLB model space relative to seated
+     * hips `(hipF, hipH, hipR)` divided by `charScale`.
+     */
+    private fun setModelPt(
+        f: Float, h: Float, r: Float,
+        hipF: Float, hipH: Float, hipR: Float,
+        charScale: Float,
+        assign: (Float, Float, Float) -> Unit,
+    ) {
+        val inv = 1f / charScale.coerceAtLeast(1e-4f)
+        assign(-(r - hipR) * inv, (h - hipH) * inv, (f - hipF) * inv)
+    }
+
+    /** Builds chassis-local seated hand/foot IK targets for Mule, Kora Hatch, or Buggy. */
+    private fun buildVehiclePoseSpec(
+        v: Vehicle,
+        baseScale: Float,
+    ): Pair<Float, FloatArray> {
+        val steer = v.steerAng
+        val hipF: Float
+        val hipH: Float
+        val hipR: Float
+        val seatScale: Float
+
+        when (v.kind) {
+            VehicleKind.MULE -> {
+                hipF = VehicleDrawers.MULE_HIP_F
+                hipH = VehicleDrawers.MULE_HIP_H + 0.4f
+                hipR = 0f
+                seatScale = baseScale * 0.96f
+                vehicleSpec.torsoPitch = 0.36f
+                vehicleSpec.torsoRoll = -steer * 0.16f
+                vehicleSpec.torsoYaw = steer * 0.24f
+                vehicleSpec.headYaw = steer * 0.50f
+                vehicleSpec.clavicleReach = 0.72f
+
+                VehicleDrawers.muleSteerGripPoint(steer, -1f, gripTmpL)
+                VehicleDrawers.muleSteerGripPoint(steer, 1f, gripTmpR)
+                setModelPt(gripTmpL[0], gripTmpL[1], gripTmpL[2], hipF, hipH, hipR, seatScale) { x, y, z ->
+                    vehicleSpec.handLX = x; vehicleSpec.handLY = y; vehicleSpec.handLZ = z
+                }
+                setModelPt(gripTmpR[0], gripTmpR[1], gripTmpR[2], hipF, hipH, hipR, seatScale) { x, y, z ->
+                    vehicleSpec.handRX = x; vehicleSpec.handRY = y; vehicleSpec.handRZ = z
+                }
+                setModelPt(
+                    VehicleDrawers.MULE_FOOT_F, VehicleDrawers.MULE_FOOT_H + 1.0f, -VehicleDrawers.MULE_FOOT_HALF_SPAN,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.footLX = x; vehicleSpec.footLY = y; vehicleSpec.footLZ = z
+                }
+                setModelPt(
+                    VehicleDrawers.MULE_FOOT_F, VehicleDrawers.MULE_FOOT_H + 1.0f, VehicleDrawers.MULE_FOOT_HALF_SPAN,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.footRX = x; vehicleSpec.footRY = y; vehicleSpec.footRZ = z
+                }
+            }
+            VehicleKind.KORA -> {
+                hipF = VehicleDrawers.KORA_HIP_F
+                hipH = VehicleDrawers.KORA_HIP_H
+                hipR = VehicleDrawers.KORA_HIP_R
+                seatScale = baseScale * 0.86f
+                vehicleSpec.torsoPitch = -0.14f
+                vehicleSpec.torsoRoll = steer * 0.06f
+                vehicleSpec.torsoYaw = steer * 0.14f
+                vehicleSpec.headYaw = steer * 0.36f
+                vehicleSpec.clavicleReach = 0.45f
+
+                // Left & right hands gripping rotating steering wheel rim at 9 & 3 o'clock
+                val wheelAng = steer * 1.35f
+                val wr = VehicleDrawers.KORA_WHEEL_RADIUS
+                val wTilt = VehicleDrawers.KORA_WHEEL_TILT
+                val cW = cos(wheelAng); val sW = sin(wheelAng)
+                val sinT = sin(wTilt); val cosT = cos(wTilt)
+                val lDf = -sW * wr * sinT
+                val lDh = -sW * wr * cosT
+                val lDr = -cW * wr
+                setModelPt(
+                    VehicleDrawers.KORA_WHEEL_F + lDf,
+                    VehicleDrawers.KORA_WHEEL_H + lDh,
+                    VehicleDrawers.KORA_WHEEL_R + lDr,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.handLX = x; vehicleSpec.handLY = y; vehicleSpec.handLZ = z
+                }
+                setModelPt(
+                    VehicleDrawers.KORA_WHEEL_F - lDf,
+                    VehicleDrawers.KORA_WHEEL_H - lDh,
+                    VehicleDrawers.KORA_WHEEL_R - lDr,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.handRX = x; vehicleSpec.handRY = y; vehicleSpec.handRZ = z
+                }
+                setModelPt(
+                    VehicleDrawers.KORA_PEDAL_F, VehicleDrawers.KORA_PEDAL_H, VehicleDrawers.KORA_HIP_R - 2.6f,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.footLX = x; vehicleSpec.footLY = y; vehicleSpec.footLZ = z
+                }
+                setModelPt(
+                    VehicleDrawers.KORA_PEDAL_F, VehicleDrawers.KORA_PEDAL_H, VehicleDrawers.KORA_HIP_R + 2.6f,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.footRX = x; vehicleSpec.footRY = y; vehicleSpec.footRZ = z
+                }
+            }
+            VehicleKind.BUGGY -> {
+                hipF = VehicleDrawers.BUGGY_HIP_F
+                hipH = VehicleDrawers.BUGGY_HIP_H
+                hipR = VehicleDrawers.BUGGY_HIP_R
+                seatScale = baseScale * 0.86f
+                vehicleSpec.torsoPitch = -0.18f
+                vehicleSpec.torsoRoll = steer * 0.08f
+                vehicleSpec.torsoYaw = steer * 0.16f
+                vehicleSpec.headYaw = steer * 0.38f
+                vehicleSpec.clavicleReach = 0.50f
+
+                val wheelAng = steer * 1.35f
+                val wr = VehicleDrawers.BUGGY_WHEEL_RADIUS
+                val wTilt = VehicleDrawers.BUGGY_WHEEL_TILT
+                val cW = cos(wheelAng); val sW = sin(wheelAng)
+                val sinT = sin(wTilt); val cosT = cos(wTilt)
+                val lDf = -sW * wr * sinT
+                val lDh = -sW * wr * cosT
+                val lDr = -cW * wr
+                setModelPt(
+                    VehicleDrawers.BUGGY_WHEEL_F + lDf,
+                    VehicleDrawers.BUGGY_WHEEL_H + lDh,
+                    VehicleDrawers.BUGGY_WHEEL_R + lDr,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.handLX = x; vehicleSpec.handLY = y; vehicleSpec.handLZ = z
+                }
+                setModelPt(
+                    VehicleDrawers.BUGGY_WHEEL_F - lDf,
+                    VehicleDrawers.BUGGY_WHEEL_H - lDh,
+                    VehicleDrawers.BUGGY_WHEEL_R - lDr,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.handRX = x; vehicleSpec.handRY = y; vehicleSpec.handRZ = z
+                }
+                setModelPt(
+                    VehicleDrawers.BUGGY_PEDAL_F, VehicleDrawers.BUGGY_PEDAL_H, VehicleDrawers.BUGGY_HIP_R - 2.6f,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.footLX = x; vehicleSpec.footLY = y; vehicleSpec.footLZ = z
+                }
+                setModelPt(
+                    VehicleDrawers.BUGGY_PEDAL_F, VehicleDrawers.BUGGY_PEDAL_H, VehicleDrawers.BUGGY_HIP_R + 2.6f,
+                    hipF, hipH, hipR, seatScale,
+                ) { x, y, z ->
+                    vehicleSpec.footRX = x; vehicleSpec.footRY = y; vehicleSpec.footRZ = z
+                }
+            }
+        }
+
+        // Local matrix mapping GLB (+Z fwd, +Y up, +X left) into vehicle chassis (+X fwd, +Y up, +Z right)
+        // rotateY(+PI/2) * scale(seatScale) translated to (hipF, hipH, hipR)
+        localSeatMat[0] = 0f; localSeatMat[1] = 0f; localSeatMat[2] = -seatScale; localSeatMat[3] = 0f
+        localSeatMat[4] = 0f; localSeatMat[5] = seatScale; localSeatMat[6] = 0f; localSeatMat[7] = 0f
+        localSeatMat[8] = seatScale; localSeatMat[9] = 0f; localSeatMat[10] = 0f; localSeatMat[11] = 0f
+        localSeatMat[12] = hipF; localSeatMat[13] = hipH; localSeatMat[14] = hipR; localSeatMat[15] = 1f
+        return seatScale to localSeatMat
+    }
+
     fun updateAndDraw(
         q: Combatant,
         dt: Float,
         groundY: Float,
+        vehicleChassisMat: FloatArray?,
         rig: BoneRig,
         props: CharacterPropMeshes,
         tex: ProceduralTextures,
@@ -230,25 +418,95 @@ internal class GlbCharacterRenderer {
         val m = model ?: return
         val anim = animator ?: return
 
-        val isMoving = q.moveBlend > 0.08f && !q.dead && !q.parachuting && q.vehicle == null
-        val isRunning = q.sprintBlend > 0.35f || q.moveBlend > 0.72f
-        anim.update(isMoving = isMoving, isRunning = isRunning, dt = dt)
+        // Measure actual horizontal ground velocity (ignores spawns/teleports) so feet never slide
+        val safeDt = dt.coerceIn(0.001f, 0.1f)
+        if (hasPrevPos && q.vehicle == null && !q.parachuting && !q.dead) {
+            val disp = hypot(q.x - prevX, q.y - prevY)
+            val instSpd = if (disp < 90f) disp / safeDt else smoothedSpeed
+            smoothedSpeed += (instSpd - smoothedSpeed) * (safeDt * 12f).coerceAtMost(1f)
+        } else {
+            smoothedSpeed = 0f
+        }
+        prevX = q.x
+        prevY = q.y
+        hasPrevPos = true
 
-        // Build model matrix: rotate Mixamo +Z forward onto game +X forward (+PI/2 around Y), then heading -q.ang
-        val yaw = -q.ang + (Math.PI.toFloat() * 0.5f)
-        val c = cos(yaw)
-        val s = sin(yaw)
-        val sc = m.scaleToGame
-        val floorShiftY = -m.bindMinY * sc
+        val vehicle = q.vehicle
+        val poseMode = when {
+            q.dead -> GlbPoseMode.DEAD
+            vehicle != null -> GlbPoseMode.VEHICLE
+            q.parachuting && (q.parachuteOpen || q.chuteOpenBlend > 0.35f) -> GlbPoseMode.PARACHUTE
+            q.parachuting -> GlbPoseMode.SKYDIVING
+            else -> GlbPoseMode.ON_FOOT
+        }
 
-        rootModelMat[0] = c * sc; rootModelMat[1] = 0f; rootModelMat[2] = -s * sc; rootModelMat[3] = 0f
-        rootModelMat[4] = 0f; rootModelMat[5] = sc; rootModelMat[6] = 0f; rootModelMat[7] = 0f
-        rootModelMat[8] = s * sc; rootModelMat[9] = 0f; rootModelMat[10] = c * sc; rootModelMat[11] = 0f
-        rootModelMat[12] = q.x; rootModelMat[13] = q.py + floorShiftY; rootModelMat[14] = q.y; rootModelMat[15] = 1f
+        val isMoving = poseMode == GlbPoseMode.ON_FOOT && (q.moveBlend > 0.08f || smoothedSpeed > 14f)
+        val isRunning = poseMode == GlbPoseMode.ON_FOOT && (q.sprintBlend > 0.35f || smoothedSpeed > 142f)
 
-        normalMat[0] = c; normalMat[1] = 0f; normalMat[2] = -s
-        normalMat[3] = 0f; normalMat[4] = 1f; normalMat[5] = 0f
-        normalMat[6] = s; normalMat[7] = 0f; normalMat[8] = c
+        var seatScale = m.scaleToGame
+        if (poseMode == GlbPoseMode.VEHICLE && vehicle != null) {
+            val (sc, seatMat) = buildVehiclePoseSpec(vehicle, m.scaleToGame)
+            seatScale = sc
+            if (vehicleChassisMat != null) {
+                GlbMath.mulMat4(vehicleChassisMat, 0, seatMat, 0, rootModelMat, 0)
+            } else {
+                val c = cos(-q.ang); val s = sin(-q.ang)
+                rootModelMat[0] = -s * sc; rootModelMat[1] = 0f; rootModelMat[2] = -c * sc; rootModelMat[3] = 0f
+                rootModelMat[4] = 0f; rootModelMat[5] = sc; rootModelMat[6] = 0f; rootModelMat[7] = 0f
+                rootModelMat[8] = c * sc; rootModelMat[9] = 0f; rootModelMat[10] = -s * sc; rootModelMat[11] = 0f
+                rootModelMat[12] = q.x; rootModelMat[13] = q.py + 12f; rootModelMat[14] = q.y; rootModelMat[15] = 1f
+            }
+        } else {
+            // Rotate Mixamo +Z forward onto game +X forward (+PI/2 around Y), then heading -q.ang
+            val yaw = -q.ang + (Math.PI.toFloat() * 0.5f)
+            val c = cos(yaw)
+            val s = sin(yaw)
+            val sc = m.scaleToGame
+            val floorShiftY = if (poseMode == GlbPoseMode.DEAD) {
+                4.5f - m.bindMinY * sc
+            } else {
+                -m.bindMinY * sc
+            }
+            rootModelMat[0] = c * sc; rootModelMat[1] = 0f; rootModelMat[2] = -s * sc; rootModelMat[3] = 0f
+            rootModelMat[4] = 0f; rootModelMat[5] = sc; rootModelMat[6] = 0f; rootModelMat[7] = 0f
+            rootModelMat[8] = s * sc; rootModelMat[9] = 0f; rootModelMat[10] = c * sc; rootModelMat[11] = 0f
+            rootModelMat[12] = q.x; rootModelMat[13] = q.py + floorShiftY; rootModelMat[14] = q.y; rootModelMat[15] = 1f
+        }
+
+        val cw = q.currentWeapon()
+        val isReloading = poseMode == GlbPoseMode.ON_FOOT && q.reloadMsLeft > 0f
+        val reloadProgress = if (isReloading) {
+            (1f - q.reloadMsLeft / cw.reloadMs.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        } else 0f
+
+        anim.updatePose(
+            isMoving = isMoving,
+            isRunning = isRunning,
+            moveSpeedUnitsPerSec = smoothedSpeed,
+            crouch = q.crouch,
+            recoil = q.recoilAnim,
+            poseMode = poseMode,
+            diveBlend = q.diveBlend,
+            deathAnim = q.deathAnim,
+            vehicleSpec = if (poseMode == GlbPoseMode.VEHICLE) vehicleSpec else null,
+            dt = dt,
+            aimPitch = if (poseMode == GlbPoseMode.ON_FOOT) q.pitch else 0f,
+            isReloading = isReloading,
+            reloadProgress = reloadProgress,
+            weaponId = cw.id,
+        )
+
+        // Extract normalized upper 3x3 normal matrix directly from rootModelMat (handles vehicle slope/roll!)
+        val invSc = 1f / seatScale.coerceAtLeast(1e-4f)
+        normalMat[0] = rootModelMat[0] * invSc
+        normalMat[1] = rootModelMat[1] * invSc
+        normalMat[2] = rootModelMat[2] * invSc
+        normalMat[3] = rootModelMat[4] * invSc
+        normalMat[4] = rootModelMat[5] * invSc
+        normalMat[5] = rootModelMat[6] * invSc
+        normalMat[6] = rootModelMat[8] * invSc
+        normalMat[7] = rootModelMat[9] * invSc
+        normalMat[8] = rootModelMat[10] * invSc
 
         GLES20.glUniform1f(uVsSkinMode, 0f)
         GLES20.glUniformMatrix4fv(uM, 1, false, rootModelMat, 0)
@@ -334,19 +592,34 @@ internal class GlbCharacterRenderer {
         }
 
         // Attach equipped weapon directly to `mixamorig_RightHand` when on foot
-        if (!q.dead && !q.parachuting && q.vehicle == null) {
+        hasLastMuzzleWorldPos = false
+        if (poseMode == GlbPoseMode.ON_FOOT) {
             if (anim.computeRightHandWorldMatrix(rootModelMat, rightHandWorldMat)) {
+                val reloadTilt = if (isReloading) sin(reloadProgress * Math.PI.toFloat()) else 0f
                 rig.setCurrentMatrix(rightHandWorldMat)
                 rig.push()
                 rig.translate(HAND_OFFSET_X, HAND_OFFSET_Y, HAND_OFFSET_Z)
-                rig.rotateY(HAND_ROT_Y)
-                rig.rotateX(HAND_ROT_X)
-                rig.rotateZ(HAND_ROT_Z + q.recoilAnim * 0.08f)
+                rig.rotateY(HAND_ROT_Y + reloadTilt * 0.28f)
+                rig.rotateX(HAND_ROT_X + reloadTilt * 0.34f)
+                rig.rotateZ(HAND_ROT_Z + q.recoilAnim * (if (cw.id == 4 || cw.id == 2) 0.14f else 0.08f))
+                rig.getCurrentMatrix(weaponWorldMat)
+                val muzzleF = when (cw.id) {
+                    0 -> 12.2f
+                    1 -> 20.5f
+                    2 -> 27.6f
+                    3 -> 32.0f
+                    else -> 40.2f
+                } * WEAPON_SCALE
+                val muzzleY = 0.8f * WEAPON_SCALE
+                lastMuzzleWorldPos[0] = weaponWorldMat[0] * muzzleF + weaponWorldMat[4] * muzzleY + weaponWorldMat[12]
+                lastMuzzleWorldPos[1] = weaponWorldMat[1] * muzzleF + weaponWorldMat[5] * muzzleY + weaponWorldMat[13]
+                lastMuzzleWorldPos[2] = weaponWorldMat[2] * muzzleF + weaponWorldMat[6] * muzzleY + weaponWorldMat[14]
+                hasLastMuzzleWorldPos = true
                 ModelDrawers.drawWeaponInRig(
                     rig = rig,
                     props = props,
                     tex = tex,
-                    weaponId = q.currentWeapon().id,
+                    weaponId = cw.id,
                     scale = WEAPON_SCALE,
                     muzzleFlash = q.muzzleFlash > 0f,
                     hitFlash = hitFlash,
@@ -354,9 +627,9 @@ internal class GlbCharacterRenderer {
                 rig.pop()
             }
         }
-        // Suppress unused warnings for softShadowTex / groundY reserved for contact shadow grounding
-        if (softShadowTex != 0 && groundY.isFinite()) {
-            // Contact shadow is already emitted by the shadow/decal pass in BattleGroundRenderer
+        // Keep groundY / softShadowTex referenced cleanly (shadow drawn in decal pass)
+        if (softShadowTex != 0 && abs(groundY) >= 0f) {
+            // Contact shadow is emitted by BattleGroundRenderer's decal pass
         }
     }
 }

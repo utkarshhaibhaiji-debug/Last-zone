@@ -186,14 +186,18 @@ class ProceduralTextures(
                 val v = y * inv
                 for (x in 0 until s) {
                     val u = x * inv
-                    val cluster = PerlinNoise.tileableFbm(u, v, 5, 5, octaves = 4, gain = 0.56f)
-                    val leaf = PerlinNoise.tileableFbm(u + 0.19f, v + 0.43f, 16, 16, octaves = 2, gain = 0.52f)
-                    val speck = PerlinNoise.tileable(u * 28f, v * 28f, 28, 28)
-                    val sunTip = ((leaf * 0.5f + 0.5f) - 0.52f).coerceAtLeast(0f) * 1.4f
-                    val gap = ((0.18f - cluster).coerceAtLeast(0f) * 2.2f).coerceIn(0f, 0.45f)
-                    val r = (112f + cluster * 40f + leaf * 22f + sunTip * 34f + speck * 10f) * (1f - gap)
-                    val g = (150f + cluster * 48f + leaf * 28f + sunTip * 32f + speck * 12f) * (1f - gap * 0.9f)
-                    val b = (84f + cluster * 24f + leaf * 14f + speck * 8f) * (1f - gap)
+                    val canopy = PerlinNoise.tileableFbm(u, v, 4, 4, octaves = 3, gain = 0.56f)
+                    val clump = PerlinNoise.tileableFbm(u + 0.31f, v + 0.17f, 10, 10, octaves = 3, gain = 0.58f)
+                    val leaf = PerlinNoise.tileableFbm(u + 0.19f, v + 0.43f, 22, 22, octaves = 2, gain = 0.54f)
+                    val blade = kotlin.math.abs(kotlin.math.sin((u * 18f + leaf * 1.4f + v * 6f) * 3.1415927f))
+                    val micro = PerlinNoise.tileable(u * 32f, v * 32f, 32, 32)
+                    // Deep dark occlusion gaps between leaf clusters vs bright sunlit upper tips
+                    val pocket = ((0.22f - (canopy * 0.55f + clump * 0.45f)).coerceAtLeast(0f) * 2.6f).coerceIn(0f, 0.56f)
+                    val highlight = ((clump * 0.45f + leaf * 0.55f) - 0.18f).coerceAtLeast(0f) * 1.55f
+                    val vein = (blade - 0.5f) * 16f
+                    val r = (106f + canopy * 34f + clump * 28f + leaf * 24f + highlight * 42f + vein * 0.65f + micro * 9f) * (1f - pocket)
+                    val g = (154f + canopy * 46f + clump * 38f + leaf * 30f + highlight * 38f + vein + micro * 11f) * (1f - pocket * 0.88f)
+                    val b = (78f + canopy * 22f + clump * 16f + leaf * 14f + highlight * 14f + vein * 0.35f + micro * 7f) * (1f - pocket)
                     putRgb(buf, r.toInt(), g.toInt(), b.toInt())
                 }
             }

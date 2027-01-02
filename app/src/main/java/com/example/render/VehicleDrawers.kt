@@ -63,7 +63,7 @@ internal object VehicleDrawers {
     private val matDarkSteel = PbrMat(metal = 0.78f, rough = 0.38f, coat = 0.0f, texMix = 0.20f)
     private val matAlloyGold = PbrMat(metal = 0.92f, rough = 0.20f, coat = 0.40f, texMix = 0.10f)
     private val matEngineAlum = PbrMat(metal = 0.86f, rough = 0.34f, coat = 0.0f, texMix = 0.38f)
-    private val matGlass = PbrMat(metal = 0.10f, rough = 0.05f, coat = 1.00f, texMix = 0.0f, alpha = 0.88f)
+    private val matGlass = PbrMat(metal = 0.10f, rough = 0.05f, coat = 1.00f, texMix = 0.0f, alpha = 0.36f)
     private val matMirror = PbrMat(metal = 0.98f, rough = 0.04f, coat = 0.50f, texMix = 0.0f)
     private val matTire = PbrMat(metal = 0.0f, rough = 0.86f, coat = 0.0f, texMix = 0.48f)
     private val matRubber = PbrMat(metal = 0.0f, rough = 0.82f, coat = 0.0f, texMix = 0.12f)
@@ -125,6 +125,30 @@ internal object VehicleDrawers {
     internal const val MULE_FOOT_H = 10.8f
     internal const val MULE_CRATE_CENTER_F = -28.0f
     internal const val MULE_CRATE_LENGTH = 15.2f
+
+    // Kora Hatch driver seat, rotating steering wheel & pedal coordinates (shared with character.glb IK)
+    internal const val KORA_HIP_F = -2.4f
+    internal const val KORA_HIP_H = 12.6f
+    internal const val KORA_HIP_R = -6.8f
+    internal const val KORA_WHEEL_F = 6.2f
+    internal const val KORA_WHEEL_H = 20.4f
+    internal const val KORA_WHEEL_R = -6.8f
+    internal const val KORA_WHEEL_RADIUS = 2.9f
+    internal const val KORA_WHEEL_TILT = 0.42f
+    internal const val KORA_PEDAL_F = 10.6f
+    internal const val KORA_PEDAL_H = 9.8f
+
+    // Sand Viper Buggy driver bucket seat, rotating steering wheel & pedal coordinates (shared with character.glb IK)
+    internal const val BUGGY_HIP_F = -3.6f
+    internal const val BUGGY_HIP_H = 15.6f
+    internal const val BUGGY_HIP_R = -6.4f
+    internal const val BUGGY_WHEEL_F = 6.8f
+    internal const val BUGGY_WHEEL_H = 20.6f
+    internal const val BUGGY_WHEEL_R = -6.4f
+    internal const val BUGGY_WHEEL_RADIUS = 2.6f
+    internal const val BUGGY_WHEEL_TILT = 0.45f
+    internal const val BUGGY_PEDAL_F = 10.8f
+    internal const val BUGGY_PEDAL_H = 11.4f
 
     // Reusable rider scratch buffers (zero per-frame allocations)
     private val riderGrip = FloatArray(3)
@@ -358,8 +382,17 @@ internal object VehicleDrawers {
         // Front license plate
         b(39.2f, 0f, 11.4f, 0.9f, 2.8f, 9.2f, cPlate, tex.stucco, matPlate)
 
-        // Subtle interior dashboard & twin front headrests visible through glass
+        // Subtle interior dashboard, steering column/wheel & twin front headrests visible through glass
         b(9.2f, 0f, 21.8f, 8.2f, 5.2f, 28.0f, cInterior, tex.stucco, matInterior)
+        if (!simpleLod) {
+            c(7.8f, KORA_WHEEL_R, 20.8f, 1.0f, 4.6f, cDarkSteel, tex.brushedMetal, matDarkSteel, pz = HALF_PI + 0.35f)
+            ops.drawPart(
+                wheel, x, y, ang, KORA_WHEEL_F, KORA_WHEEL_R, KORA_WHEEL_H,
+                KORA_WHEEL_RADIUS * 2f, KORA_WHEEL_RADIUS * 2f, 1.0f,
+                cSeat, tex.stucco, matRubber,
+                yawY = HALF_PI, rollX = KORA_WHEEL_TILT, pitchZ = steer * 1.35f,
+            )
+        }
         b(-2.0f, -7.2f, 25.0f, 3.6f, 4.8f, 5.2f, cSeat, tex.stucco, matSeat)
         b(-2.0f, 7.2f, 25.0f, 3.6f, 4.8f, 5.2f, cSeat, tex.stucco, matSeat)
 
@@ -915,7 +948,12 @@ internal object VehicleDrawers {
             b(2.0f, 0f, 15.0f, 16.0f, 4.2f, 4.0f, cDarkSteel, tex.brushedMetal, matDarkSteel)
             c(0.5f, 0f, 19.2f, 0.9f, 5.2f, cChrome, tex.brushedMetal, matChrome, pz = -0.3f)
             b(9.8f, 0f, 18.8f, 4.4f, 4.8f, 22.0f, cBumper, tex.stucco, matPlasticTrim)
-            ops.drawPart(wheel, x, y, ang, 6.8f, -6.4f, 20.6f, 5.2f, 5.2f, 1.1f, cSeat, tex.stucco, matRubber, yawY = HALF_PI, rollX = 0.45f)
+            ops.drawPart(
+                wheel, x, y, ang, BUGGY_WHEEL_F, BUGGY_WHEEL_R, BUGGY_WHEEL_H,
+                BUGGY_WHEEL_RADIUS * 2f, BUGGY_WHEEL_RADIUS * 2f, 1.1f,
+                cSeat, tex.stucco, matRubber,
+                yawY = HALF_PI, rollX = BUGGY_WHEEL_TILT, pitchZ = steer * 1.35f,
+            )
         }
 
         // Full angled tubular gunmetal steel roll cage + painted roof visor + LED light bar

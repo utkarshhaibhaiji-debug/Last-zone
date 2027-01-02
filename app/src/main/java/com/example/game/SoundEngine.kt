@@ -220,7 +220,14 @@ class SoundEngine(context: Context) {
         val id = weaponId.coerceIn(0, 4)
         val isPlayerShot = gain >= 0.85f && pan == 0f
         if (isPlayerShot) {
-            haptic(if (id == 4 || id == 2) 22L else 10L, if (id == 4) 170 else 120)
+            val (ms, amp) = when (id) {
+                0 -> 7L to 65
+                1 -> 6L to 75
+                2 -> 18L to 150
+                3 -> 10L to 105
+                else -> 22L to 180
+            }
+            haptic(ms, amp)
         }
         dispatchPcm(
             pcm = shotBank[id],
@@ -277,12 +284,13 @@ class SoundEngine(context: Context) {
         val g = sfxGain(1.0f)
         if (kill) {
             if (g > 0.01f && bankReady) dispatchPcm(hitKillPcm, g, 0f, priority = PRIORITY_CRITICAL)
-            haptic(40L, 220)
+            haptic(36L, 210)
         } else if (headshot) {
             if (g > 0.01f && bankReady) dispatchPcm(hitHeadPcm, g, 0f, priority = PRIORITY_HIGH)
-            haptic(18L, 180)
+            haptic(22L, 165)
         } else {
             if (g > 0.01f && bankReady) dispatchPcm(hitBodyPcm, g * 0.9f, 0f, priority = PRIORITY_HIGH)
+            haptic(10L, 75)
         }
     }
 
@@ -708,85 +716,89 @@ class SoundEngine(context: Context) {
     }
 
     private fun synthPistolShot(rng: Random): ShortArray {
-        val len = (sampleRate * 0.13f).toInt()
+        val len = (sampleRate * 0.12f).toInt()
         val pcm = ShortArray(len)
-        val aCrack = lpfAlpha(2900.0); val aBody = lpfAlpha(560.0)
+        val aCrack = lpfAlpha(3600.0); val aBody = lpfAlpha(720.0)
         var f1 = 0.0; var f2 = 0.0; var ph = 0.0
         for (i in 0 until len) {
             val t = i.toDouble() / len
             val w = rng.nextFloat() * 2.0 - 1.0
             f1 += aCrack * (w - f1); f2 += aBody * (w - f2)
-            ph += 2.0 * PI * (190.0 * exp(-t * 14.0) + 65.0) / sampleRate
-            val s = f1 * exp(-t * 22.0) * 0.72 + f2 * exp(-t * 12.0) * 0.55 + sin(ph) * exp(-t * 24.0) * 0.35
-            pcm[i] = (s * 0.78 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            ph += 2.0 * PI * (230.0 * exp(-t * 16.0) + 88.0) / sampleRate
+            val snap = if (i < (sampleRate * 0.014f).toInt()) f1 * 0.35 else 0.0
+            val s = f1 * exp(-t * 26.0) * 0.72 + f2 * exp(-t * 14.0) * 0.44 + sin(ph) * exp(-t * 28.0) * 0.32 + snap
+            pcm[i] = (s * 0.74 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
         }
         return pcm
     }
 
     private fun synthSmgShot(rng: Random): ShortArray {
-        val len = (sampleRate * 0.095f).toInt()
+        val len = (sampleRate * 0.088f).toInt()
         val pcm = ShortArray(len)
-        val aCrack = lpfAlpha(3400.0); val aBody = lpfAlpha(820.0)
+        val aCrack = lpfAlpha(4200.0); val aBody = lpfAlpha(980.0)
         var f1 = 0.0; var f2 = 0.0; var ph = 0.0
         for (i in 0 until len) {
             val t = i.toDouble() / len
             val w = rng.nextFloat() * 2.0 - 1.0
             f1 += aCrack * (w - f1); f2 += aBody * (w - f2)
-            ph += 2.0 * PI * (240.0 * exp(-t * 18.0) + 95.0) / sampleRate
-            val bolt = if (i in (sampleRate * 0.035f).toInt()..(sampleRate * 0.048f).toInt()) w * 0.28 else 0.0
-            val s = f1 * exp(-t * 26.0) * 0.70 + f2 * exp(-t * 15.0) * 0.48 + sin(ph) * exp(-t * 28.0) * 0.28 + bolt
-            pcm[i] = (s * 0.72 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            ph += 2.0 * PI * (290.0 * exp(-t * 20.0) + 120.0) / sampleRate
+            val bolt = if (i in (sampleRate * 0.030f).toInt()..(sampleRate * 0.044f).toInt()) w * 0.32 else 0.0
+            val s = f1 * exp(-t * 30.0) * 0.74 + f2 * exp(-t * 18.0) * 0.44 + sin(ph) * exp(-t * 32.0) * 0.28 + bolt
+            pcm[i] = (s * 0.68 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
         }
         return pcm
     }
 
     private fun synthShotgunShot(rng: Random): ShortArray {
-        val len = (sampleRate * 0.36f).toInt()
+        val len = (sampleRate * 0.42f).toInt()
         val pcm = ShortArray(len)
-        val aBlast = lpfAlpha(1250.0); val aSub = lpfAlpha(210.0)
+        val aBlast = lpfAlpha(1150.0); val aSub = lpfAlpha(185.0)
         var f1 = 0.0; var f2 = 0.0; var ph = 0.0
         for (i in 0 until len) {
             val t = i.toDouble() / len
             val w = rng.nextFloat() * 2.0 - 1.0
             f1 += aBlast * (w - f1); f2 += aSub * (w - f2)
-            ph += 2.0 * PI * (120.0 * exp(-t * 9.0) + 38.0) / sampleRate
-            val s = (f1 * exp(-t * 8.5) * 0.92 + f2 * exp(-t * 5.2) * 1.15 + sin(ph) * exp(-t * 10.0) * 0.55)
-            val tail = if (i in (sampleRate * 0.24f).toInt()..(sampleRate * 0.27f).toInt()) f1 * 0.25 else 0.0
-            pcm[i] = ((s + tail) * 0.88 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            ph += 2.0 * PI * (112.0 * exp(-t * 8.5) + 34.0) / sampleRate
+            val s = (f1 * exp(-t * 7.8) * 0.96 + f2 * exp(-t * 4.8) * 1.25 + sin(ph) * exp(-t * 9.5) * 0.62)
+            // Distinct pump-action rack clack near the tail
+            val pump = if (i in (sampleRate * 0.27f).toInt()..(sampleRate * 0.31f).toInt()) f1 * 0.34 else 0.0
+            pcm[i] = ((s + pump) * 0.90 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
         }
         return pcm
     }
 
     private fun synthRifleShot(rng: Random): ShortArray {
-        val len = (sampleRate * 0.19f).toInt()
+        val len = (sampleRate * 0.21f).toInt()
         val pcm = ShortArray(len)
-        val aCrack = lpfAlpha(2600.0); val aPunch = lpfAlpha(420.0)
+        val aCrack = lpfAlpha(2550.0); val aPunch = lpfAlpha(360.0)
         var f1 = 0.0; var f2 = 0.0; var ph = 0.0
         for (i in 0 until len) {
             val t = i.toDouble() / len
             val w = rng.nextFloat() * 2.0 - 1.0
             f1 += aCrack * (w - f1); f2 += aPunch * (w - f2)
-            ph += 2.0 * PI * (165.0 * exp(-t * 12.0) + 52.0) / sampleRate
-            val s = f1 * exp(-t * 15.0) * 0.84 + f2 * exp(-t * 8.5) * 0.78 + sin(ph) * exp(-t * 18.0) * 0.42
-            pcm[i] = (s * 0.82 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            ph += 2.0 * PI * (162.0 * exp(-t * 11.5) + 48.0) / sampleRate
+            val metallic = if (i in (sampleRate * 0.042f).toInt()..(sampleRate * 0.056f).toInt()) f1 * 0.24 else 0.0
+            val s = f1 * exp(-t * 14.0) * 0.88 + f2 * exp(-t * 7.8) * 0.86 + sin(ph) * exp(-t * 16.0) * 0.48 + metallic
+            pcm[i] = (s * 0.84 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
         }
         return pcm
     }
 
     private fun synthSniperShot(rng: Random): ShortArray {
-        val len = (sampleRate * 0.52f).toInt()
+        val len = (sampleRate * 0.62f).toInt()
         val pcm = ShortArray(len)
-        val aCrack = lpfAlpha(3600.0); val aBoom = lpfAlpha(240.0); val aEcho = lpfAlpha(720.0)
+        val aCrack = lpfAlpha(4100.0); val aBoom = lpfAlpha(210.0); val aEcho = lpfAlpha(680.0)
         var f1 = 0.0; var f2 = 0.0; var f3 = 0.0; var ph = 0.0
         for (i in 0 until len) {
             val t = i.toDouble() / len
             val w = rng.nextFloat() * 2.0 - 1.0
             f1 += aCrack * (w - f1); f2 += aBoom * (w - f2); f3 += aEcho * (w - f3)
-            ph += 2.0 * PI * (145.0 * exp(-t * 7.5) + 34.0) / sampleRate
-            val crack = f1 * exp(-t * 28.0) * 1.05
-            val boom = f2 * exp(-t * 5.0) * 1.15 + sin(ph) * exp(-t * 9.0) * 0.62
-            val echo = f3 * exp(-((t - 0.28).coerceAtLeast(0.0)) * 5.5) * (if (t > 0.14) 0.36 else 0.0)
-            pcm[i] = ((crack + boom + echo) * 0.90 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            ph += 2.0 * PI * (138.0 * exp(-t * 6.5) + 30.0) / sampleRate
+            val crack = f1 * exp(-t * 25.0) * 1.15
+            val boom = f2 * exp(-t * 4.5) * 1.25 + sin(ph) * exp(-t * 8.2) * 0.68
+            val echo = f3 * exp(-((t - 0.24).coerceAtLeast(0.0)) * 5.0) * (if (t > 0.12) 0.42 else 0.0)
+            val bolt = if (i in (sampleRate * 0.46f).toInt()..(sampleRate * 0.51f).toInt()) f1 * 0.26 else 0.0
+            pcm[i] = ((crack + boom + echo + bolt) * 0.92 * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
         }
         return pcm
     }

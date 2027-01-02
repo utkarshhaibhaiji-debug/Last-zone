@@ -321,6 +321,10 @@ internal class BoneRig(private val drawFn: MatrixDrawFn) {
         if (top > 0) top--
     }
 
+    fun getCurrentMatrix(out: FloatArray) {
+        System.arraycopy(stack[top], 0, out, 0, 16)
+    }
+
     fun translate(x: Float, y: Float, z: Float) {
         val m = stack[top]
         m[12] += m[0] * x + m[4] * y + m[8] * z

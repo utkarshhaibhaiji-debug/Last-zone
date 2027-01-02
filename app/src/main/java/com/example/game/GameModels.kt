@@ -110,14 +110,15 @@ data class WeaponDef(
     val scopeFov: Float,
     val scopeLabel: String,
     val color: FloatArray,
+    val automatic: Boolean = false,
 )
 
 val WEAPONS: List<WeaponDef> = listOf(
-    WeaponDef(0, "P18C", "P18C Pistol", 16f, 1.8f, 310f, 720f, 490f, 1, 0.028f, 15, 1150f, 0.012f, 42f, "2X", floatArrayOf(0.82f, 0.86f, 0.90f)),
-    WeaponDef(1, "MP5", "MP5 SMG", 13f, 1.7f, 88f, 760f, 430f, 1, 0.075f, 30, 1400f, 0.008f, 36f, "2X", floatArrayOf(0.28f, 0.78f, 1.00f)),
-    WeaponDef(2, "M870", "M870 Shotgun", 14f, 1.5f, 660f, 640f, 290f, 6, 0.220f, 6, 1800f, 0.036f, 46f, "2X", floatArrayOf(1.00f, 0.62f, 0.24f)),
-    WeaponDef(3, "AK-M", "AK-M Rifle", 24f, 2.0f, 135f, 960f, 920f, 1, 0.025f, 30, 1650f, 0.015f, 28f, "4X", floatArrayOf(0.98f, 0.42f, 0.48f)),
-    WeaponDef(4, "AWM", "AWM Sniper", 78f, 2.2f, 1150f, 1480f, 1650f, 1, 0.004f, 5, 2100f, 0.048f, 17f, "8X", floatArrayOf(1.00f, 0.85f, 0.20f)),
+    WeaponDef(0, "P18C", "P18C Pistol", 18f, 1.85f, 240f, 760f, 520f, 1, 0.020f, 15, 1100f, 0.011f, 42f, "2X", floatArrayOf(0.82f, 0.86f, 0.90f), automatic = false),
+    WeaponDef(1, "MP5", "MP5 SMG", 14f, 1.70f, 82f, 780f, 460f, 1, 0.048f, 30, 1380f, 0.008f, 36f, "2X", floatArrayOf(0.28f, 0.78f, 1.00f), automatic = true),
+    WeaponDef(2, "M870", "M870 Shotgun", 16f, 1.50f, 720f, 680f, 300f, 7, 0.145f, 6, 1820f, 0.042f, 46f, "2X", floatArrayOf(1.00f, 0.62f, 0.24f), automatic = false),
+    WeaponDef(3, "AK-M", "AK-M Rifle", 27f, 2.00f, 118f, 1020f, 980f, 1, 0.024f, 30, 1650f, 0.019f, 28f, "4X", floatArrayOf(0.98f, 0.42f, 0.48f), automatic = true),
+    WeaponDef(4, "AWM", "AWM Sniper", 92f, 2.50f, 1250f, 1620f, 1750f, 1, 0.002f, 5, 2150f, 0.058f, 17f, "8X", floatArrayOf(1.00f, 0.85f, 0.20f), automatic = false),
 )
 
 data class HudLayout(
@@ -446,6 +447,27 @@ class Bullet(
     var life: Float,
     val owner: Combatant,
     val sniper: Boolean,
+    val weaponId: Int = 0,
+    var prevX: Float = 0f,
+    var prevY: Float = 0f,
+    var prevZ: Float = z,
+)
+
+class ShellCasing(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var vx: Float,
+    var vy: Float,
+    var vz: Float,
+    var rotX: Float,
+    var rotY: Float,
+    val vRotX: Float,
+    val vRotY: Float,
+    var life: Float,
+    val maxLife: Float,
+    val kind: Int, // 0=brass, 1=red shotgun hull, 2=large sniper brass
+    val groundY: Float,
 )
 
 class Grenade(

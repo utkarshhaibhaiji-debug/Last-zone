@@ -136,7 +136,7 @@ fun CrosshairOverlay(spread: Float, visible: Boolean) {
     if (!visible) return
     Canvas(modifier = Modifier.fillMaxSize().testTag("hud_crosshair")) {
         val cx = size.width * 0.5f
-        val cy = size.height * 0.48f
+        val cy = size.height * 0.50f
         val gap = (8f + spread * 14f) * density
         val len = 11f * density
         val thickness = 2.5f * density
@@ -163,27 +163,74 @@ fun CrosshairOverlay(spread: Float, visible: Boolean) {
 @Composable
 fun HitMarkerOverlay(kind: HitMarkerKind, alpha: Float) {
     if (alpha <= 0.01f || kind == HitMarkerKind.NONE) return
-    val color = when (kind) {
-        HitMarkerKind.KILL -> TacticalRed
-        HitMarkerKind.HEADSHOT -> Gold
-        else -> Color.White
-    }
-    val scale = if (kind == HitMarkerKind.KILL) 1.35f else 1.12f
     Canvas(
         modifier = Modifier
             .fillMaxSize()
             .alpha(alpha)
+            .testTag("hud_hit_marker")
     ) {
         val cx = size.width * 0.5f
-        val cy = size.height * 0.48f
-        val inner = 6f * density * scale
-        val outer = 16f * density * scale
-        val sw = 3f * density
-        rotate(45f, pivot = Offset(cx, cy)) {
-            drawLine(color, Offset(cx, cy - outer), Offset(cx, cy - inner), strokeWidth = sw, cap = StrokeCap.Round)
-            drawLine(color, Offset(cx, cy + inner), Offset(cx, cy + outer), strokeWidth = sw, cap = StrokeCap.Round)
-            drawLine(color, Offset(cx - outer, cy), Offset(cx - inner, cy), strokeWidth = sw, cap = StrokeCap.Round)
-            drawLine(color, Offset(cx + inner, cy), Offset(cx + outer, cy), strokeWidth = sw, cap = StrokeCap.Round)
+        val cy = size.height * 0.50f
+        val shadow = Color(0x88000000)
+        when (kind) {
+            HitMarkerKind.HEADSHOT -> {
+                // Distinct gold/amber double chevron X + diamond ring for headshots
+                val inner = 6.5f * density
+                val outer = 20f * density
+                val sw = 3.6f * density
+                val ringR = 14f * density
+                // Outer diamond frame
+                drawLine(shadow, Offset(cx, cy - ringR), Offset(cx + ringR, cy), strokeWidth = 3.8f * density, cap = StrokeCap.Round)
+                drawLine(shadow, Offset(cx + ringR, cy), Offset(cx, cy + ringR), strokeWidth = 3.8f * density, cap = StrokeCap.Round)
+                drawLine(shadow, Offset(cx, cy + ringR), Offset(cx - ringR, cy), strokeWidth = 3.8f * density, cap = StrokeCap.Round)
+                drawLine(shadow, Offset(cx - ringR, cy), Offset(cx, cy - ringR), strokeWidth = 3.8f * density, cap = StrokeCap.Round)
+                drawLine(Gold, Offset(cx, cy - ringR), Offset(cx + ringR, cy), strokeWidth = 2.0f * density, cap = StrokeCap.Round)
+                drawLine(Gold, Offset(cx + ringR, cy), Offset(cx, cy + ringR), strokeWidth = 2.0f * density, cap = StrokeCap.Round)
+                drawLine(Gold, Offset(cx, cy + ringR), Offset(cx - ringR, cy), strokeWidth = 2.0f * density, cap = StrokeCap.Round)
+                drawLine(Gold, Offset(cx - ringR, cy), Offset(cx, cy - ringR), strokeWidth = 2.0f * density, cap = StrokeCap.Round)
+                // Bold diagonal X with crisp white-gold core
+                rotate(45f, pivot = Offset(cx, cy)) {
+                    drawLine(shadow, Offset(cx, cy - outer), Offset(cx, cy - inner), strokeWidth = sw + 2f * density, cap = StrokeCap.Round)
+                    drawLine(shadow, Offset(cx, cy + inner), Offset(cx, cy + outer), strokeWidth = sw + 2f * density, cap = StrokeCap.Round)
+                    drawLine(shadow, Offset(cx - outer, cy), Offset(cx - inner, cy), strokeWidth = sw + 2f * density, cap = StrokeCap.Round)
+                    drawLine(shadow, Offset(cx + inner, cy), Offset(cx + outer, cy), strokeWidth = sw + 2f * density, cap = StrokeCap.Round)
+                    drawLine(Gold, Offset(cx, cy - outer), Offset(cx, cy - inner), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(Gold, Offset(cx, cy + inner), Offset(cx, cy + outer), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(Gold, Offset(cx - outer, cy), Offset(cx - inner, cy), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(Gold, Offset(cx + inner, cy), Offset(cx + outer, cy), strokeWidth = sw, cap = StrokeCap.Round)
+                }
+            }
+            HitMarkerKind.KILL -> {
+                val inner = 6.5f * density
+                val outer = 23f * density
+                val sw = 4.2f * density
+                rotate(45f, pivot = Offset(cx, cy)) {
+                    drawLine(TacticalRed, Offset(cx, cy - outer), Offset(cx, cy - inner), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(TacticalRed, Offset(cx, cy + inner), Offset(cx, cy + outer), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(TacticalRed, Offset(cx - outer, cy), Offset(cx - inner, cy), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(TacticalRed, Offset(cx + inner, cy), Offset(cx + outer, cy), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(cx, cy - outer * 0.72f), Offset(cx, cy - inner), strokeWidth = 2.0f * density, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(cx, cy + inner), Offset(cx, cy + outer * 0.72f), strokeWidth = 2.0f * density, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(cx - outer * 0.72f, cy), Offset(cx - inner, cy), strokeWidth = 2.0f * density, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(cx + inner, cy), Offset(cx + outer * 0.72f, cy), strokeWidth = 2.0f * density, cap = StrokeCap.Round)
+                }
+            }
+            else -> {
+                // Crisp white diagonal X for normal body hits
+                val inner = 6f * density
+                val outer = 16.5f * density
+                val sw = 2.8f * density
+                rotate(45f, pivot = Offset(cx, cy)) {
+                    drawLine(shadow, Offset(cx, cy - outer), Offset(cx, cy - inner), strokeWidth = sw + 1.8f * density, cap = StrokeCap.Round)
+                    drawLine(shadow, Offset(cx, cy + inner), Offset(cx, cy + outer), strokeWidth = sw + 1.8f * density, cap = StrokeCap.Round)
+                    drawLine(shadow, Offset(cx - outer, cy), Offset(cx - inner, cy), strokeWidth = sw + 1.8f * density, cap = StrokeCap.Round)
+                    drawLine(shadow, Offset(cx + inner, cy), Offset(cx + outer, cy), strokeWidth = sw + 1.8f * density, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(cx, cy - outer), Offset(cx, cy - inner), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(cx, cy + inner), Offset(cx, cy + outer), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(cx - outer, cy), Offset(cx - inner, cy), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(Color.White, Offset(cx + inner, cy), Offset(cx + outer, cy), strokeWidth = sw, cap = StrokeCap.Round)
+                }
+            }
         }
     }
 }
@@ -197,7 +244,7 @@ fun HurtArcOverlay(alpha: Float, angleDeg: Float) {
             .alpha(alpha)
     ) {
         val cx = size.width * 0.5f
-        val cy = size.height * 0.48f
+        val cy = size.height * 0.50f
         val rad = 68f * density
         rotate(angleDeg, pivot = Offset(cx, cy)) {
             drawArc(

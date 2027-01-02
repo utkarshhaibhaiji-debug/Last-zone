@@ -85,6 +85,24 @@ internal class GlbModel(
     val animations: List<GlbAnimation>,
     val rightHandNodeIndex: Int,
     val hipsNodeIndex: Int,
+    val spineNodeIndex: Int = -1,
+    val spine1NodeIndex: Int = -1,
+    val spine2NodeIndex: Int = -1,
+    val neckNodeIndex: Int = -1,
+    val headNodeIndex: Int = -1,
+    val leftShoulderNodeIndex: Int = -1,
+    val leftArmNodeIndex: Int = -1,
+    val leftForeArmNodeIndex: Int = -1,
+    val leftHandNodeIndex: Int = -1,
+    val rightShoulderNodeIndex: Int = -1,
+    val rightArmNodeIndex: Int = -1,
+    val rightForeArmNodeIndex: Int = -1,
+    val leftUpLegNodeIndex: Int = -1,
+    val leftLegNodeIndex: Int = -1,
+    val leftFootNodeIndex: Int = -1,
+    val rightUpLegNodeIndex: Int = -1,
+    val rightLegNodeIndex: Int = -1,
+    val rightFootNodeIndex: Int = -1,
     val startWalkingAnimIndex: Int,
     val idleAnimIndex: Int,
     val walkAnimIndex: Int,
@@ -93,6 +111,30 @@ internal class GlbModel(
     val bindHeight: Float,
     val scaleToGame: Float,
 )
+
+internal enum class GlbPoseMode {
+    ON_FOOT,
+    VEHICLE,
+    SKYDIVING,
+    PARACHUTE,
+    DEAD,
+}
+
+/**
+ * Target pose and limb IK goals in GLB model space (origin at seated hips,
+ * +X = character left, +Y = up, +Z = character forward, meters).
+ */
+internal class GlbVehiclePoseSpec {
+    var handLX: Float = 0f; var handLY: Float = 0f; var handLZ: Float = 0f
+    var handRX: Float = 0f; var handRY: Float = 0f; var handRZ: Float = 0f
+    var footLX: Float = 0f; var footLY: Float = 0f; var footLZ: Float = 0f
+    var footRX: Float = 0f; var footRY: Float = 0f; var footRZ: Float = 0f
+    var torsoPitch: Float = 0f // +forward lean (around +X)
+    var torsoRoll: Float = 0f  // +lean right (around +Z)
+    var torsoYaw: Float = 0f   // +turn left (around +Y)
+    var headYaw: Float = 0f    // +turn left (around +Y)
+    var clavicleReach: Float = 0.0f // subtle forward shoulder reach (0..1)
+}
 
 /**
  * Pure Kotlin binary glTF 2.0 (.glb) parser supporting skeletal rigs, inverse bind matrices,
@@ -489,10 +531,28 @@ internal object GlbParser {
             }
         }
 
-        // Resolve Mixamo RightHand attachment bone and Hips root-motion bone
+        // Resolve Mixamo rig bones for animation blending, weapon attachment, and limb IK
         val rightHandIdx = findNodeIndex(nodes, listOf("mixamorig_RightHand", "mixamorig:RightHand"), containsFallback = "righthand")
         val hipsIdx = findNodeIndex(nodes, listOf("mixamorig_Hips", "mixamorig:Hips"), containsFallback = "hips")
             .let { if (it >= 0) it else skins.firstOrNull()?.joints?.firstOrNull() ?: -1 }
+        val spineIdx = findNodeIndex(nodes, listOf("mixamorig_Spine", "mixamorig:Spine"), containsFallback = "spine")
+        val spine1Idx = findNodeIndex(nodes, listOf("mixamorig_Spine1", "mixamorig:Spine1"), containsFallback = "spine1")
+        val spine2Idx = findNodeIndex(nodes, listOf("mixamorig_Spine2", "mixamorig:Spine2"), containsFallback = "spine2")
+        val neckIdx = findNodeIndex(nodes, listOf("mixamorig_Neck", "mixamorig:Neck"), containsFallback = "neck")
+        val headIdx = findNodeIndex(nodes, listOf("mixamorig_Head", "mixamorig:Head"), containsFallback = "head")
+        val lShoulderIdx = findNodeIndex(nodes, listOf("mixamorig_LeftShoulder", "mixamorig:LeftShoulder"), containsFallback = "leftshoulder")
+        val lArmIdx = findNodeIndex(nodes, listOf("mixamorig_LeftArm", "mixamorig:LeftArm"), containsFallback = "leftarm")
+        val lForeArmIdx = findNodeIndex(nodes, listOf("mixamorig_LeftForeArm", "mixamorig:LeftForeArm"), containsFallback = "leftforearm")
+        val lHandIdx = findNodeIndex(nodes, listOf("mixamorig_LeftHand", "mixamorig:LeftHand"), containsFallback = "lefthand")
+        val rShoulderIdx = findNodeIndex(nodes, listOf("mixamorig_RightShoulder", "mixamorig:RightShoulder"), containsFallback = "rightshoulder")
+        val rArmIdx = findNodeIndex(nodes, listOf("mixamorig_RightArm", "mixamorig:RightArm"), containsFallback = "rightarm")
+        val rForeArmIdx = findNodeIndex(nodes, listOf("mixamorig_RightForeArm", "mixamorig:RightForeArm"), containsFallback = "rightforearm")
+        val lUpLegIdx = findNodeIndex(nodes, listOf("mixamorig_LeftUpLeg", "mixamorig:LeftUpLeg"), containsFallback = "leftupleg")
+        val lLegIdx = findNodeIndex(nodes, listOf("mixamorig_LeftLeg", "mixamorig:LeftLeg"), containsFallback = "leftleg")
+        val lFootIdx = findNodeIndex(nodes, listOf("mixamorig_LeftFoot", "mixamorig:LeftFoot"), containsFallback = "leftfoot")
+        val rUpLegIdx = findNodeIndex(nodes, listOf("mixamorig_RightUpLeg", "mixamorig:RightUpLeg"), containsFallback = "rightupleg")
+        val rLegIdx = findNodeIndex(nodes, listOf("mixamorig_RightLeg", "mixamorig:RightLeg"), containsFallback = "rightleg")
+        val rFootIdx = findNodeIndex(nodes, listOf("mixamorig_RightFoot", "mixamorig:RightFoot"), containsFallback = "rightfoot")
 
         // Resolve key animation clips ("StartWalking" exact priority)
         val startWalkingIdx = findAnimIndex(animations, listOf("StartWalking"), containsFallback = "startwalk")
@@ -573,6 +633,24 @@ internal object GlbParser {
             animations = animations,
             rightHandNodeIndex = rightHandIdx,
             hipsNodeIndex = hipsIdx,
+            spineNodeIndex = spineIdx,
+            spine1NodeIndex = spine1Idx,
+            spine2NodeIndex = spine2Idx,
+            neckNodeIndex = neckIdx,
+            headNodeIndex = headIdx,
+            leftShoulderNodeIndex = lShoulderIdx,
+            leftArmNodeIndex = lArmIdx,
+            leftForeArmNodeIndex = lForeArmIdx,
+            leftHandNodeIndex = lHandIdx,
+            rightShoulderNodeIndex = rShoulderIdx,
+            rightArmNodeIndex = rArmIdx,
+            rightForeArmNodeIndex = rForeArmIdx,
+            leftUpLegNodeIndex = lUpLegIdx,
+            leftLegNodeIndex = lLegIdx,
+            leftFootNodeIndex = lFootIdx,
+            rightUpLegNodeIndex = rUpLegIdx,
+            rightLegNodeIndex = rLegIdx,
+            rightFootNodeIndex = rFootIdx,
             startWalkingAnimIndex = startWalkingIdx,
             idleAnimIndex = idleIdx,
             walkAnimIndex = walkIdx,
@@ -682,9 +760,57 @@ internal class GlbAnimator(val model: GlbModel) {
     private var prevAnimTime = 0f
     private var blendWeight = 1f // 1.0 = fully activeAnimIndex
 
+    // Procedural animation phase & smooth state weights (fills in missing clips when GLB only has StartWalking)
+    var animTime = 0f
+        private set
+    var stridePhase = 0f
+        private set
+    var idleWeight = 1f
+        private set
+    var walkWeight = 0f
+        private set
+    var runWeight = 0f
+        private set
+    var startWalkWeight = 0f
+        private set
+    var sitWeight = 0f
+        private set
+    var currentPoseMode: GlbPoseMode = GlbPoseMode.ON_FOOT
+        private set
+    private var curCrouchBlend = 0f
+    private var curDiveBlend = 0f
+    private var curRecoil = 0f
+    private var curAimPitch = 0f
+    private var curReloading = false
+    private var curReloadProgress = 0f
+    private var curWeaponId = 0
+    private var curDeathAnim = 0f
+    private var startWalkDone = false
+    private var activeVehicleSpec: GlbVehiclePoseSpec? = null
+
     // Hips bind XZ so root motion is strictly suppressed on horizontal plane
     private val hipsBindX = if (model.hipsNodeIndex >= 0) model.nodes[model.hipsNodeIndex].baseT[0] else 0f
+    private val hipsBindY = if (model.hipsNodeIndex >= 0) model.nodes[model.hipsNodeIndex].baseT[1] else 0f
     private val hipsBindZ = if (model.hipsNodeIndex >= 0) model.nodes[model.hipsNodeIndex].baseT[2] else 0f
+
+    // Reusable scratch arrays for zero-allocation model-space IK & rotation layering
+    private val tmpQDelta = FloatArray(4)
+    private val tmpQWorld = FloatArray(4)
+    private val tmpQParent = FloatArray(4)
+    private val tmpQInvParent = FloatArray(4)
+    private val tmpQNewLocal = FloatArray(4)
+    private val tmpLocalMat = FloatArray(16)
+    private val tmpVecA = FloatArray(3)
+    private val tmpVecB = FloatArray(3)
+    private val tmpVecC = FloatArray(3)
+    private val tmpJoint = FloatArray(3)
+
+    private val hasFullProceduralRig =
+        model.spineNodeIndex >= 0 &&
+            model.leftArmNodeIndex >= 0 && model.leftForeArmNodeIndex >= 0 && model.leftHandNodeIndex >= 0 &&
+            model.rightArmNodeIndex >= 0 && model.rightForeArmNodeIndex >= 0 && model.rightHandNodeIndex >= 0 &&
+            model.leftUpLegNodeIndex >= 0 && model.leftLegNodeIndex >= 0 && model.leftFootNodeIndex >= 0 &&
+            model.rightUpLegNodeIndex >= 0 && model.rightLegNodeIndex >= 0 && model.rightFootNodeIndex >= 0
 
     init {
         evaluatePose()
@@ -706,67 +832,166 @@ internal class GlbAnimator(val model: GlbModel) {
     }
 
     fun update(isMoving: Boolean, isRunning: Boolean, dt: Float) {
+        val approxSpeed = when {
+            !isMoving -> 0f
+            isRunning -> 182f
+            else -> 128f
+        }
+        updatePose(
+            isMoving = isMoving,
+            isRunning = isRunning,
+            moveSpeedUnitsPerSec = approxSpeed,
+            crouch = false,
+            recoil = 0f,
+            poseMode = GlbPoseMode.ON_FOOT,
+            diveBlend = 0f,
+            deathAnim = 0f,
+            vehicleSpec = null,
+            dt = dt,
+        )
+    }
+
+    fun updatePose(
+        isMoving: Boolean,
+        isRunning: Boolean,
+        moveSpeedUnitsPerSec: Float,
+        crouch: Boolean,
+        recoil: Float,
+        poseMode: GlbPoseMode,
+        diveBlend: Float,
+        deathAnim: Float,
+        vehicleSpec: GlbVehiclePoseSpec?,
+        dt: Float,
+        aimPitch: Float = 0f,
+        isReloading: Boolean = false,
+        reloadProgress: Float = 0f,
+        weaponId: Int = 0,
+    ) {
         val safeDt = dt.coerceIn(0f, 0.1f)
-        if (model.animations.isEmpty()) {
-            wasMoving = isMoving
-            evaluatePose()
-            return
+        animTime += safeDt
+        currentPoseMode = poseMode
+        activeVehicleSpec = vehicleSpec
+        curDiveBlend = diveBlend.coerceIn(0f, 1f)
+        curRecoil = recoil.coerceIn(0f, 1f)
+        curAimPitch = aimPitch.coerceIn(-0.85f, 0.85f)
+        curReloading = isReloading
+        curReloadProgress = reloadProgress.coerceIn(0f, 1f)
+        curWeaponId = weaponId
+        curDeathAnim = deathAnim.coerceIn(0f, 1f)
+        val onFoot = poseMode == GlbPoseMode.ON_FOOT
+        val effectiveMoving = onFoot && isMoving
+        val targetCrouch = if (onFoot && crouch) 1f else 0f
+        curCrouchBlend += (targetCrouch - curCrouchBlend) * min(1f, 10f * safeDt)
+
+        // Smooth blend weights for Idle / Walk / Run / Sit
+        val targetSit = if (poseMode == GlbPoseMode.VEHICLE) 1f else 0f
+        sitWeight += (targetSit - sitWeight) * min(1f, 14f * safeDt)
+
+        // Stride-matched phase advance (prevents foot sliding at crouch, walk, and sprint speeds)
+        val spd = moveSpeedUnitsPerSec.coerceAtLeast(0f)
+        val speedRunBlend = when {
+            !effectiveMoving -> 0f
+            isRunning -> 1f
+            else -> ((spd - 135f) / 45f).coerceIn(0f, 1f)
+        }
+        val targetIdle = if (onFoot && !effectiveMoving) 1f else 0f
+        val targetRun = if (effectiveMoving) speedRunBlend else 0f
+        val targetWalk = if (effectiveMoving) 1f - speedRunBlend else 0f
+
+        idleWeight += (targetIdle - idleWeight) * min(1f, 9f * safeDt)
+        walkWeight += (targetWalk - walkWeight) * min(1f, 9f * safeDt)
+        runWeight += (targetRun - runWeight) * min(1f, 9f * safeDt)
+
+        if (effectiveMoving) {
+            // Effective 2-step cycle distances in game units (25 u = 1 m) matched to character.glb leg length
+            val crouchFactor = 1f - 0.22f * curCrouchBlend
+            val cycleDistUnits = (56f + (66f - 56f) * speedRunBlend) * crouchFactor
+            val speedForCycle = if (spd > 6f) spd else (if (isRunning) 182f else 128f)
+            stridePhase = (stridePhase + (speedForCycle / cycleDistUnits) * (Math.PI.toFloat() * 2f) * safeDt) %
+                (Math.PI.toFloat() * 200f)
         }
 
-        // Exact transition trigger: play "StartWalking" when the player begins moving
-        if (isMoving && !wasMoving) {
-            val startIdx = when {
-                model.startWalkingAnimIndex >= 0 -> model.startWalkingAnimIndex
-                model.walkAnimIndex >= 0 -> model.walkAnimIndex
-                model.runAnimIndex >= 0 -> model.runAnimIndex
-                else -> 0
+        if (model.animations.isNotEmpty()) {
+            // Play "StartWalking" ONCE when beginning to move from standstill (never loop StartWalking!)
+            if (effectiveMoving && !wasMoving) {
+                startWalkDone = false
+                val startIdx = when {
+                    model.startWalkingAnimIndex >= 0 -> model.startWalkingAnimIndex
+                    model.walkAnimIndex >= 0 -> model.walkAnimIndex
+                    model.runAnimIndex >= 0 -> model.runAnimIndex
+                    else -> 0
+                }
+                switchClip(startIdx, restart = true, blendDuration = 0.14f)
+            } else if (!effectiveMoving && wasMoving) {
+                startWalkDone = true
+                if (model.idleAnimIndex >= 0) {
+                    switchClip(model.idleAnimIndex, restart = true, blendDuration = 0.20f)
+                } else {
+                    isPlayingStartWalking = false
+                    prevAnimIndex = -1
+                    blendWeight = 1f
+                }
             }
-            switchClip(startIdx, restart = true, blendDuration = 0.12f)
-        } else if (!isMoving && wasMoving) {
-            if (model.idleAnimIndex >= 0) {
-                switchClip(model.idleAnimIndex, restart = true, blendDuration = 0.20f)
-            } else if (model.startWalkingAnimIndex >= 0) {
-                // Hold frame 0 of StartWalking cleanly when no separate Idle clip exists
-                activeAnimIndex = model.startWalkingAnimIndex
-                activeAnimTime = 0f
-                isPlayingStartWalking = false
-                prevAnimIndex = -1
-                blendWeight = 1f
-            }
-        }
-        wasMoving = isMoving
+            wasMoving = effectiveMoving
 
-        if (activeAnimIndex >= 0) {
-            val anim = model.animations[activeAnimIndex]
-            if (isMoving) {
-                activeAnimTime += safeDt
-                if (activeAnimIndex == model.startWalkingAnimIndex) {
-                    if (activeAnimTime >= anim.duration) {
-                        val loopNext = when {
-                            isRunning && model.runAnimIndex >= 0 -> model.runAnimIndex
-                            model.walkAnimIndex >= 0 -> model.walkAnimIndex
-                            else -> model.startWalkingAnimIndex
-                        }
-                        if (loopNext != activeAnimIndex) {
-                            switchClip(loopNext, restart = true, blendDuration = 0.18f)
+            if (activeAnimIndex >= 0) {
+                val anim = model.animations[activeAnimIndex]
+                if (effectiveMoving) {
+                    if (activeAnimIndex == model.startWalkingAnimIndex) {
+                        if (!startWalkDone) {
+                            // Scale StartWalking playback rate to match actual ground speed
+                            val rate = if (spd > 10f) (spd / 96f).coerceIn(0.65f, 2.5f) else 1f
+                            activeAnimTime += safeDt * rate
+                            // Cross-fade into steady Walk/Run before the clip hits its end — NEVER loop StartWalking
+                            if (activeAnimTime >= anim.duration) {
+                                activeAnimTime = anim.duration
+                                startWalkDone = true
+                                isPlayingStartWalking = false
+                                val loopNext = when {
+                                    isRunning && model.runAnimIndex >= 0 -> model.runAnimIndex
+                                    model.walkAnimIndex >= 0 -> model.walkAnimIndex
+                                    else -> -1
+                                }
+                                if (loopNext >= 0) {
+                                    switchClip(loopNext, restart = true, blendDuration = 0.18f)
+                                }
+                            } else {
+                                // Smoothly fade StartWalking out during its final 35% into procedural Walk/Run
+                                val fadeOutStart = anim.duration * 0.65f
+                                val outT = if (activeAnimTime > fadeOutStart) {
+                                    1f - ((activeAnimTime - fadeOutStart) / (anim.duration - fadeOutStart)).coerceIn(0f, 1f)
+                                } else 1f
+                                // If sprinting hard, blend quickly into Run
+                                val runSuppress = 1f - speedRunBlend * 0.85f
+                                val targetSw = (outT * runSuppress).coerceIn(0f, 1f)
+                                startWalkWeight += (targetSw - startWalkWeight) * min(1f, 10f * safeDt)
+                            }
                         } else {
-                            activeAnimTime %= anim.duration
+                            startWalkWeight += (0f - startWalkWeight) * min(1f, 10f * safeDt)
                         }
+                    } else {
+                        if (isRunning && model.runAnimIndex >= 0 && activeAnimIndex != model.runAnimIndex) {
+                            switchClip(model.runAnimIndex, restart = true, blendDuration = 0.18f)
+                        } else if (!isRunning && model.walkAnimIndex >= 0 && activeAnimIndex != model.walkAnimIndex) {
+                            switchClip(model.walkAnimIndex, restart = true, blendDuration = 0.18f)
+                        }
+                        val rate = if (spd > 10f) (spd / (if (activeAnimIndex == model.runAnimIndex) 182f else 128f)).coerceIn(0.45f, 2.2f) else 1f
+                        activeAnimTime = (activeAnimTime + safeDt * rate) % anim.duration
+                        startWalkWeight += (0f - startWalkWeight) * min(1f, 10f * safeDt)
                     }
                 } else {
-                    if (isRunning && model.runAnimIndex >= 0 && activeAnimIndex != model.runAnimIndex) {
-                        switchClip(model.runAnimIndex, restart = true, blendDuration = 0.18f)
-                    } else if (!isRunning && model.walkAnimIndex >= 0 && activeAnimIndex != model.walkAnimIndex) {
-                        switchClip(model.walkAnimIndex, restart = true, blendDuration = 0.18f)
+                    startWalkWeight += (0f - startWalkWeight) * min(1f, 10f * safeDt)
+                    if (activeAnimIndex == model.idleAnimIndex && onFoot) {
+                        activeAnimTime = (activeAnimTime + safeDt) % anim.duration
+                    } else if (activeAnimIndex == model.startWalkingAnimIndex) {
+                        activeAnimTime = 0f
+                        isPlayingStartWalking = false
                     }
-                    activeAnimTime %= anim.duration
                 }
-            } else if (activeAnimIndex == model.idleAnimIndex) {
-                activeAnimTime = (activeAnimTime + safeDt) % anim.duration
-            } else {
-                // No idle clip in GLB: hold frame 0 so character stands ready instead of walking in place
-                activeAnimTime = 0f
             }
+        } else {
+            wasMoving = effectiveMoving
+            startWalkWeight = 0f
         }
 
         if (blendWeight < 1f) {
@@ -785,22 +1010,75 @@ internal class GlbAnimator(val model: GlbModel) {
             localS[i][0] = n.baseS[0]; localS[i][1] = n.baseS[1]; localS[i][2] = n.baseS[2]
         }
 
-        if (prevAnimIndex in model.animations.indices && blendWeight < 1f) {
-            applyAnimation(model.animations[prevAnimIndex], prevAnimTime, weight = 1f)
-        }
-        if (activeAnimIndex in model.animations.indices) {
-            val w = if (prevAnimIndex in model.animations.indices) blendWeight else 1f
-            applyAnimation(model.animations[activeAnimIndex], activeAnimTime, weight = w)
+        when (currentPoseMode) {
+            GlbPoseMode.ON_FOOT -> {
+                val hasNativeIdle = model.idleAnimIndex >= 0
+                val hasNativeWalk = model.walkAnimIndex >= 0
+                val hasNativeRun = model.runAnimIndex >= 0
+
+                if (hasNativeIdle && hasNativeWalk && hasNativeRun) {
+                    if (prevAnimIndex in model.animations.indices && blendWeight < 1f) {
+                        applyAnimation(model.animations[prevAnimIndex], prevAnimTime, weight = 1f)
+                    }
+                    if (activeAnimIndex in model.animations.indices) {
+                        val w = if (prevAnimIndex in model.animations.indices) blendWeight else 1f
+                        applyAnimation(model.animations[activeAnimIndex], activeAnimTime, weight = w)
+                    }
+                } else {
+                    // Use StartWalking frame 0 as natural standing base when present (avoids T-pose)
+                    if (model.startWalkingAnimIndex in model.animations.indices) {
+                        applyAnimation(model.animations[model.startWalkingAnimIndex], 0f, weight = 1f)
+                    }
+                    // Blend in one-shot StartWalking transition when moving starts
+                    if (activeAnimIndex == model.startWalkingAnimIndex && !startWalkDone && startWalkWeight > 0.01f) {
+                        applyAnimation(model.animations[activeAnimIndex], activeAnimTime, weight = startWalkWeight.coerceIn(0f, 1f))
+                    } else if (hasNativeIdle && activeAnimIndex == model.idleAnimIndex) {
+                        applyAnimation(model.animations[activeAnimIndex], activeAnimTime, weight = 1f)
+                    }
+                }
+            }
+            GlbPoseMode.VEHICLE, GlbPoseMode.SKYDIVING, GlbPoseMode.PARACHUTE, GlbPoseMode.DEAD -> {
+                // Start cleanly from relaxed standing reference pose (frame 0 of StartWalking if available)
+                if (model.startWalkingAnimIndex in model.animations.indices) {
+                    applyAnimation(model.animations[model.startWalkingAnimIndex], 0f, weight = 1f)
+                }
+            }
         }
 
-        // Suppress horizontal XZ root motion on the hips/root node so game code owns world position
+        // Suppress horizontal XZ root motion on the hips node so game code owns world position
         val hips = model.hipsNodeIndex
         if (hips in 0 until nodeCount) {
             localT[hips][0] = hipsBindX
             localT[hips][2] = hipsBindZ
+            if (currentPoseMode == GlbPoseMode.VEHICLE) {
+                // Anchor hips bone strictly at local (0, 0, 0) so the character sits at exact seat coordinates
+                localT[hips][0] = 0f
+                localT[hips][1] = 0f
+                localT[hips][2] = 0f
+            } else if (currentPoseMode == GlbPoseMode.ON_FOOT) {
+                // Keep vertical bounce from StartWalking when playing, plus procedural walk/run/crouch bounce
+                val s = stridePhase
+                val procWeight = (1f - startWalkWeight).coerceIn(0f, 1f)
+                val walkBob = (abs(sin(s)) * 2.8f - 1.4f) * walkWeight * procWeight
+                val runBob = (abs(sin(s)) * 5.6f - 2.2f) * runWeight * procWeight
+                val idleBob = sin(animTime * 2.1f) * 0.6f * idleWeight * procWeight
+                val crouchDrop = curCrouchBlend * 18.0f
+                localT[hips][1] = localT[hips][1] + (walkBob + runBob + idleBob - crouchDrop)
+            }
         }
 
         GlbMath.evalHierarchy(model.nodes, model.rootNodes, localT, localR, localS, globalMats)
+
+        // Apply crisp model-space procedural animation & IK layers
+        if (hasFullProceduralRig) {
+            when (currentPoseMode) {
+                GlbPoseMode.ON_FOOT -> applyOnFootProceduralLayer()
+                GlbPoseMode.VEHICLE -> applyVehicleSitLayer(activeVehicleSpec)
+                GlbPoseMode.SKYDIVING -> applySkydiveLayer()
+                GlbPoseMode.PARACHUTE -> applyParachuteLayer()
+                GlbPoseMode.DEAD -> applyDeadLayer()
+            }
+        }
 
         // Build skin joint palette: jointMat[j] = globalMat[jointNode] * inverseBindMatrix[j]
         for (sIdx in model.skins.indices) {
@@ -815,6 +1093,379 @@ internal class GlbAnimator(val model: GlbModel) {
                 }
             }
         }
+    }
+
+    private fun updateSubtree(nodeIdx: Int) {
+        val parent = model.nodes[nodeIdx].parent
+        GlbMath.trsToMat4(localT[nodeIdx], localR[nodeIdx], localS[nodeIdx], tmpLocalMat)
+        if (parent in 0 until nodeCount) {
+            GlbMath.mulMat4(globalMats[parent], 0, tmpLocalMat, 0, globalMats[nodeIdx], 0)
+        } else {
+            System.arraycopy(tmpLocalMat, 0, globalMats[nodeIdx], 0, 16)
+        }
+        for (c in model.nodes[nodeIdx].children) {
+            if (c in 0 until nodeCount) updateSubtree(c)
+        }
+    }
+
+    /**
+     * Rotates [boneIdx] by [angleRad] around a model-space axis (ax, ay, az),
+     * automatically converting into the bone's local frame regardless of Mixamo rest roll.
+     */
+    private fun rotateBoneModelAxis(boneIdx: Int, ax: Float, ay: Float, az: Float, angleRad: Float) {
+        if (boneIdx !in 0 until nodeCount || abs(angleRad) < 1e-5f) return
+        val half = angleRad * 0.5f
+        val sh = sin(half)
+        tmpQDelta[0] = ax * sh
+        tmpQDelta[1] = ay * sh
+        tmpQDelta[2] = az * sh
+        tmpQDelta[3] = cos(half)
+        applyModelDeltaQuat(boneIdx, tmpQDelta)
+    }
+
+    private fun applyModelDeltaQuat(boneIdx: Int, qDelta: FloatArray) {
+        val parent = model.nodes[boneIdx].parent
+        GlbMath.mat4ToQuat(globalMats[boneIdx], tmpQWorld)
+        GlbMath.mulQuat(qDelta, tmpQWorld, tmpQNewLocal) // newWorldQ
+        if (parent in 0 until nodeCount) {
+            GlbMath.mat4ToQuat(globalMats[parent], tmpQParent)
+            GlbMath.conjQuat(tmpQParent, tmpQInvParent)
+            GlbMath.mulQuat(tmpQInvParent, tmpQNewLocal, localR[boneIdx])
+        } else {
+            localR[boneIdx][0] = tmpQNewLocal[0]
+            localR[boneIdx][1] = tmpQNewLocal[1]
+            localR[boneIdx][2] = tmpQNewLocal[2]
+            localR[boneIdx][3] = tmpQNewLocal[3]
+        }
+        GlbMath.normalizeQuat(localR[boneIdx], 0)
+        updateSubtree(boneIdx)
+    }
+
+    /** Aims the segment boneIdx -> childIdx along target direction (dx, dy, dz) in model space. */
+    private fun aimBoneModelDir(boneIdx: Int, childIdx: Int, dx: Float, dy: Float, dz: Float) {
+        if (boneIdx !in 0 until nodeCount || childIdx !in 0 until nodeCount) return
+        val m0 = globalMats[boneIdx]
+        val m1 = globalMats[childIdx]
+        val cx = m1[12] - m0[12]; val cy = m1[13] - m0[13]; val cz = m1[14] - m0[14]
+        val cl = sqrt(cx * cx + cy * cy + cz * cz)
+        val tl = sqrt(dx * dx + dy * dy + dz * dz)
+        if (cl < 1e-5f || tl < 1e-5f) return
+        GlbMath.quatFromTo(cx / cl, cy / cl, cz / cl, dx / tl, dy / tl, dz / tl, tmpQDelta)
+        applyModelDeltaQuat(boneIdx, tmpQDelta)
+    }
+
+    /** Exact model-space 2-bone analytical IK for limbs (arm/forearm/hand or upleg/leg/foot). */
+    private fun solveTwoBoneIkModel(
+        rootIdx: Int,
+        midIdx: Int,
+        endIdx: Int,
+        tgtX: Float, tgtY: Float, tgtZ: Float,
+        poleX: Float, poleY: Float, poleZ: Float,
+    ) {
+        if (rootIdx !in 0 until nodeCount || midIdx !in 0 until nodeCount || endIdx !in 0 until nodeCount) return
+        val rM = globalMats[rootIdx]
+        val mM = globalMats[midIdx]
+        val eM = globalMats[endIdx]
+        val rx = rM[12]; val ry = rM[13]; val rz = rM[14]
+        val mx = mM[12]; val my = mM[13]; val mz = mM[14]
+        val ex = eM[12]; val ey = eM[13]; val ez = eM[14]
+
+        val l1 = sqrt((mx - rx) * (mx - rx) + (my - ry) * (my - ry) + (mz - rz) * (mz - rz)).coerceAtLeast(1e-4f)
+        val l2 = sqrt((ex - mx) * (ex - mx) + (ey - my) * (ey - my) + (ez - mz) * (ez - mz)).coerceAtLeast(1e-4f)
+
+        val vx = tgtX - rx; val vy = tgtY - ry; val vz = tgtZ - rz
+        val rawD = sqrt(vx * vx + vy * vy + vz * vz)
+        val maxD = (l1 + l2) * 0.995f
+        val minD = abs(l1 - l2) + 0.01f
+        val d = rawD.coerceIn(minD, maxD)
+        val invD = if (rawD > 1e-5f) 1f / rawD else 1f
+        val ux = vx * invD; val uy = vy * invD; val uz = vz * invD
+
+        val a = (l1 * l1 - l2 * l2 + d * d) / (2f * d)
+        val h = sqrt((l1 * l1 - a * a).coerceAtLeast(0f))
+
+        val dot = poleX * ux + poleY * uy + poleZ * uz
+        var px = poleX - dot * ux
+        var py = poleY - dot * uy
+        var pz = poleZ - dot * uz
+        val pLen = sqrt(px * px + py * py + pz * pz)
+        if (pLen > 1e-5f) {
+            px /= pLen; py /= pLen; pz /= pLen
+        } else {
+            px = 0f; py = 0f; pz = 1f
+        }
+        tmpJoint[0] = rx + ux * a + px * h
+        tmpJoint[1] = ry + uy * a + py * h
+        tmpJoint[2] = rz + uz * a + pz * h
+
+        aimBoneModelDir(rootIdx, midIdx, tmpJoint[0] - rx, tmpJoint[1] - ry, tmpJoint[2] - rz)
+        // Re-read mid position after rotating root
+        val mAfter = globalMats[midIdx]
+        aimBoneModelDir(midIdx, endIdx, tgtX - mAfter[12], tgtY - mAfter[13], tgtZ - mAfter[14])
+    }
+
+    private fun applyOnFootProceduralLayer() {
+        // Blend out procedural locomotion smoothly during the one-shot StartWalking intro
+        val procBlend = if (currentPoseMode == GlbPoseMode.ON_FOOT && !startWalkDone && activeAnimIndex == model.startWalkingAnimIndex) {
+            (1f - startWalkWeight).coerceIn(0f, 1f)
+        } else 1f
+        if (procBlend <= 0.01f) return
+
+        val s = stridePhase
+        val breath = sin(animTime * 2.1f)
+        val idleSway = sin(animTime * 1.15f)
+        val idleW = idleWeight * procBlend
+        val walkW = walkWeight * procBlend
+        val runW = runWeight * procBlend
+        val crouchW = curCrouchBlend
+
+        // Spine lean, breathing, twist + aim pitch tracking & shooting kickback
+        val aim = curAimPitch
+        val heavyMult = if (curWeaponId == 4 || curWeaponId == 2) 1.35f else 1.0f
+        val spineRecoilBack = -curRecoil * 0.085f * heavyMult
+        val spineForward = (0.02f * idleW + 0.07f * walkW + 0.18f * runW + 0.24f * crouchW) +
+            breath * 0.015f * idleW - aim * 0.48f + spineRecoilBack
+        val spineTwist = (sin(s) * 0.07f * walkW + sin(s) * 0.12f * runW)
+        val spineRoll = (idleSway * 0.014f * idleW + cos(s) * 0.020f * walkW) +
+            (if (curReloading) sin(curReloadProgress * 3.1415927f) * 0.06f else 0f)
+        rotateBoneModelAxis(model.spineNodeIndex, 1f, 0f, 0f, spineForward * 0.55f)
+        rotateBoneModelAxis(model.spine1NodeIndex, 1f, 0f, 0f, spineForward * 0.45f)
+        rotateBoneModelAxis(model.spine2NodeIndex, 0f, 1f, 0f, spineTwist)
+        rotateBoneModelAxis(model.spineNodeIndex, 0f, 0f, 1f, spineRoll)
+        // Track vertical aim smoothly with neck & head (counter-canceling base locomotion lean)
+        val headPitchNet = -((0.02f * idleW + 0.07f * walkW + 0.18f * runW + 0.24f * crouchW) * 0.65f) - aim * 0.42f
+        rotateBoneModelAxis(model.neckNodeIndex, 1f, 0f, 0f, headPitchNet)
+        rotateBoneModelAxis(model.headNodeIndex, 0f, 1f, 0f, -spineTwist * 0.55f + sin(animTime * 0.72f) * 0.03f * idleW)
+
+        // Legs: idle planted stance, walk stride, athletic run stride, crouch bend
+        val walkSwing = 0.44f * walkW * (1f - crouchW * 0.22f)
+        val runSwing = 0.78f * runW
+        val legAmp = walkSwing + runSwing
+        val sinL = sin(s)
+        val sinR = -sinL
+        val liftL = max(0f, cos(s))
+        val liftR = max(0f, -cos(s))
+
+        val hipPitchL = -legAmp * sinL - 0.55f * crouchW - 0.06f * runW
+        val hipPitchR = -legAmp * sinR - 0.55f * crouchW - 0.06f * runW
+        val kneeBendL = max(0f, -sinL) * (0.28f * walkW + 0.65f * runW) + liftL * (0.48f * walkW + 0.92f * runW) + 0.72f * crouchW + 0.04f * idleW
+        val kneeBendR = max(0f, -sinR) * (0.28f * walkW + 0.65f * runW) + liftR * (0.48f * walkW + 0.92f * runW) + 0.72f * crouchW + 0.04f * idleW
+
+        // Rotate thighs & knees in model space (+X right->left axis: negative pitches thigh forward, positive bends knee back)
+        rotateBoneModelAxis(model.leftUpLegNodeIndex, 1f, 0f, 0f, hipPitchL)
+        rotateBoneModelAxis(model.leftLegNodeIndex, 1f, 0f, 0f, kneeBendL)
+        rotateBoneModelAxis(model.leftFootNodeIndex, 1f, 0f, 0f, -(hipPitchL + kneeBendL) * 0.70f)
+
+        rotateBoneModelAxis(model.rightUpLegNodeIndex, 1f, 0f, 0f, hipPitchR)
+        rotateBoneModelAxis(model.rightLegNodeIndex, 1f, 0f, 0f, kneeBendR)
+        rotateBoneModelAxis(model.rightFootNodeIndex, 1f, 0f, 0f, -(hipPitchR + kneeBendR) * 0.70f)
+
+        // Two-handed weapon aim stance, shooting recoil & layered reload (active even while running!)
+        val cosA = cos(aim)
+        val sinA = sin(aim)
+        val rReach = if (curWeaponId == 0) 0.34f else 0.28f
+        val rKickZ = -curRecoil * (when (curWeaponId) { 4 -> 0.085f; 2 -> 0.072f; 3 -> 0.046f; else -> 0.032f })
+        val rKickY = curRecoil * (when (curWeaponId) { 4 -> 0.046f; 2 -> 0.038f; 3 -> 0.022f; else -> 0.015f })
+        val runBobY = sin(s * 2f) * 0.018f * runW + sin(s * 2f) * 0.008f * walkW
+        val runBobX = cos(s) * 0.014f * runW
+        val reloadTilt = if (curReloading) sin(curReloadProgress * 3.1415927f) else 0f
+
+        val rSh = globalMats[model.rightArmNodeIndex]
+        val lSh = globalMats[model.leftArmNodeIndex]
+        val rTgtX = rSh[12] - 0.025f + runBobX + reloadTilt * 0.05f
+        val rTgtY = rSh[13] - 0.13f + sinA * rReach + rKickY + breath * 0.009f * idleW + runBobY - reloadTilt * 0.04f
+        val rTgtZ = rSh[14] + cosA * rReach + rKickZ
+        solveTwoBoneIkModel(
+            model.rightArmNodeIndex, model.rightForeArmNodeIndex, model.rightHandNodeIndex,
+            rTgtX, rTgtY, rTgtZ,
+            poleX = -0.60f, poleY = -0.76f, poleZ = -0.24f,
+        )
+        // Point right-hand wrist vertically along aimPitch so the gun barrel tracks where the player aims
+        rotateBoneModelAxis(model.rightHandNodeIndex, 1f, 0f, 0f, -aim * 0.65f - curRecoil * 0.16f * heavyMult)
+
+        // Left hand: grips weapon forend/handguard by default, or performs full reload motion even while running
+        val forendDist = when (curWeaponId) {
+            0 -> 0.08f // compact two-hand pistol grip
+            1 -> 0.20f // MP5 handguard
+            2 -> 0.24f // M870 pump forend
+            3 -> 0.25f // AK-M wood handguard
+            else -> 0.27f // AWM chassis forend
+        }
+        val fTgtX = rTgtX + (if (curWeaponId == 0) 0.035f else 0.018f)
+        val fTgtY = rTgtY + sinA * forendDist + (if (curWeaponId == 0) -0.02f else -0.01f)
+        val fTgtZ = rTgtZ + cosA * forendDist
+
+        val lTgtX: Float
+        val lTgtY: Float
+        val lTgtZ: Float
+        if (curReloading) {
+            val rp = curReloadProgress
+            when {
+                // Phase 1: drop left hand down to mag pouch
+                rp < 0.28f -> {
+                    val u = (rp / 0.28f)
+                    val sU = u * u * (3f - 2f * u)
+                    lTgtX = fTgtX + (lSh[12] + 0.06f - fTgtX) * sU
+                    lTgtY = fTgtY + (lSh[13] - 0.36f - fTgtY) * sU
+                    lTgtZ = fTgtZ + (lSh[14] + 0.10f - fTgtZ) * sU
+                }
+                // Phase 2: bring new magazine up into receiver well
+                rp < 0.58f -> {
+                    val u = ((rp - 0.28f) / 0.30f)
+                    val sU = u * u * (3f - 2f * u)
+                    val magX = rTgtX + 0.01f
+                    val magY = rTgtY - 0.075f
+                    val magZ = rTgtZ + cosA * 0.11f
+                    lTgtX = (lSh[12] + 0.06f) + (magX - (lSh[12] + 0.06f)) * sU
+                    lTgtY = (lSh[13] - 0.36f) + (magY - (lSh[13] - 0.36f)) * sU
+                    lTgtZ = (lSh[14] + 0.10f) + (magZ - (lSh[14] + 0.10f)) * sU
+                }
+                // Phase 3: rack bolt / charging handle
+                rp < 0.80f -> {
+                    val u = ((rp - 0.58f) / 0.22f)
+                    val rackPull = sin(u * 3.1415927f) * 0.09f
+                    lTgtX = rTgtX + 0.01f
+                    lTgtY = rTgtY + 0.045f
+                    lTgtZ = rTgtZ + cosA * 0.12f - rackPull
+                }
+                // Phase 4: return smoothly to weapon forend
+                else -> {
+                    val u = ((rp - 0.80f) / 0.20f)
+                    val sU = u * u * (3f - 2f * u)
+                    lTgtX = (rTgtX + 0.01f) + (fTgtX - (rTgtX + 0.01f)) * sU
+                    lTgtY = (rTgtY + 0.045f) + (fTgtY - (rTgtY + 0.045f)) * sU
+                    lTgtZ = (rTgtZ + cosA * 0.12f) + (fTgtZ - (rTgtZ + cosA * 0.12f)) * sU
+                }
+            }
+        } else {
+            lTgtX = fTgtX
+            lTgtY = fTgtY
+            lTgtZ = fTgtZ
+        }
+        solveTwoBoneIkModel(
+            model.leftArmNodeIndex, model.leftForeArmNodeIndex, model.leftHandNodeIndex,
+            lTgtX, lTgtY, lTgtZ,
+            poleX = 0.55f, poleY = -0.82f, poleZ = -0.22f,
+        )
+    }
+
+    private fun applyVehicleSitLayer(spec: GlbVehiclePoseSpec?) {
+        val sp = spec ?: return
+        // Torso lean/recline + turning yaw + cornering lean
+        rotateBoneModelAxis(model.spineNodeIndex, 1f, 0f, 0f, sp.torsoPitch * 0.55f)
+        rotateBoneModelAxis(model.spine1NodeIndex, 1f, 0f, 0f, sp.torsoPitch * 0.45f)
+        rotateBoneModelAxis(model.spine2NodeIndex, 0f, 1f, 0f, sp.torsoYaw)
+        rotateBoneModelAxis(model.spineNodeIndex, 0f, 0f, 1f, sp.torsoRoll)
+
+        // Subtle forward clavicle reach for comfortable handlebar/steering grip
+        if (sp.clavicleReach > 0.01f) {
+            rotateBoneModelAxis(model.leftShoulderNodeIndex, 0f, 1f, 0f, -0.26f * sp.clavicleReach)
+            rotateBoneModelAxis(model.rightShoulderNodeIndex, 0f, 1f, 0f, 0.26f * sp.clavicleReach)
+        }
+
+        // Keep head upright looking forward and turning gently into turns
+        rotateBoneModelAxis(model.neckNodeIndex, 1f, 0f, 0f, -sp.torsoPitch * 0.65f)
+        rotateBoneModelAxis(model.headNodeIndex, 0f, 1f, 0f, sp.headYaw - sp.torsoYaw * 0.55f)
+        rotateBoneModelAxis(model.headNodeIndex, 0f, 0f, 1f, -sp.torsoRoll * 0.5f)
+
+        // Legs: exact 2-bone IK from hips on seat to footrest pegs / car pedals
+        solveTwoBoneIkModel(
+            model.leftUpLegNodeIndex, model.leftLegNodeIndex, model.leftFootNodeIndex,
+            sp.footLX, sp.footLY, sp.footLZ,
+            poleX = 0.25f, poleY = 0.55f, poleZ = 1.0f,
+        )
+        solveTwoBoneIkModel(
+            model.rightUpLegNodeIndex, model.rightLegNodeIndex, model.rightFootNodeIndex,
+            sp.footRX, sp.footRY, sp.footRZ,
+            poleX = -0.25f, poleY = 0.55f, poleZ = 1.0f,
+        )
+        // Flatten feet slightly onto pegs / pedals
+        aimBoneModelDir(model.leftFootNodeIndex, model.nodes[model.leftFootNodeIndex].children.firstOrNull() ?: -1, 0f, -0.15f, 1f)
+        aimBoneModelDir(model.rightFootNodeIndex, model.nodes[model.rightFootNodeIndex].children.firstOrNull() ?: -1, 0f, -0.15f, 1f)
+
+        // Arms: exact 2-bone IK from shoulders straight onto steered handlebar grips / steering wheel rim
+        solveTwoBoneIkModel(
+            model.leftArmNodeIndex, model.leftForeArmNodeIndex, model.leftHandNodeIndex,
+            sp.handLX, sp.handLY, sp.handLZ,
+            poleX = 0.65f, poleY = -0.75f, poleZ = -0.35f,
+        )
+        solveTwoBoneIkModel(
+            model.rightArmNodeIndex, model.rightForeArmNodeIndex, model.rightHandNodeIndex,
+            sp.handRX, sp.handRY, sp.handRZ,
+            poleX = -0.65f, poleY = -0.75f, poleZ = -0.35f,
+        )
+    }
+
+    private fun applySkydiveLayer() {
+        val db = curDiveBlend
+        val flutter = sin(animTime * 9.0f) * 0.04f
+        // Pitch belly toward earth (steeper when diving fast)
+        rotateBoneModelAxis(model.hipsNodeIndex, 1f, 0f, 0f, 1.05f + 0.35f * db)
+        rotateBoneModelAxis(model.spine1NodeIndex, 1f, 0f, 0f, -0.28f)
+        rotateBoneModelAxis(model.neckNodeIndex, 1f, 0f, 0f, -0.62f)
+        // Legs bent back slightly in skydiving arch
+        rotateBoneModelAxis(model.leftUpLegNodeIndex, 1f, 0f, 0f, 0.25f)
+        rotateBoneModelAxis(model.leftLegNodeIndex, 1f, 0f, 0f, 0.65f - 0.35f * db + flutter)
+        rotateBoneModelAxis(model.rightUpLegNodeIndex, 1f, 0f, 0f, 0.25f)
+        rotateBoneModelAxis(model.rightLegNodeIndex, 1f, 0f, 0f, 0.65f - 0.35f * db - flutter)
+        // Spread-eagle arms (tuck closer when diving)
+        val lSh = globalMats[model.leftArmNodeIndex]
+        val rSh = globalMats[model.rightArmNodeIndex]
+        solveTwoBoneIkModel(
+            model.leftArmNodeIndex, model.leftForeArmNodeIndex, model.leftHandNodeIndex,
+            lSh[12] + 0.40f - 0.16f * db, lSh[13] + 0.14f + flutter * 0.25f, lSh[14] - 0.12f - 0.22f * db,
+            poleX = 0.2f, poleY = 0.8f, poleZ = 0.3f,
+        )
+        solveTwoBoneIkModel(
+            model.rightArmNodeIndex, model.rightForeArmNodeIndex, model.rightHandNodeIndex,
+            rSh[12] - 0.40f + 0.16f * db, rSh[13] + 0.14f - flutter * 0.25f, rSh[14] - 0.12f - 0.22f * db,
+            poleX = -0.2f, poleY = 0.8f, poleZ = 0.3f,
+        )
+    }
+
+    private fun applyParachuteLayer() {
+        val sway = sin(animTime * 2.4f) * 0.05f
+        // Upright harness hang with slightly tucked legs
+        rotateBoneModelAxis(model.hipsNodeIndex, 0f, 0f, 1f, sway)
+        rotateBoneModelAxis(model.leftUpLegNodeIndex, 1f, 0f, 0f, -0.35f)
+        rotateBoneModelAxis(model.leftLegNodeIndex, 1f, 0f, 0f, 0.55f)
+        rotateBoneModelAxis(model.rightUpLegNodeIndex, 1f, 0f, 0f, -0.28f)
+        rotateBoneModelAxis(model.rightLegNodeIndex, 1f, 0f, 0f, 0.48f)
+        // Both hands raised gripping parachute canopy risers above shoulders
+        val lSh = globalMats[model.leftArmNodeIndex]
+        val rSh = globalMats[model.rightArmNodeIndex]
+        solveTwoBoneIkModel(
+            model.leftArmNodeIndex, model.leftForeArmNodeIndex, model.leftHandNodeIndex,
+            lSh[12] + 0.08f, lSh[13] + 0.40f, lSh[14] + 0.08f,
+            poleX = 0.8f, poleY = 0.0f, poleZ = 0.4f,
+        )
+        solveTwoBoneIkModel(
+            model.rightArmNodeIndex, model.rightForeArmNodeIndex, model.rightHandNodeIndex,
+            rSh[12] - 0.08f, rSh[13] + 0.40f, rSh[14] + 0.08f,
+            poleX = -0.8f, poleY = 0.0f, poleZ = 0.4f,
+        )
+    }
+
+    private fun applyDeadLayer() {
+        val fall = curDeathAnim.coerceIn(0f, 1f)
+        val e = fall * fall * (3f - 2f * fall)
+        rotateBoneModelAxis(model.hipsNodeIndex, 1f, 0f, 0f, -1.52f * e)
+        rotateBoneModelAxis(model.leftUpLegNodeIndex, 0f, 0f, 1f, 0.14f * e)
+        rotateBoneModelAxis(model.rightUpLegNodeIndex, 0f, 0f, 1f, -0.18f * e)
+        rotateBoneModelAxis(model.leftLegNodeIndex, 1f, 0f, 0f, 0.22f * e)
+        rotateBoneModelAxis(model.rightLegNodeIndex, 1f, 0f, 0f, 0.35f * e)
+        val lSh = globalMats[model.leftArmNodeIndex]
+        val rSh = globalMats[model.rightArmNodeIndex]
+        solveTwoBoneIkModel(
+            model.leftArmNodeIndex, model.leftForeArmNodeIndex, model.leftHandNodeIndex,
+            lSh[12] + 0.32f, lSh[13] - 0.10f, lSh[14] + 0.18f,
+            poleX = 0.5f, poleY = 0.6f, poleZ = -0.3f,
+        )
+        solveTwoBoneIkModel(
+            model.rightArmNodeIndex, model.rightForeArmNodeIndex, model.rightHandNodeIndex,
+            rSh[12] - 0.28f, rSh[13] - 0.10f, rSh[14] + 0.24f,
+            poleX = -0.5f, poleY = 0.6f, poleZ = -0.3f,
+        )
     }
 
     private fun applyAnimation(anim: GlbAnimation, time: Float, weight: Float) {
@@ -1246,5 +1897,89 @@ internal object GlbMath {
             }
         }
         normalizeQuat(outR, 0)
+    }
+
+    fun mulQuat(a: FloatArray, b: FloatArray, out: FloatArray) {
+        val ax = a[0]; val ay = a[1]; val az = a[2]; val aw = a[3]
+        val bx = b[0]; val by = b[1]; val bz = b[2]; val bw = b[3]
+        out[0] = aw * bx + ax * bw + ay * bz - az * by
+        out[1] = aw * by - ax * bz + ay * bw + az * bx
+        out[2] = aw * bz + ax * by - ay * bx + az * bw
+        out[3] = aw * bw - ax * bx - ay * by - az * bz
+    }
+
+    fun conjQuat(q: FloatArray, out: FloatArray) {
+        out[0] = -q[0]
+        out[1] = -q[1]
+        out[2] = -q[2]
+        out[3] = q[3]
+    }
+
+    fun mat4ToQuat(m: FloatArray, outR: FloatArray) {
+        val sx = sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).coerceAtLeast(1e-6f)
+        val sy = sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).coerceAtLeast(1e-6f)
+        val sz = sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]).coerceAtLeast(1e-6f)
+        val r00 = m[0] / sx; val r10 = m[1] / sx; val r20 = m[2] / sx
+        val r01 = m[4] / sy; val r11 = m[5] / sy; val r21 = m[6] / sy
+        val r02 = m[8] / sz; val r12 = m[9] / sz; val r22 = m[10] / sz
+        val trace = r00 + r11 + r22
+        when {
+            trace > 0f -> {
+                val s = 0.5f / sqrt(trace + 1f)
+                outR[3] = 0.25f / s
+                outR[0] = (r21 - r12) * s
+                outR[1] = (r02 - r20) * s
+                outR[2] = (r10 - r01) * s
+            }
+            r00 > r11 && r00 > r22 -> {
+                val s = 2f * sqrt(max(1e-6f, 1f + r00 - r11 - r22))
+                outR[3] = (r21 - r12) / s
+                outR[0] = 0.25f * s
+                outR[1] = (r01 + r10) / s
+                outR[2] = (r02 + r20) / s
+            }
+            r11 > r22 -> {
+                val s = 2f * sqrt(max(1e-6f, 1f + r11 - r00 - r22))
+                outR[3] = (r02 - r20) / s
+                outR[0] = (r01 + r10) / s
+                outR[1] = 0.25f * s
+                outR[2] = (r12 + r21) / s
+            }
+            else -> {
+                val s = 2f * sqrt(max(1e-6f, 1f + r22 - r00 - r11))
+                outR[3] = (r10 - r01) / s
+                outR[0] = (r02 + r20) / s
+                outR[1] = (r12 + r21) / s
+                outR[2] = 0.25f * s
+            }
+        }
+        normalizeQuat(outR, 0)
+    }
+
+    fun quatFromTo(
+        ax: Float, ay: Float, az: Float,
+        bx: Float, by: Float, bz: Float,
+        out: FloatArray,
+    ) {
+        val dot = (ax * bx + ay * by + az * bz).coerceIn(-1f, 1f)
+        if (dot > 0.9999f) {
+            out[0] = 0f; out[1] = 0f; out[2] = 0f; out[3] = 1f
+            return
+        }
+        if (dot < -0.9999f) {
+            var ox = 0f; var oy = -az; var oz = ay
+            var ol = sqrt(ox * ox + oy * oy + oz * oz)
+            if (ol < 1e-4f) {
+                ox = -ay; oy = ax; oz = 0f
+                ol = sqrt(ox * ox + oy * oy + oz * oz).coerceAtLeast(1e-4f)
+            }
+            out[0] = ox / ol; out[1] = oy / ol; out[2] = oz / ol; out[3] = 0f
+            return
+        }
+        out[0] = ay * bz - az * by
+        out[1] = az * bx - ax * bz
+        out[2] = ax * by - ay * bx
+        out[3] = 1f + dot
+        normalizeQuat(out, 0)
     }
 }

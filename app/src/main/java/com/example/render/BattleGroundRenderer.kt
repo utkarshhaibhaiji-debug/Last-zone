@@ -229,8 +229,13 @@ class BattleGroundRenderer(
     private val cGunDark = floatArrayOf(0.12f, 0.13f, 0.15f)
     private val cGunBarrel = floatArrayOf(0.32f, 0.35f, 0.38f)
     private val cMuzzle = floatArrayOf(1.00f, 0.86f, 0.28f)
-    private val cTracerSniper = floatArrayOf(1.00f, 0.96f, 0.78f)
+    private val cMuzzleHot = floatArrayOf(1.00f, 0.96f, 0.72f)
+    private val cTracerSniper = floatArrayOf(1.00f, 0.96f, 0.72f)
+    private val cTracerRifle = floatArrayOf(1.00f, 0.78f, 0.30f)
+    private val cTracerSmg = floatArrayOf(0.58f, 0.92f, 1.00f)
+    private val cTracerShotgun = floatArrayOf(1.00f, 0.56f, 0.20f)
     private val cTracer = floatArrayOf(1.00f, 0.90f, 0.42f)
+    private val cShellRed = floatArrayOf(0.84f, 0.16f, 0.14f)
     private val cZoneRed = floatArrayOf(0.98f, 0.22f, 0.24f)
     private val cZoneBlue = floatArrayOf(0.22f, 0.68f, 1.00f)
     private val cChrome = floatArrayOf(0.84f, 0.87f, 0.90f)
@@ -307,6 +312,9 @@ class BattleGroundRenderer(
     private val skinModelMat = FloatArray(16)
     private val skinNormalMat = FloatArray(9)
 
+    private val playerVehicleChassisMat = FloatArray(16)
+    private var hasPlayerVehicleChassisMat = false
+
     private val rigDrawFn = MatrixDrawFn { mesh, model, normal, col, textureId, mat ->
         GLES20.glUniformMatrix4fv(uM, 1, false, model, 0)
         GLES20.glUniformMatrix3fv(uNMat, 1, false, normal, 0)
@@ -318,7 +326,10 @@ class BattleGroundRenderer(
         GLES20.glUniform1f(uRough, mat.rough)
         GLES20.glUniform1f(uCoat, mat.coat)
         GLES20.glUniform3f(uMatFx, mat.sss, mat.aniso, mat.rim)
+        val translucent = mat.alpha < 0.96f
+        if (translucent) GLES20.glDepthMask(false)
         bindAndDraw(mesh, textureId)
+        if (translucent) GLES20.glDepthMask(true)
     }
     private val boneRig = BoneRig(rigDrawFn)
     private val vehicleRig = BoneRig(rigDrawFn)
@@ -648,7 +659,7 @@ class BattleGroundRenderer(
         val p = engine.player ?: return
         val isLob = engine.phase == GamePhase.LOBBY
         val freeCam = !isLob && engine.freeCamEnabled
-        val hideSelf = !isLob && !freeCam && (engine.scoped || (engine.config.fpp && !p.parachuting) || p.vehicle != null || p.inPlane)
+        val hideSelf = !isLob && !freeCam && (engine.scoped || (engine.config.fpp && !p.parachuting) || p.inPlane)
         val baseFov = when {
             isLob -> 54f
             freeCam -> 64f
@@ -1208,18 +1219,18 @@ class BattleGroundRenderer(
                 val ci = czIdx * grassGrid + cxIdx
                 val mainGrass = grassChunks[ci]
                 if (mainGrass != null) {
-                    draw(mainGrass, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.14f, 0.02f)
+                    draw(mainGrass, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.28f, 0.04f)
                 }
                 if (grassCloseD > 0f && visible(chunkCx, chunkCz, grassCloseD, halfChunk + 180f)) {
                     val closeGrass = grassCloseChunks[ci]
                     if (closeGrass != null) {
-                        draw(closeGrass, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.14f, 0.02f)
+                        draw(closeGrass, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.28f, 0.04f)
                     }
                 }
-                if (gfxQuality != GraphicsQuality.LOW && visible(chunkCx, chunkCz, 860f, halfChunk + 180f)) {
+                if (gfxQuality != GraphicsQuality.LOW && visible(chunkCx, chunkCz, 900f, halfChunk + 180f)) {
                     val flowers = flowerChunks[ci]
                     if (flowers != null) {
-                        draw(flowers, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.10f, 0.03f)
+                        draw(flowers, 0f, 0f, 0f, 1f, 1f, 1f, 0f, cWhite, 1f, tex.foliage, 0.14f, 0.05f)
                     }
                 }
             }
@@ -1258,6 +1269,7 @@ class BattleGroundRenderer(
             GLES20.glEnable(GLES20.GL_CULL_FACE)
         }
 
+        hasPlayerVehicleChassisMat = false
         for (v in engine.vehicles) {
             if (!visible(v.x, v.y, 1600f, 120f)) continue
             if (!v.cachedTerrainInit ||
@@ -1287,6 +1299,10 @@ class BattleGroundRenderer(
             vehicleRig.resetRoot(v.x, vehicleGroundY + v.suspHeave, v.y, v.ang)
             vehicleRig.rotateX(v.cachedSlopeRoll + v.suspRoll)
             vehicleRig.rotateZ(v.cachedSlopePitch + v.suspPitch)
+            if (v.driver?.isPlayer == true) {
+                vehicleRig.getCurrentMatrix(playerVehicleChassisMat)
+                hasPlayerVehicleChassisMat = true
+            }
             when (v.kind) {
                 VehicleKind.KORA -> VehicleDrawers.drawKoraHatch(
                     vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
@@ -1302,7 +1318,7 @@ class BattleGroundRenderer(
                         isLobby = isLob,
                         freeCam = freeCam,
                         fpp = engine.config.fpp,
-                    ),
+                    ) && !(v.driver?.isPlayer == true),
                 )
                 VehicleKind.BUGGY -> VehicleDrawers.drawBuggy(
                     vehicleOps, meshBox, meshCylC, meshWheel, tex, v,
@@ -1420,7 +1436,7 @@ class BattleGroundRenderer(
             GraphicsQuality.HIGH -> 350f * 350f
         }
         for (q in engine.players) {
-            if ((q.dead && q.deathStayT <= 0f) || (q.isPlayer && hideSelf) || q.vehicle?.kind == VehicleKind.MULE || !visible(q.x, q.y, 1450f, 80f)) continue
+            if ((q.dead && q.deathStayT <= 0f) || (q.isPlayer && hideSelf) || (!q.isPlayer && q.vehicle?.kind == VehicleKind.MULE) || !visible(q.x, q.y, 1450f, 80f)) continue
             val dxP = q.x - ex
             val dzP = q.y - ez
             val distSq = dxP * dxP + dzP * dzP
@@ -1510,39 +1526,57 @@ class BattleGroundRenderer(
                 footPitchR = 0f
                 footRollR = 0f
             }
-            if (q.isPlayer && glbPlayer.isLoaded && !q.dead) {
-                lastVbo = -1
-                lastTex = -1
-                lastHasVCol = 0
-                glbPlayer.updateAndDraw(
-                    q = q,
-                    dt = lastDt,
-                    groundY = charGroundY,
-                    rig = boneRig,
-                    props = charProps,
-                    tex = tex,
-                    softShadowTex = effects.softPuffTex,
-                    uM = uM,
-                    uNMat = uNMat,
-                    uCol = uCol,
-                    uAlpha = uAlpha,
-                    uTexMix = uTexMix,
-                    uSpec = uSpec,
-                    uMetal = uMetal,
-                    uRough = uRough,
-                    uCoat = uCoat,
-                    uMatFx = uMatFx,
-                    uVsSkinMode = uVsSkinMode,
-                    aP = aP,
-                    aN = aN,
-                    aUV = aUV,
-                    aBone = aBone,
-                    aWeight = aWeight,
-                    aVCol = aVCol,
-                )
-                lastVbo = -1
-                lastTex = -1
-                lastHasVCol = 0
+            if (q.isPlayer) {
+                if (glbPlayer.isLoaded) {
+                    lastVbo = -1
+                    lastTex = -1
+                    lastHasVCol = 0
+                    glbPlayer.updateAndDraw(
+                        q = q,
+                        dt = lastDt,
+                        groundY = charGroundY,
+                        vehicleChassisMat = if (q.vehicle != null && hasPlayerVehicleChassisMat) playerVehicleChassisMat else null,
+                        rig = boneRig,
+                        props = charProps,
+                        tex = tex,
+                        softShadowTex = effects.softPuffTex,
+                        uM = uM,
+                        uNMat = uNMat,
+                        uCol = uCol,
+                        uAlpha = uAlpha,
+                        uTexMix = uTexMix,
+                        uSpec = uSpec,
+                        uMetal = uMetal,
+                        uRough = uRough,
+                        uCoat = uCoat,
+                        uMatFx = uMatFx,
+                        uVsSkinMode = uVsSkinMode,
+                        aP = aP,
+                        aN = aN,
+                        aUV = aUV,
+                        aBone = aBone,
+                        aWeight = aWeight,
+                        aVCol = aVCol,
+                    )
+                    lastVbo = -1
+                    lastTex = -1
+                    lastHasVCol = 0
+                }
+                if (!q.dead && q.parachuting && (q.parachuteOpen || q.chuteOpenBlend > 0.04f)) {
+                    val cb = q.chuteOpenBlend.coerceIn(0.08f, 1f)
+                    val openS = cb * cb * (3f - 2f * cb)
+                    GLES20.glDisable(GLES20.GL_CULL_FACE)
+                    draw(
+                        meshParachute,
+                        q.x, q.py + 54f, q.y,
+                        31f * (0.28f + 0.72f * openS),
+                        28f * (0.45f + 0.55f * openS),
+                        31f * (0.28f + 0.72f * openS),
+                        -q.ang, cWhite, 0.96f, tex.camo, 0.14f, 0f,
+                    )
+                    GLES20.glEnable(GLES20.GL_CULL_FACE)
+                }
+                // Never draw the old procedural character for the player
                 continue
             }
             animStateMachine.evaluate(
@@ -1734,12 +1768,16 @@ class BattleGroundRenderer(
         }
         GLES20.glDepthMask(true)
 
-        for (bu in engine.bullets) {
-            draw(
-                meshCapsule, bu.x, bu.z, bu.y,
-                if (bu.sniper) 42f else 22f, 2.4f, 2.4f, -atan2(bu.vy, bu.vx),
-                if (bu.sniper) cTracerSniper else cTracer, 0.95f, tex.stucco, 0f, 0.5f,
-            )
+        // Ejected spinning empty shell casings (brass, red shotgun hulls, heavy sniper brass)
+        for (sh in engine.shells) {
+            val fade = (sh.life / sh.maxLife).coerceIn(0f, 1f)
+            val alpha = if (fade < 0.25f) fade * 4f else 1f
+            val (len, rad, col) = when (sh.kind) {
+                1 -> Triple(4.2f, 1.3f, cShellRed)
+                2 -> Triple(4.6f, 1.05f, cBrass)
+                else -> Triple(2.8f, 0.78f, cBrass)
+            }
+            drawYawPitch(meshCapsule, sh.x, sh.z, sh.y, len, rad, rad, sh.rotY, sh.rotX, col, alpha, tex.brushedMetal, 0.2f, 0.85f)
         }
         for (gr in engine.grenades) {
             draw(meshCapsule, gr.x, gr.z - 2f, gr.y, 5.2f, 8.0f, 5.2f, 0f, cVest, 1f, tex.camo, 0.2f, 0.2f)
@@ -1757,18 +1795,54 @@ class BattleGroundRenderer(
             }
         }
 
-        // Crisp 3D additive muzzle flash star-burst for third-person shooters
+        // Pitch + yaw aligned additive bullet tracers (color & length tuned per weapon)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        for (bu in engine.bullets) {
+            val yaw = -atan2(bu.vy, bu.vx)
+            val hSpd = hypot(bu.vx, bu.vy).coerceAtLeast(1e-3f)
+            val pitch = atan2(bu.vz, hSpd)
+            val tLen: Float
+            val tThick: Float
+            val tCol: FloatArray
+            when (bu.weaponId) {
+                4 -> { tLen = 58f; tThick = 2.8f; tCol = cTracerSniper }
+                3 -> { tLen = 34f; tThick = 2.2f; tCol = cTracerRifle }
+                1 -> { tLen = 24f; tThick = 1.9f; tCol = cTracerSmg }
+                2 -> { tLen = 18f; tThick = 1.8f; tCol = cTracerShotgun }
+                else -> { tLen = 20f; tThick = 1.9f; tCol = cTracer }
+            }
+            // Place tracer tail behind current bullet tip along velocity direction
+            val cx = (bu.x + bu.prevX) * 0.5f
+            val cy = (bu.y + bu.prevY) * 0.5f
+            val cz = (bu.z + bu.prevZ) * 0.5f
+            drawYawPitch(meshCapsule, cx, cz, cy, tLen, tThick, tThick, yaw, pitch, tCol, 0.92f, tex.stucco, 0f, 0f)
+            drawYawPitch(meshCapsule, bu.x, bu.z, bu.y, tLen * 0.38f, tThick * 0.65f, tThick * 0.65f, yaw, pitch, cWhite, 0.95f, tex.stucco, 0f, 0f)
+        }
+
+        // Multi-fin 3D additive muzzle flash anchored directly to the weapon barrel tip
         for (q in engine.players) {
             if (q.dead || q.muzzleFlash <= 0f || (q.isPlayer && hideSelf) || !visible(q.x, q.y, 1200f, 40f)) continue
-            val ca = cos(q.ang); val sa = sin(q.ang)
-            val rx = -sa; val rz = ca
-            val mx = q.x + ca * 30f + rx * 6f
-            val mz = q.y + sa * 30f + rz * 6f
-            val my = q.py + (if (q.crouch) 26f else 36f)
-            val ms = 8f + (q.muzzleFlash * 55f).coerceAtMost(14f)
-            draw(meshCapsule, mx, my, mz, ms * 1.4f, ms * 0.36f, ms * 0.36f, -q.ang, cMuzzle, 0.92f, tex.stucco, 0f, 0f)
-            draw(meshSphere, mx, my, mz, ms * 0.52f, ms * 0.52f, ms * 0.52f, worldT * 5f, cWhite, 0.82f, effects.softPuffTex.takeIf { it != 0 } ?: tex.stucco, 0.6f, 0f)
+            val mx: Float
+            val my: Float
+            val mz: Float
+            if (q.isPlayer && glbPlayer.hasLastMuzzleWorldPos) {
+                mx = glbPlayer.lastMuzzleWorldPos[0]
+                my = glbPlayer.lastMuzzleWorldPos[1]
+                mz = glbPlayer.lastMuzzleWorldPos[2]
+            } else {
+                val ca = cos(q.ang); val sa = sin(q.ang)
+                val rx = -sa; val rz = ca
+                mx = q.x + ca * 30f + rx * 6f
+                mz = q.y + sa * 30f + rz * 6f
+                my = q.py + (if (q.crouch) 26f else 36f)
+            }
+            val wid = q.currentWeapon().id
+            val wScale = when (wid) { 4 -> 1.55f; 2 -> 1.45f; 3 -> 1.15f; 1 -> 0.85f; else -> 0.80f }
+            val ms = (7f + (q.muzzleFlash * 72f).coerceAtMost(15f)) * wScale
+            val flashCol = if (wid == 4 || wid == 0) cMuzzleHot else cMuzzle
+            drawYawPitch(meshCapsule, mx, my, mz, ms * 1.65f, ms * 0.32f, ms * 0.32f, -q.ang, q.pitch, flashCol, 0.94f, tex.stucco, 0f, 0f)
+            drawYawPitch(meshCapsule, mx, my, mz, ms * 0.34f, ms * 1.15f, ms * 0.32f, -q.ang, q.pitch, cMuzzle, 0.86f, tex.stucco, 0f, 0f)
+            draw(meshSphere, mx, my, mz, ms * 0.54f, ms * 0.54f, ms * 0.54f, worldT * 5f, cWhite, 0.88f, effects.softPuffTex.takeIf { it != 0 } ?: tex.stucco, 0.6f, 0f)
         }
 
         // Subtle sunlit ambient dust motes floating lazily in air (Medium/High only)
@@ -1961,6 +2035,49 @@ class BattleGroundRenderer(
         GLES20.glUniform1f(uTexMix, texMix)
         GLES20.glUniform1f(uSpec, spec)
         GLES20.glUniform1f(uMetal, 0f)
+        GLES20.glUniform1f(uRough, rough)
+        GLES20.glUniform1f(uCoat, 0f)
+        GLES20.glUniform3f(uMatFx, 0f, 0f, 0f)
+        bindAndDraw(mesh, textureId)
+    }
+
+    /** Zero-allocation yaw+pitch rotated draw (used for 3D bullet tracers, muzzle flares, and tumbling shells). */
+    private fun drawYawPitch(
+        mesh: GpuMesh,
+        x: Float, y: Float, z: Float,
+        sx: Float, sy: Float, sz: Float,
+        ry: Float,
+        rz: Float,
+        col: FloatArray,
+        alpha: Float,
+        textureId: Int,
+        texMix: Float,
+        spec: Float,
+    ) {
+        val cy = cos(ry); val syr = sin(ry)
+        val cp = cos(rz); val sp = sin(rz)
+        // Column-major R_y(ry) * R_z(rz) * S(sx, sy, sz)
+        val r00 = cy * cp; val r01 = -cy * sp; val r02 = syr
+        val r10 = sp; val r11 = cp; val r12 = 0f
+        val r20 = -syr * cp; val r21 = syr * sp; val r22 = cy
+        modelMat[0] = r00 * sx; modelMat[1] = r10 * sx; modelMat[2] = r20 * sx; modelMat[3] = 0f
+        modelMat[4] = r01 * sy; modelMat[5] = r11 * sy; modelMat[6] = r21 * sy; modelMat[7] = 0f
+        modelMat[8] = r02 * sz; modelMat[9] = r12 * sz; modelMat[10] = r22 * sz; modelMat[11] = 0f
+        modelMat[12] = x; modelMat[13] = y; modelMat[14] = z; modelMat[15] = 1f
+        val isx = if (abs(sx) < 0.0001f) 1f else 1f / sx
+        val isy = if (abs(sy) < 0.0001f) 1f else 1f / sy
+        val isz = if (abs(sz) < 0.0001f) 1f else 1f / sz
+        normalMat[0] = r00 * isx; normalMat[1] = r10 * isx; normalMat[2] = r20 * isx
+        normalMat[3] = r01 * isy; normalMat[4] = r11 * isy; normalMat[5] = r21 * isy
+        normalMat[6] = r02 * isz; normalMat[7] = r12 * isz; normalMat[8] = r22 * isz
+        val rough = (1f - spec).coerceIn(0.10f, 0.98f)
+        GLES20.glUniformMatrix4fv(uM, 1, false, modelMat, 0)
+        GLES20.glUniformMatrix3fv(uNMat, 1, false, normalMat, 0)
+        GLES20.glUniform3f(uCol, col[0], col[1], col[2])
+        GLES20.glUniform1f(uAlpha, alpha)
+        GLES20.glUniform1f(uTexMix, texMix)
+        GLES20.glUniform1f(uSpec, spec)
+        GLES20.glUniform1f(uMetal, if (col === cBrass) 0.85f else 0f)
         GLES20.glUniform1f(uRough, rough)
         GLES20.glUniform1f(uCoat, 0f)
         GLES20.glUniform3f(uMatFx, 0f, 0f, 0f)
@@ -2562,9 +2679,9 @@ class BattleGroundRenderer(
         val houses = engine.houses
         val huts = engine.huts
         val nTmp = FloatArray(3)
-        val baseTuftsPerChunk = 420
-        val closeTuftsPerChunk = 380
-        val flowerClustersPerChunk = 56
+        val baseTuftsPerChunk = 560
+        val closeTuftsPerChunk = 460
+        val flowerClustersPerChunk = 72
 
         fun isGrassBlocked(gx: Float, gz: Float): Boolean {
             val edgeDist = min(min(gx, map - gx), min(gz, map - gz))
@@ -2582,105 +2699,124 @@ class BattleGroundRenderer(
             return false
         }
 
-        fun emitGrassTuft(out: FloatBuf, gx: Float, gz: Float, gy: Float, seed: Int, isClose: Boolean) {
+        fun emitGrassTuft(out: FloatBuf, gx: Float, gz: Float, gy: Float, seed: Int, isClose: Boolean, heightBoost: Float = 1f) {
             terrainNormal(gx, gz, 36f, nTmp)
             val baseAng = grassRand01(seed + 3) * 6.2831855f
             val hRand = grassRand01(seed + 5)
-            // Soft natural grass kept strictly below character knee height (~10.3 units)
-            val bladeH = when {
-                isClose -> 3.8f + hRand * 3.6f
-                hRand > 0.86f -> 6.0f + grassRand01(seed + 11) * 2.2f
-                else -> 4.0f + hRand * 3.5f
+            // Soft natural grass with occasional taller meadow reeds near cover, always keeping sightlines clear
+            val rawH = when {
+                isClose -> 4.2f + hRand * 4.2f
+                hRand > 0.84f -> 6.8f + grassRand01(seed + 11) * 3.0f
+                else -> 4.2f + hRand * 3.8f
             }
-            val halfW = (if (isClose) 1.55f else 1.85f) + grassRand01(seed + 4) * 1.10f
-            val lean = 1.0f + grassRand01(seed + 6) * 1.9f
+            val bladeH = rawH * heightBoost
+            val halfW = (if (isClose) 1.65f else 2.0f) + grassRand01(seed + 4) * 1.15f
+            val lean = 1.4f + grassRand01(seed + 6) * 2.4f
 
             val dryVal = sampleCtrlChannel(gx, gz, 0)
-            val shade = 0.88f + grassRand01(seed + 8) * 0.22f
+            val shade = 0.84f + grassRand01(seed + 8) * 0.26f
             val patchNoise = PerlinNoise.fbm(gx * 0.0028f + 11f, gz * 0.0028f - 7f, octaves = 2) * 0.5f + 0.5f
+            val lushNoise = PerlinNoise.fbm(gx * 0.0046f - 5f, gz * 0.0046f + 9f, octaves = 2) * 0.5f + 0.5f
             val dryBias = (dryVal / 255f) * 0.72f + patchNoise * 0.42f
             val isDry = dryBias > 0.62f && grassRand01(seed + 9) < 0.78f
-            val isYellowGreen = !isDry && (grassHash(seed + 10) and 3) == 0
+            val isGolden = !isDry && (dryBias > 0.50f && (grassHash(seed + 10) and 3) == 0)
+            val isLush = !isDry && !isGolden && lushNoise > 0.56f
 
             val rRoot: Float; val gRoot: Float; val bRoot: Float
             val rTip: Float; val gTip: Float; val bTip: Float
             when {
                 isDry -> {
-                    rRoot = 0.36f * shade; gRoot = 0.32f * shade; bRoot = 0.16f * shade
-                    rTip = 0.68f * shade; gTip = 0.59f * shade; bTip = 0.30f * shade
+                    rRoot = 0.26f * shade; gRoot = 0.24f * shade; bRoot = 0.11f * shade
+                    rTip = 0.74f * shade; gTip = 0.64f * shade; bTip = 0.30f * shade
                 }
-                isYellowGreen -> {
-                    rRoot = 0.24f * shade; gRoot = 0.36f * shade; bRoot = 0.14f * shade
-                    rTip = 0.48f * shade; gTip = 0.60f * shade; bTip = 0.24f * shade
+                isGolden -> {
+                    rRoot = 0.20f * shade; gRoot = 0.30f * shade; bRoot = 0.11f * shade
+                    rTip = 0.56f * shade; gTip = 0.66f * shade; bTip = 0.25f * shade
+                }
+                isLush -> {
+                    rRoot = 0.11f * shade; gRoot = 0.25f * shade; bRoot = 0.09f * shade
+                    rTip = 0.30f * shade; gTip = 0.60f * shade; bTip = 0.21f * shade
                 }
                 else -> {
-                    rRoot = 0.20f * shade; gRoot = 0.34f * shade; bRoot = 0.14f * shade
-                    rTip = 0.34f * shade; gTip = 0.56f * shade; bTip = 0.23f * shade
+                    rRoot = 0.14f * shade; gRoot = 0.27f * shade; bRoot = 0.10f * shade
+                    rTip = 0.36f * shade; gTip = 0.58f * shade; bTip = 0.23f * shade
                 }
             }
 
-            // 3-plane crossed 3D star tuft (thin, soft silhouette from every angle, 9 verts/tuft)
-            val yBase = gy - 0.9f
-            for (bi in 0 until 3) {
-                val ang = baseAng + bi * 1.0471976f
+            // 4-blade fanned organic clump for close grass (12 verts) / 3-blade star for distant grass (9 verts)
+            val blades = if (isClose) 4 else 3
+            val angStep = 6.2831855f / (blades * 2f)
+            val yBase = gy - 1.0f
+            for (bi in 0 until blades) {
+                val ang = baseAng + bi * angStep + (grassRand01(seed + bi * 29) - 0.5f) * 0.26f
                 val tx = cos(ang); val tz = sin(ang)
-                val flip = if (bi == 1) -1f else 1f
+                val flip = if ((bi and 1) == 1) -1f else 1f
                 val lx = -tz * flip; val lz = tx * flip
-                val bH = bladeH * (0.84f + ((grassHash(seed + bi * 19) and 0xFF) / 255f) * 0.24f)
-                var nx = nTmp[0] * 0.45f + lx * 0.10f
-                var ny = 0.96f
-                var nz = nTmp[2] * 0.45f + lz * 0.10f
+                val bH = bladeH * (0.78f + ((grassHash(seed + bi * 19) and 0xFF) / 255f) * 0.34f)
+                val offR = (grassRand01(seed + bi * 37) - 0.5f) * (if (isClose) 2.2f else 1.4f)
+                val bx = gx + lx * offR
+                val bz = gz + lz * offR
+                var nx = nTmp[0] * 0.42f + lx * 0.18f
+                var ny = 0.94f
+                var nz = nTmp[2] * 0.42f + lz * 0.18f
                 val nl = sqrt(nx * nx + ny * ny + nz * nz).let { if (it < 0.0001f) 1f else it }
                 nx /= nl; ny /= nl; nz /= nl
 
-                out.add12(gx - tx * halfW, yBase, gz - tz * halfW, nx, ny, nz, 0f, 0f, rRoot, gRoot, bRoot, 1f)
-                out.add12(gx + tx * halfW, yBase, gz + tz * halfW, nx, ny, nz, 1f, 0f, rRoot, gRoot, bRoot, 1f)
-                out.add12(gx + lx * lean, gy + bH, gz + lz * lean, nx, ny, nz, 0.5f, 1f, rTip, gTip, bTip, 1f)
+                out.add12(bx - tx * halfW, yBase, bz - tz * halfW, nx, ny, nz, 0f, 0f, rRoot, gRoot, bRoot, 1f)
+                out.add12(bx + tx * halfW, yBase, bz + tz * halfW, nx, ny, nz, 1f, 0f, rRoot, gRoot, bRoot, 1f)
+                out.add12(bx + lx * lean, gy + bH, bz + lz * lean, nx, ny, nz, 0.5f, 1f, rTip, gTip, bTip, 1f)
             }
         }
 
         fun emitFlower(out: FloatBuf, fx: Float, fz: Float, fy: Float, seed: Int) {
-            val h = 4.8f + grassRand01(seed + 1) * 3.2f
+            val h = 5.2f + grassRand01(seed + 1) * 3.8f
             val ang = grassRand01(seed + 2) * 6.2831855f
             val ca = cos(ang); val sa = sin(ang)
             val rx = -sa; val rz = ca
-            val lean = (grassRand01(seed + 3) - 0.5f) * 1.6f
+            val lean = (grassRand01(seed + 3) - 0.5f) * 1.9f
             val tx = fx + ca * lean; val tz = fz + sa * lean
             val ty = fy + h
-            val yBase = fy - 0.7f
+            val yBase = fy - 0.8f
 
             // Slim green stem blade (sways and bends via uv.y)
-            out.add12(fx - rx * 0.65f, yBase, fz - rz * 0.65f, 0f, 0.97f, 0.15f, 0f, 0f, 0.20f, 0.36f, 0.14f, 0.8f)
-            out.add12(fx + rx * 0.65f, yBase, fz + rz * 0.65f, 0f, 0.97f, 0.15f, 1f, 0f, 0.20f, 0.36f, 0.14f, 0.8f)
-            out.add12(tx, ty, tz, 0f, 1f, 0f, 0.5f, 0.95f, 0.30f, 0.52f, 0.20f, 0.6f)
+            out.add12(fx - rx * 0.65f, yBase, fz - rz * 0.65f, 0f, 0.97f, 0.15f, 0f, 0f, 0.16f, 0.34f, 0.12f, 0.8f)
+            out.add12(fx + rx * 0.65f, yBase, fz + rz * 0.65f, 0f, 0.97f, 0.15f, 1f, 0f, 0.16f, 0.34f, 0.12f, 0.8f)
+            out.add12(tx, ty, tz, 0f, 1f, 0f, 0.5f, 0.95f, 0.28f, 0.52f, 0.18f, 0.6f)
 
-            // Crossed petal crown (daisy white, buttercup yellow, lavender, or wild coral)
+            // Crossed petal crown (daisy white, buttercup yellow, lavender, wild poppy coral, or cornflower blue)
             val pr: Float; val pg: Float; val pb: Float
-            when (grassHash(seed + 7) and 3) {
-                0 -> { pr = 0.95f; pg = 0.94f; pb = 0.89f } // Daisy white
-                1 -> { pr = 0.95f; pg = 0.80f; pb = 0.28f } // Buttercup yellow
-                2 -> { pr = 0.78f; pg = 0.65f; pb = 0.91f } // Soft lavender
-                else -> { pr = 0.90f; pg = 0.46f; pb = 0.36f } // Wild poppy coral
+            when (grassHash(seed + 7) % 5) {
+                0 -> { pr = 0.96f; pg = 0.95f; pb = 0.89f } // Daisy white
+                1 -> { pr = 0.96f; pg = 0.81f; pb = 0.24f } // Buttercup yellow
+                2 -> { pr = 0.78f; pg = 0.63f; pb = 0.93f } // Soft lavender
+                3 -> { pr = 0.92f; pg = 0.44f; pb = 0.34f } // Wild poppy coral
+                else -> { pr = 0.52f; pg = 0.69f; pb = 0.95f } // Sky cornflower
             }
-            val pRad = 1.6f + grassRand01(seed + 4) * 1.1f
-            val pDip = 0.5f
+            val pRad = 1.75f + grassRand01(seed + 4) * 1.2f
+            val pDip = 0.55f
             for (pi in 0 until 2) {
                 val pAng = ang + pi * 1.5707964f
                 val px = cos(pAng) * pRad; val pz = sin(pAng) * pRad
-                val qx = -sin(pAng) * pRad * 0.65f; val qz = cos(pAng) * pRad * 0.65f
+                val qx = -sin(pAng) * pRad * 0.68f; val qz = cos(pAng) * pRad * 0.68f
                 out.add12(tx - px, ty + pDip, tz - pz, 0f, 1f, 0f, 0f, 1f, pr, pg, pb, 0.15f)
                 out.add12(tx + px, ty + pDip, tz + pz, 0f, 1f, 0f, 1f, 1f, pr, pg, pb, 0.15f)
-                out.add12(tx + qx, ty - 0.35f, tz + qz, 0f, 1f, 0f, 0.5f, 1f, pr * 0.92f, pg * 0.90f, pb * 0.86f, 0.15f)
+                out.add12(tx + qx, ty - 0.32f, tz + qz, 0f, 1f, 0f, 0.5f, 1f, pr * 0.90f, pg * 0.88f, pb * 0.84f, 0.15f)
             }
         }
+
+        // Pre-build chunk buffers so we can also scatter lush grass rings around trees, bushes, and rocks
+        val mainBufs = Array(grassGrid * grassGrid) { FloatBuf(baseTuftsPerChunk * 9 * 12) }
+        val closeBufs = Array(grassGrid * grassGrid) { FloatBuf(closeTuftsPerChunk * 12 * 12) }
+        val flowerBufs = Array(grassGrid * grassGrid) { FloatBuf(flowerClustersPerChunk * 3 * 9 * 12) }
 
         for (czIdx in 0 until grassGrid) {
             val zMin = czIdx * grassChunkSpan
             for (cxIdx in 0 until grassGrid) {
                 val xMin = cxIdx * grassChunkSpan
-                val mainBuf = FloatBuf(baseTuftsPerChunk * 9 * 12)
-                val closeBuf = FloatBuf(closeTuftsPerChunk * 9 * 12)
-                val flowerBuf = FloatBuf(flowerClustersPerChunk * 3 * 9 * 12)
+                val ci = czIdx * grassGrid + cxIdx
+                val mainBuf = mainBufs[ci]
+                val closeBuf = closeBufs[ci]
+                val flowerBuf = flowerBufs[ci]
 
                 for (i in 0 until baseTuftsPerChunk) {
                     val seed = (czIdx * 997 + cxIdx * 131) * 8192 + i * 17
@@ -2694,7 +2830,11 @@ class BattleGroundRenderer(
                     if (puddleVal > 128 || gravelVal > 175) continue
                     val dirtVal = sampleCtrlChannel(gx, gz, 1)
                     if (dirtVal > 205 && grassRand01(seed + 13) > 0.35f) continue
-                    emitGrassTuft(mainBuf, gx, gz, gy, seed, isClose = false)
+                    // Organic meadow clumping via Perlin patch noise
+                    val clump = PerlinNoise.fbm(gx * 0.0055f + 3f, gz * 0.0055f - 11f, octaves = 2) * 0.5f + 0.5f
+                    if (clump < 0.34f && grassRand01(seed + 15) > 0.45f) continue
+                    val hBoost = 0.88f + clump * 0.32f
+                    emitGrassTuft(mainBuf, gx, gz, gy, seed, isClose = false, heightBoost = hBoost)
                 }
 
                 for (i in 0 until closeTuftsPerChunk) {
@@ -2731,12 +2871,58 @@ class BattleGroundRenderer(
                         emitFlower(flowerBuf, fx, fz, terrainHeight(fx, fz), fs)
                     }
                 }
-
-                val ci = czIdx * grassGrid + cxIdx
-                grassChunks[ci] = if (mainBuf.isNotEmpty()) uploadColoredMesh(mainBuf) else null
-                grassCloseChunks[ci] = if (closeBuf.isNotEmpty()) uploadColoredMesh(closeBuf) else null
-                flowerChunks[ci] = if (flowerBuf.isNotEmpty()) uploadColoredMesh(flowerBuf) else null
             }
+        }
+
+        // Ground trees, bushes, and rocks naturally into meadows with taller collar grass tufts
+        for (ti in engine.trees.indices) {
+            val tr = engine.trees[ti]
+            val tufts = 4
+            for (k in 0 until tufts) {
+                val seed = 1500000 + ti * 37 + k * 13
+                val ang = grassRand01(seed + 1) * 6.2831855f
+                val rad = tr.r * (0.48f + grassRand01(seed + 2) * 0.58f)
+                val gx = (tr.x + cos(ang) * rad).coerceIn(20f, map - 20f)
+                val gz = (tr.y + sin(ang) * rad).coerceIn(20f, map - 20f)
+                if (isGrassBlocked(gx, gz)) continue
+                val cxIdx = (gx / grassChunkSpan).toInt().coerceIn(0, grassGrid - 1)
+                val czIdx = (gz / grassChunkSpan).toInt().coerceIn(0, grassGrid - 1)
+                emitGrassTuft(closeBufs[czIdx * grassGrid + cxIdx], gx, gz, terrainHeight(gx, gz), seed, isClose = true, heightBoost = 1.24f)
+            }
+        }
+        for (bi in engine.bushes.indices) {
+            val bsh = engine.bushes[bi]
+            for (k in 0 until 3) {
+                val seed = 2100000 + bi * 29 + k * 11
+                val ang = grassRand01(seed + 1) * 6.2831855f
+                val rad = bsh.r * (0.95f + grassRand01(seed + 2) * 0.72f)
+                val gx = (bsh.x + cos(ang) * rad).coerceIn(20f, map - 20f)
+                val gz = (bsh.y + sin(ang) * rad).coerceIn(20f, map - 20f)
+                if (isGrassBlocked(gx, gz)) continue
+                val cxIdx = (gx / grassChunkSpan).toInt().coerceIn(0, grassGrid - 1)
+                val czIdx = (gz / grassChunkSpan).toInt().coerceIn(0, grassGrid - 1)
+                emitGrassTuft(closeBufs[czIdx * grassGrid + cxIdx], gx, gz, terrainHeight(gx, gz), seed, isClose = true, heightBoost = 1.18f)
+            }
+        }
+        for (ri in engine.rocks.indices) {
+            val r = engine.rocks[ri]
+            for (k in 0 until 4) {
+                val seed = 2800000 + ri * 41 + k * 17
+                val ang = grassRand01(seed + 1) * 6.2831855f
+                val rad = r.r * (0.96f + grassRand01(seed + 2) * 0.36f)
+                val gx = (r.x + cos(ang) * rad).coerceIn(20f, map - 20f)
+                val gz = (r.y + sin(ang) * rad).coerceIn(20f, map - 20f)
+                if (isGrassBlocked(gx, gz)) continue
+                val cxIdx = (gx / grassChunkSpan).toInt().coerceIn(0, grassGrid - 1)
+                val czIdx = (gz / grassChunkSpan).toInt().coerceIn(0, grassGrid - 1)
+                emitGrassTuft(mainBufs[czIdx * grassGrid + cxIdx], gx, gz, terrainHeight(gx, gz), seed, isClose = false, heightBoost = 1.22f)
+            }
+        }
+
+        for (ci in 0 until grassGrid * grassGrid) {
+            grassChunks[ci] = if (mainBufs[ci].isNotEmpty()) uploadColoredMesh(mainBufs[ci]) else null
+            grassCloseChunks[ci] = if (closeBufs[ci].isNotEmpty()) uploadColoredMesh(closeBufs[ci]) else null
+            flowerChunks[ci] = if (flowerBufs[ci].isNotEmpty()) uploadColoredMesh(flowerBufs[ci]) else null
         }
     }
 
@@ -4033,24 +4219,29 @@ class BattleGroundRenderer(
             "w.x+=dx;w.y+=dy;w.z+=dz;wn=normalize(vec3(-dhx,1.0,-dhz));" +
             "}else if(uVsWaveMode>1.5&&uVsWaveMode<2.5){" +
             "float tip=clamp(uv.y,0.0,1.0);float bend=tip*tip;" +
-            "float slowWave=sin(w.x*0.0022+w.z*0.0014+uVsTime*1.35);" +
-            "float crossGust=cos(w.x*0.0068-w.z*0.0045+uVsTime*2.45)*0.45;" +
-            "float flutter=sin(w.x*0.032+w.z*0.029+uVsTime*3.80)*0.18;" +
+            "float slowWave=sin(w.x*0.0024+w.z*0.0016+uVsTime*1.40);" +
+            "float crossGust=cos(w.x*0.0072-w.z*0.0048+uVsTime*2.55)*0.48;" +
+            "float flutter=sin(w.x*0.036+w.z*0.032+uVsTime*4.00)*0.22;" +
             "float gust=slowWave+crossGust+flutter;" +
-            "w.x+=gust*4.5*bend;w.z+=gust*2.5*bend;w.y-=abs(gust)*0.85*bend;" +
+            "w.x+=gust*5.2*bend;w.z+=gust*2.9*bend;w.y-=abs(gust)*0.95*bend;" +
+            // Smooth camera-distance sink so far grass fades organically into terrain instead of popping
+            "float camDistG=length(w.xz-uVsEye.xz);" +
+            "float distShrink=smoothstep(1050.0,1680.0,camDistG);" +
+            "w.y-=distShrink*5.2*tip;" +
             "vec2 pd=w.xz-uVsPlayerPos.xz;float pd2=dot(pd,pd);" +
-            "if(pd2<1800.0&&pd2>0.01){" +
-            "float pDist=sqrt(pd2);float push=(1.0-pDist/42.4);push=push*push*bend;" +
+            "if(pd2<2000.0&&pd2>0.01){" +
+            "float pDist=sqrt(pd2);float push=(1.0-pDist/44.7);push=push*push*bend;" +
             "float yClose=1.0-smoothstep(4.0,26.0,abs(w.y-uVsPlayerPos.y));" +
             "vec2 dir=pd/pDist;" +
-            "w.x+=dir.x*push*11.0*yClose;w.z+=dir.y*push*11.0*yClose;w.y-=push*4.2*yClose;}" +
+            "w.x+=dir.x*push*12.0*yClose;w.z+=dir.y*push*12.0*yClose;w.y-=push*4.5*yClose;}" +
             "}else if(uVsWaveMode>2.5){" +
-            // Layered rolling breeze sway + subtle leaf flutter for tree canopies and bushes
-            "float sw1=sin(w.x*0.015+w.z*0.012+uVsTime*1.32);" +
-            "float sw2=cos(w.x*0.048-w.y*0.034+w.z*0.041+uVsTime*2.75)*0.48;" +
-            "float flut=sin(w.x*0.12+w.z*0.11+uVsTime*4.2)*0.18;" +
-            "float lf=(sw1+sw2+flut)*3.1;" +
-            "w.x+=lf;w.z+=lf*0.68;w.y+=(sw2+flut)*1.15;}" +
+            // Organic differential leaf shimmer + gentle height-modulated canopy sway (no rigid slab sliding)
+            "float sw1=sin(w.x*0.014+w.z*0.011+uVsTime*1.28);" +
+            "float sw2=cos(w.x*0.052-w.y*0.038+w.z*0.044+uVsTime*2.65)*0.52;" +
+            "float flut=sin(w.x*0.16+w.y*0.09+w.z*0.14+uVsTime*4.4)*0.26;" +
+            "float crownAmp=clamp(0.45+0.55*uv.y,0.35,1.0);" +
+            "float lf=(sw1+sw2+flut)*2.35*crownAmp;" +
+            "w.x+=lf;w.z+=lf*0.64;w.y+=(sw2*0.65+flut)*0.95*crownAmp;}" +
             "vec3 ev=uVsEye-w.xyz;vToEye=ev*0.004;" +
             "vn=wn;vVCol=aVCol;" +
             "vUvGi=vec4(uv,clamp(w.xz/uMapSize,0.002,0.998));" +
@@ -4194,8 +4385,10 @@ class BattleGroundRenderer(
             "vec3 rimCol=mix(vec3(0.62,0.82,1.0),vec3(1.0,0.97,0.90),clamp(rawNdotL*0.5+0.5,0.0,1.0));" +
             "lit+=rimCol*rimF*rimSun*uMatFx.z*(0.42+0.58*ao);}" +
             "if(uWaveMode>1.5){" +
-            "float gS=max(dot(-V,L),0.0);float sss=gS*gS*gS*clamp(vuv.y,0.0,1.0)*0.18;" +
-            "lit+=albedo*vec3(1.06,1.02,0.76)*sss*(0.45+0.55*sunVis);}" +
+            // Rich sunlit foliage subsurface scattering (warm translucent glow at grass tips & sunlit canopy edges)
+            "float gS=max(dot(-V,L)*0.75+0.25,0.0);float tipW=clamp(vuv.y*0.85+0.15,0.0,1.0);" +
+            "float sss=(gS*gS*gS*0.36+0.06)*tipW;" +
+            "lit+=albedo*vec3(1.12,1.08,0.68)*sss*(0.38+0.62*sunVis);}" +
             "if(uCoat>0.01){" +
             "float ca=0.0049;float cDen=NdotH*NdotH*(ca-1.0)+1.0;" +
             "float cD=ca/(3.14159*cDen*cDen+0.0001);" +

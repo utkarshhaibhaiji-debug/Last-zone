@@ -48,6 +48,7 @@ class GameEngine(
     val pickups = ArrayList<Pickup>()
     val players = ArrayList<Combatant>()
     val bullets = ArrayList<Bullet>()
+    val shells = ArrayList<ShellCasing>()
     val grenades = ArrayList<Grenade>()
     val particles = ArrayList<Particle>()
     val drops = ArrayList<SupplyDrop>()
@@ -721,7 +722,7 @@ class GameEngine(
         soundEngine.ensurePreloaded()
         buildWorld()
         spawnPlayers()
-        bullets.clear(); grenades.clear(); particles.clear(); drops.clear()
+        bullets.clear(); shells.clear(); grenades.clear(); particles.clear(); drops.clear()
         feed.clear(); damageNumbers.clear()
         scoped = false; crouch = false; sprinting = false; firing = false
         bagOpen = false; settingsOpen = false; devMapOpen = false
@@ -1767,60 +1768,159 @@ class GameEngine(
             return
         }
         p.mag[w.id]--
-        p.muzzleFlash = 0.065f
+        p.muzzleFlash = when (w.id) { 4 -> 0.085f; 2 -> 0.080f; 3 -> 0.068f; else -> 0.055f }
         p.recoilAnim = 1.0f
         p.emoteTimer = 0f
         p.minimapBlip = 1.6f
 
-        var a = rawAng
-        var pitch = rawPitch
-        if (p.isPlayer && config.aimAssist) {
-            var bestTarget: Combatant? = null
-            var bestDiff = if (scoped) 0.08f else 0.11f
+        val spreadMult = if (p.isPlayer && scoped) 0.12f else if (p.crouch) 0.62f else 1f
+        val baseDirX: Float
+        val baseDirY: Float
+        val baseDirZ: Float
+        val originX: Float
+        val originY: Float
+        val originZ: Float
+        if (p.isPlayer) {
+            // Compute exact camera optical-center ray matching BattleGroundRenderer's camera
+            val fx = cos(rawAng)
+            val fy = sin(rawAng)
+            val rx = -fy
+            val ry = fx
+            val hideSelf = scoped || config.fpp
+            val crouchDrop = if (p.crouch) 11f else if (p.landingRollT > 0f) {
+                sin((p.landingRollT / 0.42f).coerceIn(0f, 1f) * 3.1415927f) * 9f
+            } else 0f
+            val cb = when {
+                scoped -> -8f
+                config.fpp -> -6f
+                else -> 134f
+            }
+            val cr = if (hideSelf) 0f else 28f
+            val tgtSide = if (hideSelf) 0f else 21f
+            val ex = p.x - fx * cb + rx * cr
+            val ey = p.y - fy * cb + ry * cr
+            val ez = max((if (hideSelf) 35f else 72f) + p.py - crouchDrop, terrainHeight(ex, ey) + 16f)
+            val tx = p.x + fx * 200f + rx * tgtSide
+            val ty = p.y + fy * 200f + ry * tgtSide
+            val tz = (if (hideSelf) 33f else 28f) + p.py - crouchDrop + sin(rawPitch) * 185f
+            val rdx = tx - ex; val rdy = ty - ey; val rdz = tz - ez
+            val rLen = hypot3(rdx, rdy, rdz).coerceAtLeast(1e-4f)
+            val ux = rdx / rLen; val uy = rdy / rLen; val uz = rdz / rLen
+
+            val tPlayerMin = if (hideSelf) 4f else (cb + 14f)
+            var aimDist = w.range + tPlayerMin
+
+            // Check enemy hitboxes along the exact crosshair ray first
             for (i in 1 until players.size) {
                 val o = players[i]
-                if (o.dead) continue
-                val dd = hypot(o.x - p.x, o.y - p.y)
-                if (dd > 680f) continue
-                val angTo = atan2(o.y - p.y, o.x - p.x)
-                val diff = atan2(sin(angTo - a), cos(angTo - a))
-                if (abs(diff) < bestDiff) { bestDiff = abs(diff); bestTarget = o }
+                if (o.dead || o.inPlane) continue
+                val ox = o.x - ex; val oy = o.y - ey
+                val hSq = ux * ux + uy * uy
+                val tClosest = if (hSq > 1e-5f) (ox * ux + oy * uy) / hSq else -1f
+                if (tClosest < tPlayerMin || tClosest >= aimDist) continue
+                val px = ex + ux * tClosest
+                val py = ey + uy * tClosest
+                val hitR = o.r + 7f
+                if (hypot(px - o.x, py - o.y) > hitR) continue
+                val pz = ez + uz * tClosest
+                val bh = if (o.crouch) 30f else 43f
+                if (pz in (o.py - 6f)..(o.py + bh + 6f)) {
+                    aimDist = tClosest
+                }
             }
-            if (bestTarget != null) {
-                val ta = atan2(bestTarget.y - p.y, bestTarget.x - p.x)
-                val td = hypot(bestTarget.x - p.x, bestTarget.y - p.y)
-                a += atan2(sin(ta - a), cos(ta - a)) * 0.42f
-                pitch += (atan2(bestTarget.py + 23f - (p.py + 26f), max(18f, td)) - pitch) * 0.38f
+            // Ray-march solids & terrain along crosshair ray (coarse then fine step for budget speed)
+            var t = tPlayerMin
+            while (t < aimDist) {
+                val rxP = ex + ux * t
+                val ryP = ey + uy * t
+                val rzP = ez + uz * t
+                if (rzP <= terrainHeight(rxP, ryP) || hitsSolid(rxP, ryP, rzP)) {
+                    var tf = max(tPlayerMin, t - 20f)
+                    while (tf < t) {
+                        val fxP = ex + ux * tf
+                        val fyP = ey + uy * tf
+                        val fzP = ez + uz * tf
+                        if (fzP <= terrainHeight(fxP, fyP) || hitsSolid(fxP, fyP, fzP)) {
+                            t = tf
+                            break
+                        }
+                        tf += 4f
+                    }
+                    aimDist = t
+                    break
+                }
+                t += 22f
             }
+
+            val aimX = ex + ux * aimDist
+            val aimY = ey + uy * aimDist
+            val aimZ = ez + uz * aimDist
+
+            if (hideSelf) {
+                originX = ex + ux * 12f
+                originY = ey + uy * 12f
+                originZ = ez + uz * 12f
+                baseDirX = ux; baseDirY = uy; baseDirZ = uz
+            } else {
+                // Spawn from character's right-shoulder muzzle height aimed directly at aimPt
+                originX = p.x + fx * 18f + rx * 6f
+                originY = p.y + fy * 18f + ry * 6f
+                originZ = p.py + (if (p.crouch) 22f else 33f)
+                val mx = aimX - originX; val my = aimY - originY; val mz = aimZ - originZ
+                val mLen = hypot3(mx, my, mz).coerceAtLeast(1e-4f)
+                baseDirX = mx / mLen; baseDirY = my / mLen; baseDirZ = mz / mLen
+            }
+        } else {
+            val bz = p.py + if (p.crouch) 20f else 26f
+            originX = p.x + cos(rawAng) * 20f
+            originY = p.y + sin(rawAng) * 20f
+            originZ = bz
+            baseDirX = cos(rawAng) * cos(rawPitch)
+            baseDirY = sin(rawAng) * cos(rawPitch)
+            baseDirZ = sin(rawPitch)
         }
 
-        val spreadMult = if (p.isPlayer && scoped) 0.25f else if (p.crouch) 0.62f else 1f
-        val bz = p.py + if (p.crouch) 20f else 26f
+        // Convert base direction back to yaw/pitch for pellet spread
+        val baseYaw = atan2(baseDirY, baseDirX)
+        val basePitch = atan2(baseDirZ, hypot(baseDirX, baseDirY).coerceAtLeast(1e-4f))
+
         for (j in 0 until w.pellets) {
-            val aa = a + (Random.nextFloat() - 0.5f) * w.spread * spreadMult
-            val pp = pitch + (Random.nextFloat() - 0.5f) * w.spread * spreadMult * 0.5f
+            val sAmt = if (p.isPlayer && j == 0 && w.pellets == 1 && scoped) 0f else w.spread * spreadMult
+            val aa = baseYaw + (Random.nextFloat() - 0.5f) * sAmt
+            val pp = basePitch + (Random.nextFloat() - 0.5f) * sAmt * 0.6f
+            val cp = cos(pp)
             bullets.add(
                 Bullet(
-                    x = p.x + cos(aa) * 20f,
-                    y = p.y + sin(aa) * 20f,
-                    z = bz,
-                    vx = cos(aa) * cos(pp) * w.bulletSpeed,
-                    vy = sin(aa) * cos(pp) * w.bulletSpeed,
+                    x = originX,
+                    y = originY,
+                    z = originZ,
+                    vx = cos(aa) * cp * w.bulletSpeed,
+                    vy = sin(aa) * cp * w.bulletSpeed,
                     vz = sin(pp) * w.bulletSpeed,
                     damage = w.damage,
                     headMult = w.headMult,
                     life = w.range,
                     owner = p,
                     sniper = w.id == 4,
+                    weaponId = w.id,
+                    prevX = originX,
+                    prevY = originY,
+                    prevZ = originZ,
                 )
             )
         }
+
+        // Eject spinning empty shell casing (right + slightly up/back from receiver)
+        if (p.isPlayer || hypot(p.x - (player?.x ?: 0f), p.y - (player?.y ?: 0f)) < 600f) {
+            spawnShellCasing(p, w.id)
+        }
+
         if (p.isPlayer) {
             soundEngine.playShot(w.id, 0f, 1f)
             val isHeavy = w.id == 4 || w.id == 2
-            spread = min(1.3f, spread + if (w.id == 2) 0.9f else 0.4f)
-            shake = min(7.5f, shake + w.kick * if (isHeavy) 58f else 38f)
-            fovPunch = min(6.5f, fovPunch + when (w.id) { 4 -> 5.2f; 2 -> 3.6f; else -> 1.1f })
+            spread = min(1.3f, spread + when (w.id) { 2 -> 0.85f; 4 -> 0.70f; 3 -> 0.36f; 1 -> 0.24f; else -> 0.28f })
+            shake = min(7.5f, shake + w.kick * if (isHeavy) 58f else 36f)
+            fovPunch = min(6.5f, fovPunch + when (w.id) { 4 -> 5.4f; 2 -> 3.8f; 3 -> 1.4f; else -> 0.85f })
             val kickAmt = w.kick * if (scoped) 0.42f else 0.65f
             val newPitch = min(0.7f, p.pitch + kickAmt)
             recoilPending = (recoilPending + (newPitch - p.pitch)).coerceAtMost(0.16f)
@@ -1835,6 +1935,45 @@ class GameEngine(
                 }
             }
         }
+    }
+
+    private fun spawnShellCasing(p: Combatant, weaponId: Int) {
+        val cap = when (config.graphicsQuality) {
+            GraphicsQuality.LOW -> 18
+            GraphicsQuality.MEDIUM -> 32
+            GraphicsQuality.HIGH -> 48
+        }
+        if (shells.size >= cap) shells.removeAt(0)
+        val fx = cos(p.ang); val fy = sin(p.ang)
+        val rx = -fy; val ry = fx
+        val ejX = p.x + fx * 10f + rx * 7f
+        val ejY = p.y + fy * 10f + ry * 7f
+        val ejZ = p.py + (if (p.crouch) 24f else 34f)
+        val rightSpd = rnd(68f, 108f)
+        val backSpd = rnd(-28f, -4f)
+        val upSpd = rnd(72f, 118f)
+        val kind = when (weaponId) {
+            2 -> 1 // red shotgun hull
+            4 -> 2 // heavy sniper brass
+            else -> 0 // brass casing
+        }
+        val maxLife = if (config.graphicsQuality == GraphicsQuality.LOW) 1.4f else 2.2f
+        shells.add(
+            ShellCasing(
+                x = ejX, y = ejY, z = ejZ,
+                vx = rx * rightSpd + fx * backSpd,
+                vy = ry * rightSpd + fy * backSpd,
+                vz = upSpd,
+                rotX = rnd(0f, 6.28f),
+                rotY = rnd(0f, 6.28f),
+                vRotX = rnd(14f, 26f),
+                vRotY = rnd(10f, 20f),
+                life = maxLife,
+                maxLife = maxLife,
+                kind = kind,
+                groundY = floorAt(ejX, ejY, ejZ),
+            )
+        )
     }
 
     private fun burst(
@@ -2064,6 +2203,28 @@ class GameEngine(
             pt.x += pt.vx * dt
             pt.y += pt.vy * dt
             pt.z = max(pt.groundY + 1f, pt.z + pt.vz * dt)
+        }
+
+        // Empty ejected shell casings (gravity + floor bounce + spin)
+        for (i in shells.lastIndex downTo 0) {
+            val sh = shells[i]
+            sh.life -= dt
+            if (sh.life <= 0f) {
+                shells.removeAt(i)
+                continue
+            }
+            sh.vz -= 420f * dt
+            sh.x += sh.vx * dt
+            sh.y += sh.vy * dt
+            sh.z += sh.vz * dt
+            sh.rotX += sh.vRotX * dt
+            sh.rotY += sh.vRotY * dt
+            if (sh.z < sh.groundY + 0.8f) {
+                sh.z = sh.groundY + 0.8f
+                sh.vz = if (abs(sh.vz) > 25f) -sh.vz * 0.38f else 0f
+                sh.vx *= 0.52f
+                sh.vy *= 0.52f
+            }
         }
 
         if (phase != GamePhase.PLAY || settingsOpen) {
@@ -2489,7 +2650,7 @@ class GameEngine(
                 val targetAir = if (!p.swimming && p.py > fl + 3f) 1f else 0f
                 p.airBlend += (targetAir - p.airBlend) * min(1f, 12f * dt)
                 p.fireCdMs -= dt * 1000f
-                if ((firing || keySpace) && p.fireCdMs <= 0f && p.reloadMsLeft <= 0f) {
+                if ((firing || keySpace) && p.currentWeapon().automatic && p.fireCdMs <= 0f && p.reloadMsLeft <= 0f) {
                     fireWeapon(p, p.ang, p.pitch)
                     p.fireCdMs = p.currentWeapon().rateMs
                 }
@@ -2768,22 +2929,24 @@ class GameEngine(
         // Bullets
         for (i in bullets.lastIndex downTo 0) {
             val bu = bullets[i]
+            bu.prevX = bu.x; bu.prevY = bu.y; bu.prevZ = bu.z
             val dx = bu.vx * dt; val dy = bu.vy * dt; val dz = bu.vz * dt
             bu.x += dx; bu.y += dy; bu.z += dz
             bu.life -= hypot3(dx, dy, dz)
             var gone = bu.life <= 0f || bu.x < 0f || bu.y < 0f || bu.x > GameConst.MAP || bu.y > GameConst.MAP
             if (!gone) {
+                val sparkCount = if (config.graphicsQuality == GraphicsQuality.LOW) 2 else 5
                 val groundZ = terrainHeight(bu.x, bu.y)
                 if (bu.z < groundZ) {
-                    burst(bu.x, bu.y, groundZ + 2f, 3, 0.66f, 0.58f, 0.44f, 60f, soft = true, grow = 18f)
-                    burst(bu.x, bu.y, groundZ + 3f, 2, 1.0f, 0.80f, 0.34f, 135f, soft = false)
+                    burst(bu.x, bu.y, groundZ + 2f, 2, 0.68f, 0.60f, 0.46f, 65f, soft = true, grow = 16f)
+                    burst(bu.x, bu.y, groundZ + 3f, sparkCount, 1.0f, 0.84f, 0.36f, 165f, soft = false)
                     val sp = SoundEngine.spatialize(p.x, p.y, p.ang, bu.x, bu.y, 520f)
                     if (sp.gain > 0.08f) soundEngine.playBulletImpact(sp.pan, sp.gain * 0.52f)
                     gone = true
                 } else if (hitsSolid(bu.x, bu.y, bu.z)) {
                     // Bullet impact sparks + soft concrete/dust smoke puff
-                    burst(bu.x - dx * 0.4f, bu.y - dy * 0.4f, bu.z - dz * 0.4f, 4, 1.0f, 0.78f, 0.28f, 155f, soft = false)
-                    burst(bu.x - dx * 0.5f, bu.y - dy * 0.5f, bu.z - dz * 0.5f, 3, 0.74f, 0.72f, 0.68f, 42f, soft = true, grow = 22f)
+                    burst(bu.x - dx * 0.4f, bu.y - dy * 0.4f, bu.z - dz * 0.4f, sparkCount + 1, 1.0f, 0.82f, 0.28f, 185f, soft = false)
+                    burst(bu.x - dx * 0.5f, bu.y - dy * 0.5f, bu.z - dz * 0.5f, 2, 0.76f, 0.74f, 0.70f, 44f, soft = true, grow = 20f)
                     val sp = SoundEngine.spatialize(p.x, p.y, p.ang, bu.x, bu.y, 520f)
                     if (sp.gain > 0.08f) soundEngine.playBulletImpact(sp.pan, sp.gain * 0.68f)
                     gone = true
@@ -2793,15 +2956,24 @@ class GameEngine(
                 for (t in players) {
                     if (t.dead || t.inPlane || t === bu.owner) continue
                     val hitR = t.r + 7f
-                    val tx = bu.x - t.x
+                    val segX = bu.x - bu.prevX
+                    val segY = bu.y - bu.prevY
+                    val segLenSq = segX * segX + segY * segY
+                    val u = if (segLenSq > 1e-4f) {
+                        (((t.x - bu.prevX) * segX + (t.y - bu.prevY) * segY) / segLenSq).coerceIn(0f, 1f)
+                    } else 1f
+                    val cx = bu.prevX + segX * u
+                    val cy = bu.prevY + segY * u
+                    val tx = cx - t.x
                     if (abs(tx) >= hitR) continue
-                    val ty = bu.y - t.y
+                    val ty = cy - t.y
                     if (abs(ty) >= hitR) continue
+                    val cz = bu.prevZ + (bu.z - bu.prevZ) * u
                     val bh = if (t.crouch) 30f else 43f
-                    if (bu.z >= t.py - 6f && bu.z <= t.py + bh + 6f && hypot(tx, ty) < hitR) {
-                        val hs = bu.z >= t.py + if (t.crouch) 22f else 31f
-                        hurt(t, if (hs) bu.damage * bu.headMult else bu.damage, bu.owner, hs, bu.owner.currentWeapon().shortName)
-                        burst(bu.x, bu.y, bu.z, if (hs) 9 else 5, if (hs) 1f else 0.92f, if (hs) 0.78f else 0.18f, 0.18f, 115f)
+                    if (cz >= t.py - 6f && cz <= t.py + bh + 6f && hypot(tx, ty) < hitR) {
+                        val hs = cz >= t.py + if (t.crouch) 22f else 31f
+                        hurt(t, if (hs) bu.damage * bu.headMult else bu.damage, bu.owner, hs, WEAPONS[bu.weaponId.coerceIn(0, WEAPONS.lastIndex)].shortName)
+                        burst(cx, cy, cz, if (hs) 9 else 5, if (hs) 1f else 0.92f, if (hs) 0.78f else 0.18f, 0.18f, 115f)
                         gone = true
                         break
                     }

@@ -281,8 +281,9 @@ internal object StaticWorldBatcher {
         val shadowDisc = buildDiscData(seg = 8)
         val trunk = buildTrunkData(seg = 6)
         val branch = buildBranchData(seg = 5)
-        val pineBough = buildPineBoughData(seg = 6)
+        val pineBough = buildPineBoughData(seg = 9)
         val canopy = buildCanopyData()
+        val fern = buildFernData()
 
         val vboCollector = ArrayList<Int>(512)
 
@@ -413,15 +414,18 @@ internal object StaticWorldBatcher {
             b.emit(StaticBucket.SHADOW, shadowDisc, tr.x, gy + 0.6f, tr.y, r * (if (tr.kind == 2) 0.72f else 1.28f), 1f, r * (if (tr.kind == 2) 0.72f else 1.28f), 0f, cShadow, 0f)
             when (tr.kind) {
                 1 -> {
-                    // Tall pine: bowed bark trunk + 4 tiered jagged layered bough cones
-                    val trH = r * 2.55f * hs + 10f
-                    b.emit(StaticBucket.WOOD, trunk, tr.x, gy - 10f, tr.y, r * 0.24f, trH, r * 0.24f, ang, vary(cTrunk, seed, 0.04f), 0.86f)
-                    val crownBase = gy + r * 0.85f * hs
-                    val crownSpan = r * 2.75f * hs
-                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.35f, crownBase, tr.y - sa * bendTop * 0.35f, r * 1.45f, crownSpan * 0.56f, r * 1.45f, ang, vary(cPine1, seed + 1f, 0.035f), 0.70f)
-                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.58f, crownBase + crownSpan * 0.32f, tr.y - sa * bendTop * 0.58f, r * 1.18f, crownSpan * 0.50f, r * 1.18f, ang + 0.68f, vary(cPine2, seed + 2f, 0.04f), 0.70f)
-                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.82f, crownBase + crownSpan * 0.62f, tr.y - sa * bendTop * 0.82f, r * 0.86f, crownSpan * 0.44f, r * 0.86f, ang + 1.35f, vary(cPine2, seed + 3f, 0.04f), 0.68f)
-                    b.emit(StaticBucket.FOLIAGE, pineBough, tipX, crownBase + crownSpan * 0.88f, tipZ, r * 0.54f, crownSpan * 0.38f, r * 0.54f, ang + 2.1f, vary(cPineTop, seed + 4f, 0.045f), 0.64f)
+                    // Tall pine: bowed bark trunk + 5 drooping scalloped evergreen bough tiers + understory fern ring
+                    val trH = r * 2.65f * hs + 10f
+                    b.emit(StaticBucket.WOOD, trunk, tr.x, gy - 10f, tr.y, r * 0.23f, trH, r * 0.23f, ang, vary(cTrunk, seed, 0.04f), 0.86f)
+                    val crownBase = gy + r * 0.78f * hs
+                    val crownSpan = r * 2.95f * hs
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.28f, crownBase, tr.y - sa * bendTop * 0.28f, r * 1.56f, crownSpan * 0.48f, r * 1.56f, ang, vary(cPine1, seed + 1f, 0.035f), 0.78f)
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.46f, crownBase + crownSpan * 0.24f, tr.y - sa * bendTop * 0.46f, r * 1.32f, crownSpan * 0.44f, r * 1.32f, ang + 0.56f, vary(cPine1, seed + 2f, 0.04f), 0.78f)
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.65f, crownBase + crownSpan * 0.47f, tr.y - sa * bendTop * 0.65f, r * 1.06f, crownSpan * 0.40f, r * 1.06f, ang + 1.24f, vary(cPine2, seed + 3f, 0.045f), 0.76f)
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tr.x + ca * bendTop * 0.82f, crownBase + crownSpan * 0.69f, tr.y - sa * bendTop * 0.82f, r * 0.78f, crownSpan * 0.36f, r * 0.78f, ang + 1.98f, vary(cPine2, seed + 4f, 0.045f), 0.74f)
+                    b.emit(StaticBucket.FOLIAGE, pineBough, tipX, crownBase + crownSpan * 0.88f, tipZ, r * 0.48f, crownSpan * 0.34f, r * 0.48f, ang + 2.75f, vary(cPineTop, seed + 5f, 0.05f), 0.72f)
+                    b.emit(StaticBucket.FOLIAGE, fern, tr.x + ca * r * 0.35f, gy - 0.5f, tr.y - sa * r * 0.35f, r * 0.58f, r * 0.40f, r * 0.58f, ang + 0.8f, vary(cBushDark, seed + 6f, 0.04f), 0.68f)
+                    b.emit(StaticBucket.FOLIAGE, fern, tr.x - ca * r * 0.30f, gy - 0.5f, tr.y + sa * r * 0.38f, r * 0.48f, r * 0.34f, r * 0.48f, ang + 3.4f, vary(cPine1, seed + 7f, 0.04f), 0.68f)
                 }
                 2 -> {
                     // Dead weathered gnarled tree: bare bent trunk + crooked forked dead limbs & snapped stubs
@@ -451,13 +455,16 @@ internal object StaticWorldBatcher {
                     // Forked angled branches reaching into canopy clusters
                     b.emit(StaticBucket.WOOD, branch, midX, forkY, midZ, r * 0.13f, r * 1.15f, r * 0.13f, ang + 0.4f, trunkCol, 0.85f, pitchZ = 0.58f)
                     b.emit(StaticBucket.WOOD, branch, midX, forkY + r * 0.15f, midZ, r * 0.12f, r * 1.05f, r * 0.12f, ang + 2.8f, trunkCol, 0.85f, pitchZ = -0.52f)
-                    // Layered asymmetric leaf clusters (darker shaded base, rich mid, warm sunlit top)
+                    // Layered asymmetric leaf clusters (darker shaded base, rich mid, warm sunlit top) + understory ferns
                     val cY = gy + trH * 0.86f
-                    b.emit(StaticBucket.FOLIAGE, canopy, midX, cY - r * 0.20f, midZ, r * 2.15f, r * 1.10f, r * 2.05f, ang, vary(lowCol, seed + 1f, 0.045f), 0.72f)
-                    b.emit(StaticBucket.FOLIAGE, canopy, tipX + ca * r * 0.65f, cY + r * 0.16f, tipZ - sa * r * 0.55f, r * 1.72f, r * 1.12f, r * 1.65f, ang + 0.9f, vary(midCol, seed + 2f, 0.055f), 0.72f)
-                    b.emit(StaticBucket.FOLIAGE, canopy, tipX - ca * r * 0.62f, cY + r * 0.24f, tipZ + sa * r * 0.58f, r * 1.65f, r * 1.08f, r * 1.68f, ang + 2.2f, vary(midCol, seed + 3f, 0.055f), 0.72f)
-                    b.emit(StaticBucket.FOLIAGE, canopy, tipX - sa * r * 0.58f, cY + r * 0.10f, tipZ - ca * r * 0.52f, r * 1.52f, r * 1.02f, r * 1.56f, ang + 3.4f, vary(lowCol, seed + 4f, 0.045f), 0.72f)
-                    b.emit(StaticBucket.FOLIAGE, canopy, tipX + sa * r * 0.24f, cY + r * 0.72f, tipZ + ca * r * 0.18f, r * 1.62f, r * 1.18f, r * 1.58f, ang + 1.5f, vary(topCol, seed + 5f, 0.06f), 0.68f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, midX, cY - r * 0.24f, midZ, r * 2.28f, r * 1.14f, r * 2.18f, ang, vary(lowCol, seed + 1f, 0.045f), 0.80f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX + ca * r * 0.72f, cY + r * 0.14f, tipZ - sa * r * 0.58f, r * 1.78f, r * 1.18f, r * 1.72f, ang + 0.9f, vary(midCol, seed + 2f, 0.055f), 0.80f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX - ca * r * 0.68f, cY + r * 0.26f, tipZ + sa * r * 0.60f, r * 1.70f, r * 1.12f, r * 1.74f, ang + 2.2f, vary(midCol, seed + 3f, 0.055f), 0.80f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX - sa * r * 0.62f, cY + r * 0.08f, tipZ - ca * r * 0.54f, r * 1.56f, r * 1.06f, r * 1.60f, ang + 3.4f, vary(lowCol, seed + 4f, 0.045f), 0.78f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX + sa * r * 0.26f, cY + r * 0.76f, tipZ + ca * r * 0.20f, r * 1.68f, r * 1.24f, r * 1.64f, ang + 1.5f, vary(topCol, seed + 5f, 0.06f), 0.76f)
+                    b.emit(StaticBucket.FOLIAGE, canopy, tipX + ca * r * 0.18f, cY + r * 0.92f, tipZ + sa * r * 0.34f, r * 1.16f, r * 0.84f, r * 1.18f, ang + 4.1f, vary(topCol, seed + 6f, 0.06f), 0.74f)
+                    b.emit(StaticBucket.FOLIAGE, fern, tr.x + ca * r * 0.34f, gy - 0.5f, tr.y + sa * r * 0.28f, r * 0.54f, r * 0.38f, r * 0.54f, ang + 0.5f, vary(lowCol, seed + 7f, 0.045f), 0.68f)
+                    b.emit(StaticBucket.FOLIAGE, fern, tr.x - ca * r * 0.36f, gy - 0.5f, tr.y - sa * r * 0.26f, r * 0.46f, r * 0.32f, r * 0.46f, ang + 2.9f, vary(midCol, seed + 8f, 0.045f), 0.68f)
                 }
             }
         }
@@ -470,39 +477,50 @@ internal object StaticWorldBatcher {
             val gy = bsh.baseY
             val bSeed = bsh.x * 0.021f + bsh.y * 0.019f
             cell.emit(StaticBucket.SHADOW, shadowDisc, bsh.x, gy + 0.5f, bsh.y, r * 1.42f, 1f, r * 1.42f, 0f, cShadow, 0f)
-            // Dense dark base shrub body grounded into terrain
-            cell.emit(
-                StaticBucket.FOLIAGE, canopy,
-                bsh.x, gy + r * 0.30f, bsh.y,
-                r * 2.55f, r * 1.28f, r * 2.45f, ang, vary(cBushDark, bSeed, 0.035f), 0.66f,
-            )
-            // Offset secondary crown lobe for organic asymmetric silhouette
-            val topCol = when (bi % 3) {
+            // Layered asymmetric shrub body + feathered fern collar (no boxy cube flowers)
+            val topCol = when (bi % 4) {
                 0 -> cPine2
                 1 -> cOak
-                else -> cBushOlive
+                2 -> cBushOlive
+                else -> cOakSun
             }
             cell.emit(
                 StaticBucket.FOLIAGE, canopy,
-                bsh.x + ca * r * 0.42f, gy + r * 0.66f, bsh.y + sa * r * 0.42f,
-                r * 1.85f, r * 1.15f, r * 1.78f, ang + 1.1f, vary(topCol, bSeed + 1f, 0.045f), 0.68f,
+                bsh.x, gy + r * 0.28f, bsh.y,
+                r * 2.52f, r * 1.24f, r * 2.42f, ang, vary(cBushDark, bSeed, 0.04f), 0.74f,
             )
             cell.emit(
                 StaticBucket.FOLIAGE, canopy,
-                bsh.x - ca * r * 0.38f, gy + r * 0.48f, bsh.y - sa * r * 0.32f,
-                r * 1.55f, r * 0.96f, r * 1.60f, ang + 2.3f, cPine1, 0.60f,
+                bsh.x + ca * r * 0.44f, gy + r * 0.66f, bsh.y + sa * r * 0.42f,
+                r * 1.88f, r * 1.16f, r * 1.80f, ang + 1.1f, vary(topCol, bSeed + 1f, 0.05f), 0.76f,
             )
-            // Subtle warm blossom accents on selected wild shrubs
-            if (bi % 5 == 0) {
+            cell.emit(
+                StaticBucket.FOLIAGE, canopy,
+                bsh.x - ca * r * 0.40f, gy + r * 0.46f, bsh.y - sa * r * 0.34f,
+                r * 1.58f, r * 0.96f, r * 1.62f, ang + 2.3f, vary(cPine1, bSeed + 2f, 0.045f), 0.70f,
+            )
+            cell.emit(
+                StaticBucket.FOLIAGE, fern,
+                bsh.x, gy - 0.5f, bsh.y,
+                r * 1.38f, r * 0.92f, r * 1.38f, ang + 0.4f, vary(topCol, bSeed + 3f, 0.05f), 0.68f,
+            )
+            // Organic small blossom sprays on selected wild shrubs (angled thin petals, not cubes)
+            if (bi % 4 == 0) {
+                val fCol = if (bi % 8 == 0) cBushFlower else floatArrayOf(0.96f, 0.92f, 0.86f)
                 cell.emit(
-                    StaticBucket.STUCCO, box,
-                    bsh.x + ca * r * 0.55f, gy + r * 0.92f, bsh.y + sa * r * 0.50f,
-                    2.8f, 2.2f, 2.8f, ang, cBushFlower, 0.12f,
+                    StaticBucket.STUCCO, canopy,
+                    bsh.x + ca * r * 0.56f, gy + r * 0.94f, bsh.y + sa * r * 0.48f,
+                    2.6f, 1.5f, 2.6f, ang, fCol, 0.10f,
                 )
                 cell.emit(
-                    StaticBucket.STUCCO, box,
-                    bsh.x - ca * r * 0.30f, gy + r * 0.80f, bsh.y + sa * r * 0.55f,
-                    2.4f, 2.0f, 2.4f, ang + 0.8f, cBushFlower, 0.12f,
+                    StaticBucket.STUCCO, canopy,
+                    bsh.x - ca * r * 0.34f, gy + r * 0.80f, bsh.y + sa * r * 0.52f,
+                    2.2f, 1.3f, 2.2f, ang + 1.1f, fCol, 0.10f,
+                )
+                cell.emit(
+                    StaticBucket.STUCCO, canopy,
+                    bsh.x + sa * r * 0.22f, gy + r * 1.02f, bsh.y - ca * r * 0.38f,
+                    1.9f, 1.2f, 1.9f, ang + 2.4f, fCol, 0.10f,
                 )
             }
         }
@@ -1040,23 +1058,47 @@ internal object StaticWorldBatcher {
     }
 
     private fun buildCanopyData(): FloatArray {
-        // Lightweight single sculpted icosphere cluster (60 verts vs 1,200 verts before);
-        // trees stack 5 offset clusters and bushes stack 3 for rich organic silhouettes.
-        val tris = buildIcosphereTris(subdiv = 0)
+        // Sculpted subdivided organic leaf-cluster mesh (80 tris) with multi-lobe silhouette
+        // and upward-biased sunlit crown normals for rich rounded trees & shrubs.
+        val tris = buildIcosphereTris(subdiv = 1)
         val v = FloatBuf(tris.size * 3 * 8)
         val rad = 0.54f
         for (tri in tris) {
             for (vi in 0 until 3) {
                 val dx = tri[vi * 3]; val dy = tri[vi * 3 + 1]; val dz = tri[vi * 3 + 2]
-                val bump = 1f + 0.14f * sin(dx * 4.8f + dz * 3.7f) * cos(dy * 4.2f)
-                val px = dx * rad * bump
-                val py = dy * rad * 0.80f * bump
-                val pz = dz * rad * bump
-                var nx = dx; var ny = dy + 0.36f; var nz = dz
+                val lobe = 1f + 0.15f * sin(dx * 5.2f + dz * 4.1f) * cos(dy * 4.6f) +
+                    0.07f * cos(dx * 9.4f - dz * 8.2f + dy * 5.8f)
+                val px = dx * rad * lobe
+                val py = dy * rad * 0.78f * lobe
+                val pz = dz * rad * lobe
+                var nx = dx * 0.86f; var ny = dy + 0.44f; var nz = dz * 0.86f
                 val nl = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(0.0001f)
                 nx /= nl; ny /= nl; nz /= nl
-                pushV(v, px, py, pz, nx, ny, nz, dx * 0.5f + 0.5f, dz * 0.5f + 0.5f)
+                pushV(v, px, py, pz, nx, ny, nz, dx * 0.75f + 0.5f, dz * 0.75f + 0.5f)
             }
+        }
+        return v.toFloatArray()
+    }
+
+    private fun buildFernData(): FloatArray {
+        // 5-frond arching wild fern rosette (30 verts, 10 tris) grounded around tree bases & bushes
+        val fronds = 5
+        val v = FloatBuf(fronds * 6 * 8)
+        for (i in 0 until fronds) {
+            val ang = i * (6.2831855f / fronds) + (i % 2) * 0.18f
+            val ca = cos(ang); val sa = sin(ang)
+            val rx = -sa; val rz = ca
+            val reach = if (i % 2 == 0) 1.0f else 0.82f
+            val lift = if (i % 2 == 0) 0.72f else 0.88f
+            val hw = 0.24f
+            // Lower rising frond segment
+            pushV(v, -rx * hw * 0.65f, 0f, -rz * hw * 0.65f, ca * 0.2f, 0.96f, sa * 0.2f, 0f, 0f)
+            pushV(v, rx * hw * 0.65f, 0f, rz * hw * 0.65f, ca * 0.2f, 0.96f, sa * 0.2f, 1f, 0f)
+            pushV(v, ca * reach * 0.56f, lift * 0.76f, sa * reach * 0.56f, ca * 0.15f, 0.98f, sa * 0.15f, 0.5f, 0.55f)
+            // Outer arching frond tip dropping gracefully outward
+            pushV(v, ca * reach * 0.44f - rx * hw * 0.72f, lift * 0.68f, sa * reach * 0.44f - rz * hw * 0.72f, ca * 0.3f, 0.92f, sa * 0.3f, 0.15f, 0.48f)
+            pushV(v, ca * reach * 0.44f + rx * hw * 0.72f, lift * 0.68f, sa * reach * 0.44f + rz * hw * 0.72f, ca * 0.3f, 0.92f, sa * 0.3f, 0.85f, 0.48f)
+            pushV(v, ca * reach * 1.12f, lift * 0.30f, sa * reach * 1.12f, ca * 0.42f, 0.86f, sa * 0.42f, 0.5f, 1.0f)
         }
         return v.toFloatArray()
     }
@@ -1083,32 +1125,35 @@ internal object StaticWorldBatcher {
     }
 
     private fun buildPineBoughData(seg: Int): FloatArray {
+        // Drooping two-tier scalloped evergreen bough skirt for fuller natural pines
         val v = FloatBuf(seg * 9 * 8)
         val rb = 1.0f; val rt = 0.08f
-        val nySlope = rb - rt
+        val nySlope = rb - rt + 0.16f
         for (i in 0 until seg) {
             val a0 = i.toFloat() / seg * 6.2831855f
             val a1 = (i + 1).toFloat() / seg * 6.2831855f
-            val bough0 = if (i % 2 == 0) 1.08f else 0.78f
-            val bough1 = if ((i + 1) % 2 == 0) 1.08f else 0.78f
+            val bough0 = if (i % 2 == 0) 1.14f else 0.72f
+            val bough1 = if ((i + 1) % 2 == 0) 1.14f else 0.72f
+            val droop0 = if (i % 2 == 0) -0.14f else 0.06f
+            val droop1 = if ((i + 1) % 2 == 0) -0.14f else 0.06f
             val r0 = rb * bough0; val r1 = rb * bough1
             val rt0 = rt * bough0; val rt1 = rt * bough1
             val c0 = cos(a0); val s0 = sin(a0)
             val c1 = cos(a1); val s1 = sin(a1)
             val nl0 = sqrt(c0 * c0 + nySlope * nySlope + s0 * s0).coerceAtLeast(0.001f)
             val nl1 = sqrt(c1 * c1 + nySlope * nySlope + s1 * s1).coerceAtLeast(0.001f)
-            val u0 = i.toFloat() / seg; val u1 = (i + 1).toFloat() / seg
+            val u0 = (i.toFloat() / seg) * 2f; val u1 = ((i + 1).toFloat() / seg) * 2f
 
-            pushV(v, c1 * r1, 0f, s1 * r1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 0f)
-            pushV(v, c0 * r0, 0f, s0 * r0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 0f)
+            pushV(v, c1 * r1, droop1, s1 * r1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 0f)
+            pushV(v, c0 * r0, droop0, s0 * r0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 0f)
             pushV(v, c0 * rt0, 1f, s0 * rt0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 1f)
-            pushV(v, c1 * r1, 0f, s1 * r1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 0f)
+            pushV(v, c1 * r1, droop1, s1 * r1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 0f)
             pushV(v, c0 * rt0, 1f, s0 * rt0, c0 / nl0, nySlope / nl0, s0 / nl0, u0, 1f)
             pushV(v, c1 * rt1, 1f, s1 * rt1, c1 / nl1, nySlope / nl1, s1 / nl1, u1, 1f)
 
-            pushV(v, 0f, 0.05f, 0f, 0f, -1f, 0f, 0.5f, 0.5f)
-            pushV(v, c0 * r0, 0f, s0 * r0, 0f, -1f, 0f, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f)
-            pushV(v, c1 * r1, 0f, s1 * r1, 0f, -1f, 0f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
+            pushV(v, 0f, 0.06f, 0f, 0f, -1f, 0f, 0.5f, 0.5f)
+            pushV(v, c0 * r0, droop0, s0 * r0, 0f, -1f, 0f, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f)
+            pushV(v, c1 * r1, droop1, s1 * r1, 0f, -1f, 0f, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f)
         }
         return v.toFloatArray()
     }

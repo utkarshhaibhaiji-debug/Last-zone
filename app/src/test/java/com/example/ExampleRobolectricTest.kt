@@ -1427,4 +1427,242 @@ class ExampleRobolectricTest {
         assertTrue(rhWorld.all { it.isFinite() })
         assertTrue("Right hand world Y should be torso/arm height, was ${rhWorld[13]}", rhWorld[13] in 10f..48f)
     }
+
+    @Test
+    fun `character glb loops idle and run without looping StartWalking matches speed and seats hands on vehicle controls`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val bytes = ctx.assets.open("character.glb").use { it.readBytes() }
+        val model = com.example.render.GlbParser.parse(bytes)!!
+        val anim = com.example.render.GlbAnimator(model)
+
+        // 1. Idle stays alive (animTime advances and idleWeight ~1.0)
+        repeat(10) {
+            anim.updatePose(
+                isMoving = false, isRunning = false, moveSpeedUnitsPerSec = 0f,
+                crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.ON_FOOT,
+                diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+            )
+        }
+        assertTrue("Idle weight should stay near 1.0", anim.idleWeight > 0.9f)
+        assertTrue("Idle time should loop forward", anim.animTime > 0.4f)
+
+        // 2. StartWalking triggers ONCE on move start, then finishes and NEVER loops
+        anim.updatePose(
+            isMoving = true, isRunning = false, moveSpeedUnitsPerSec = 128f,
+            crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.ON_FOOT,
+            diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+        )
+        assertTrue("StartWalking triggers on start of movement", anim.isPlayingStartWalking)
+        repeat(80) {
+            anim.updatePose(
+                isMoving = true, isRunning = false, moveSpeedUnitsPerSec = 128f,
+                crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.ON_FOOT,
+                diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+            )
+        }
+        assertTrue("StartWalking must finish and NOT loop", !anim.isPlayingStartWalking)
+        assertTrue("Walk weight should dominate after StartWalking finishes", anim.walkWeight > 0.85f)
+
+        // 3. Stride phase scales with movement speed & blends into Run when moving fast
+        val phaseSlow0 = anim.stridePhase
+        repeat(10) {
+            anim.updatePose(
+                isMoving = true, isRunning = false, moveSpeedUnitsPerSec = 78f,
+                crouch = true, recoil = 0f, poseMode = com.example.render.GlbPoseMode.ON_FOOT,
+                diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+            )
+        }
+        val slowDelta = anim.stridePhase - phaseSlow0
+
+        val phaseFast0 = anim.stridePhase
+        repeat(10) {
+            anim.updatePose(
+                isMoving = true, isRunning = true, moveSpeedUnitsPerSec = 182f,
+                crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.ON_FOOT,
+                diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+            )
+        }
+        val fastDelta = anim.stridePhase - phaseFast0
+        assertTrue("Faster movement must advance stride phase faster ($fastDelta vs $slowDelta)", fastDelta > slowDelta * 1.15f)
+        assertTrue("Run weight should dominate when moving fast (was ${anim.runWeight})", anim.runWeight > 0.85f)
+
+        // 4. Vehicle sitting pose anchors hips on seat (0,0,0) and places hands near Mule handlebar grips
+        val spec = com.example.render.GlbVehiclePoseSpec().apply {
+            handLX = 0.44f; handLY = 0.21f; handLZ = 0.66f
+            handRX = -0.44f; handRY = 0.21f; handRZ = 0.66f
+            footLX = 0.30f; footLY = -0.60f; footLZ = 0.39f
+            footRX = -0.30f; footRY = -0.60f; footRZ = 0.39f
+            torsoPitch = 0.36f
+            clavicleReach = 0.72f
+        }
+        anim.updatePose(
+            isMoving = false, isRunning = false, moveSpeedUnitsPerSec = 0f,
+            crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.VEHICLE,
+            diveBlend = 0f, deathAnim = 0f, vehicleSpec = spec, dt = 0.05f,
+        )
+        val hipsM = anim.globalMats[model.hipsNodeIndex]
+        assertEquals("Hips X must anchor to seat center", 0f, hipsM[12], 0.01f)
+        assertEquals("Hips Y must anchor to seat height", 0f, hipsM[13], 0.01f)
+        assertEquals("Hips Z must anchor to seat fore-aft", 0f, hipsM[14], 0.01f)
+
+        val lHandM = anim.globalMats[model.leftHandNodeIndex]
+        val rHandM = anim.globalMats[model.rightHandNodeIndex]
+        val lErr = kotlin.math.sqrt(
+            (lHandM[12] - spec.handLX) * (lHandM[12] - spec.handLX) +
+                (lHandM[13] - spec.handLY) * (lHandM[13] - spec.handLY) +
+                (lHandM[14] - spec.handLZ) * (lHandM[14] - spec.handLZ),
+        )
+        val rErr = kotlin.math.sqrt(
+            (rHandM[12] - spec.handRX) * (rHandM[12] - spec.handRX) +
+                (rHandM[13] - spec.handRY) * (rHandM[13] - spec.handRY) +
+                (rHandM[14] - spec.handRZ) * (rHandM[14] - spec.handRZ),
+        )
+        assertTrue("Left hand must reach Mule grip closely (err=$lErr m)", lErr < 0.18f)
+        assertTrue("Right hand must reach Mule grip closely (err=$rErr m)", rErr < 0.18f)
+
+        // 5. Parachute pose raises hands high toward risers
+        anim.updatePose(
+            isMoving = false, isRunning = false, moveSpeedUnitsPerSec = 0f,
+            crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.PARACHUTE,
+            diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+        )
+        val rArmY = anim.globalMats[model.rightArmNodeIndex][13]
+        val rHandParaY = anim.globalMats[model.rightHandNodeIndex][13]
+        assertTrue("Parachute pose must raise right hand above shoulder ($rHandParaY > $rArmY)", rHandParaY > rArmY + 0.15f)
+    }
+
+    @Test
+    fun `firing matches crosshair, auto-fires only automatics, ejects shells, and animates two-hand aim and reload while running`() {
+        // 1. Distinct weapon stats and automatic flags
+        val p18c = com.example.game.WEAPONS[0]
+        val mp5 = com.example.game.WEAPONS[1]
+        val m870 = com.example.game.WEAPONS[2]
+        val akm = com.example.game.WEAPONS[3]
+        val awm = com.example.game.WEAPONS[4]
+        assertTrue("P18C must be semi-auto", !p18c.automatic)
+        assertTrue("M870 must be pump-action (not auto)", !m870.automatic)
+        assertTrue("AWM must be bolt-action (not auto)", !awm.automatic)
+        assertTrue("MP5 must be automatic", mp5.automatic)
+        assertTrue("AK-M must be automatic", akm.automatic)
+        assertEquals("All 5 weapons must have distinct damage values", 5, com.example.game.WEAPONS.map { it.damage }.toSet().size)
+        assertEquals("All 5 weapons must have distinct fire rates", 5, com.example.game.WEAPONS.map { it.rateMs }.toSet().size)
+        assertEquals("All 5 weapons must have distinct spread values", 5, com.example.game.WEAPONS.map { it.spread }.toSet().size)
+        assertEquals("All 5 weapons must have distinct recoil values", 5, com.example.game.WEAPONS.map { it.kick }.toSet().size)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val snd = com.example.game.SoundEngine(context)
+        val engine = GameEngine(com.example.game.GamePreferences(context), snd)
+        engine.startMatch()
+        engine.ejectFromPlane()
+        val p = engine.player!!
+        p.parachuting = false
+        p.parachuteOpen = false
+        p.x = 5200f
+        p.y = 6400f
+        p.py = com.example.game.terrainHeight(p.x, p.y)
+        p.ang = 0f
+        p.pitch = 0f
+        p.reserveAmmo = 200
+
+        // 2. Holding Fire auto-fires AK-M (automatic), does NOT auto-fire AWM (bolt-action)
+        p.slot0 = 3 // AK-M
+        p.activeSlot = 0
+        p.mag[3] = 30
+        p.fireCdMs = 0f
+        engine.setFiringState(true)
+        assertEquals("AK-M initial tap fires 1 round", 29, p.mag[3])
+        repeat(20) { engine.step(0.025f) } // 500ms held -> multiple shots
+        assertTrue("Holding Fire on AK-M must auto-fire multiple rounds (mag=${p.mag[3]})", p.mag[3] <= 26)
+        assertTrue("Firing must eject empty shell casings", engine.shells.isNotEmpty())
+        engine.setFiringState(false)
+
+        p.slot0 = 4 // AWM
+        p.activeSlot = 0
+        p.mag[4] = 5
+        p.fireCdMs = 0f
+        engine.shells.clear()
+        engine.setFiringState(true)
+        assertEquals("AWM initial tap fires 1 round", 4, p.mag[4])
+        assertEquals("AWM must eject a heavy sniper brass casing (kind=2)", 2, engine.shells.last().kind)
+        repeat(80) { engine.step(0.025f) } // 2.0s held (> 1.25s rateMs)
+        assertEquals("Holding Fire on bolt-action AWM must NOT auto-fire a second round", 4, p.mag[4])
+        engine.setFiringState(false)
+
+        // M870 ejects red shotgun hull (kind=1)
+        p.slot0 = 2
+        p.activeSlot = 0
+        p.mag[2] = 6
+        p.fireCdMs = 0f
+        engine.shells.clear()
+        engine.setFiringState(true)
+        assertEquals("M870 must eject a red shotgun hull (kind=1)", 1, engine.shells.last().kind)
+        engine.setFiringState(false)
+
+        // 3. Exact crosshair raycast in TPP passes right through the camera optical center target
+        engine.bullets.clear()
+        p.slot0 = 4 // AWM (tiny spread)
+        p.activeSlot = 0
+        p.mag[4] = 5
+        p.fireCdMs = 0f
+        p.ang = 0f
+        p.pitch = 0f
+        // Place an enemy directly on the TPP camera optical center ray 260u ahead
+        val fx = 1f; val fy = 0f; val rx = 0f; val ry = 1f
+        val ex = p.x - fx * 134f + rx * 28f
+        val ey = p.y - fy * 134f + ry * 28f
+        val ez = kotlin.math.max(72f + p.py, com.example.game.terrainHeight(ex, ey) + 16f)
+        val tx = p.x + fx * 200f + rx * 21f
+        val ty = p.y + fy * 200f + ry * 21f
+        val tz = 28f + p.py
+        val rdx = tx - ex; val rdy = ty - ey; val rdz = tz - ez
+        val rLen = kotlin.math.sqrt(rdx * rdx + rdy * rdy + rdz * rdz)
+        val distT = 360f
+        val enemy = engine.players[1]
+        enemy.dead = false; enemy.inPlane = false
+        enemy.x = ex + (rdx / rLen) * distT
+        enemy.y = ey + (rdy / rLen) * distT
+        enemy.py = (ez + (rdz / rLen) * distT) - 22f
+        val hpBefore = enemy.hp
+        engine.setFiringState(true)
+        engine.setFiringState(false)
+        assertTrue("Bullet spawned toward crosshair", engine.bullets.isNotEmpty())
+        repeat(40) { engine.step(0.016f) }
+        assertTrue("Crosshair-aimed TPP AWM shot must hit enemy directly under crosshair (hpBefore=$hpBefore, hpAfter=${enemy.hp})", enemy.hp < hpBefore)
+
+        // 4. GLB animator: two-hand aim pitch tracking & reload motion while running
+        val bytes = context.assets.open(com.example.render.GlbCharacterRenderer.ASSET_PATH).use { it.readBytes() }
+        val model = com.example.render.GlbParser.parse(bytes)!!
+        val anim = com.example.render.GlbAnimator(model)
+        // Running + aiming level
+        repeat(8) {
+            anim.updatePose(
+                isMoving = true, isRunning = true, moveSpeedUnitsPerSec = 185f,
+                crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.ON_FOOT,
+                diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+                aimPitch = 0f, isReloading = false, reloadProgress = 0f, weaponId = 3,
+            )
+        }
+        val rHandLevelY = anim.globalMats[model.rightHandNodeIndex][13]
+        val lHandForendY = anim.globalMats[model.leftHandNodeIndex][13]
+        // Running + aiming UP
+        anim.updatePose(
+            isMoving = true, isRunning = true, moveSpeedUnitsPerSec = 185f,
+            crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.ON_FOOT,
+            diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+            aimPitch = 0.55f, isReloading = false, reloadProgress = 0f, weaponId = 3,
+        )
+        val rHandUpY = anim.globalMats[model.rightHandNodeIndex][13]
+        assertTrue("Aiming up while running must raise weapon hand ($rHandUpY > $rHandLevelY)", rHandUpY > rHandLevelY + 0.08f)
+        // Running + reloading (phase 1 drops left hand toward mag pouch)
+        anim.updatePose(
+            isMoving = true, isRunning = true, moveSpeedUnitsPerSec = 185f,
+            crouch = false, recoil = 0f, poseMode = com.example.render.GlbPoseMode.ON_FOOT,
+            diveBlend = 0f, deathAnim = 0f, vehicleSpec = null, dt = 0.05f,
+            aimPitch = 0f, isReloading = true, reloadProgress = 0.28f, weaponId = 3,
+        )
+        val lHandReloadY = anim.globalMats[model.leftHandNodeIndex][13]
+        assertTrue("Reload while running must drop left hand to mag pouch ($lHandReloadY < $lHandForendY)", lHandReloadY < lHandForendY - 0.08f)
+
+        snd.release()
+    }
 }
